@@ -183,6 +183,12 @@ export class UnitSystem {
       employer: null,
       workKey: null,
       townJob: null,
+      home: null,
+      wasHomeless: false,
+      following: false,
+      followReturnEmployer: null,
+      followRetry: 0,
+      wanderPause: null,
     };
 
     this._syncTransform(unit);
@@ -461,6 +467,67 @@ export class UnitSystem {
     unit.pathIndex = 0;
     unit.goal = null;
     unit.moving = false;
+  }
+
+  // Sends followers to free slots behind the leader's target point.
+  commandFollow(units, target, dirX, dirZ, nav, follow = {}) {
+    const followers = units.slice();
+    if (followers.length === 0) return { ok: true, moved: 0 };
+    const spacing = follow.spacing ?? this.u.formationSpacing;
+    let fx = dirX;
+    let fz = dirZ;
+    const fl = Math.hypot(fx, fz);
+    if (fl < 0.05) {
+      fx = 0;
+      fz = 1;
+    } else {
+      fx /= fl;
+      fz /= fl;
+    }
+    const rx = -fz;
+    const rz = fx;
+
+    const cols = Math.ceil(Math.sqrt(followers.length));
+    const rows = Math.ceil(followers.length / cols);
+    const slots = [];
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        if (slots.length >= followers.length) break;
+        const colOffset = (col - (cols - 1) / 2) * spacing;
+        const rowOffset = (row + 0.75) * spacing;
+        const x = target.x + rx * colOffset - fx * rowOffset;
+        const z = target.z + rz * colOffset - fz * rowOffset;
+        slots.push({ x, z, right: (x - target.x) * rx + (z - target.z) * rz });
+      }
+    }
+    slots.sort((a, b) => a.right - b.right);
+    followers.sort((a, b) =>
+      (((a.x - target.x) * rx + (a.z - target.z) * rz) - ((b.x - target.x) * rx + (b.z - target.z) * rz)));
+
+    // Keep the leader's spot clear; followers stand behind and beside it.
+    const reserved = [{ x: target.x, z: target.z }];
+    let moved = 0;
+    for (let i = 0; i < followers.length; i++) {
+      const unit = followers[i];
+      const spot = this._findFreeFormationSpot(slots[i], nav, reserved, spacing);
+      if (!spot) continue;
+      reserved.push(spot);
+
+      if (Math.hypot(unit.x - spot.x, unit.z - spot.z) <= this.u.arrivalRadius) {
+        this.stopUnit(unit);
+        moved++;
+        continue;
+      }
+
+      const path = nav.findPath({ x: unit.x, z: unit.z }, spot);
+      if (!path || path.length === 0) continue;
+      unit.path = path;
+      unit.pathIndex = 0;
+      unit.goal = { x: spot.x, z: spot.z };
+      unit.moving = true;
+      moved++;
+    }
+    return { ok: moved > 0, moved };
   }
 
   _resolveOverlaps(buildings) {

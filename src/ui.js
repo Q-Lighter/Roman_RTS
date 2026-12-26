@@ -34,8 +34,13 @@ export class UI {
     this.selectionHint = document.getElementById('selection-hint');
     this.selectionCard = document.getElementById('selection-card');
     this.buildingControls = document.getElementById('building-controls');
+    this.followControls = document.getElementById('follow-controls');
+    this.followBtn = this.followControls ? this.followControls.querySelector('[data-action="follow"]') : null;
+    this.dismissBtn = this.followControls ? this.followControls.querySelector('[data-action="dismiss"]') : null;
+    this.placementRotation = document.getElementById('placement-rotation');
     this.selectionBox = document.getElementById('selection-box');
     this.noticeTimer = null;
+    this.buildRotation = 0;
 
     this.hud = {
       day: document.getElementById('hud-day'),
@@ -75,6 +80,16 @@ export class UI {
       else if (action === 'job-up') this.cb.onMoveJob?.(button.dataset.job, -1);
       else if (action === 'job-down') this.cb.onMoveJob?.(button.dataset.job, 1);
     });
+
+    if (this.followControls) {
+      this.followControls.addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-action]');
+        if (!button || button.disabled) return;
+        button.blur();
+        if (button.dataset.action === 'follow') this.cb.onAskFollow?.();
+        else if (button.dataset.action === 'dismiss') this.cb.onDismissFollowers?.();
+      });
+    }
   }
 
   // ---------- Town stores, people and day ----------
@@ -123,44 +138,99 @@ export class UI {
     }
 
     if (type) {
-      const def = this.settings.buildings.types[type];
-      this.placementTitle.textContent = `Placing: ${def.label}`;
       this.placementBanner.hidden = false;
+      this._updatePlacementText();
     } else {
       this.placementBanner.hidden = true;
     }
   }
 
+  setBuildRotation(rotation) {
+    this.buildRotation = rotation || 0;
+    if (this.activeType) this._updatePlacementText();
+  }
+
+  _updatePlacementText() {
+    if (!this.activeType) return;
+    const def = this.settings.buildings.types[this.activeType];
+    const steps = this.settings.buildings.rotationSteps;
+    const degrees = Math.round((this.buildRotation % steps) * (360 / steps));
+    this.placementTitle.textContent = `Placing: ${def.label}`;
+    if (this.placementRotation) {
+      this.placementRotation.textContent = `${degrees}°`;
+      this.placementRotation.classList.toggle('is-rotated', this.buildRotation !== 0);
+    }
+  }
+
   // ---------- Selection card: units or a building ----------
 
-  syncSelection({ king, people }) {
+  syncSelection({ king = 0, people = 0, directControl = true, followers = 0, nearby = 0 } = {}) {
     this.panelMode = 'units';
     this.controlsKey = null;
-    this.buildingControls.hidden = true;
-    this.buildingControls.innerHTML = '';
+    if (!this.buildingControls.hidden) this.buildingControls.hidden = true;
+    if (this.buildingControls.childElementCount > 0) this.buildingControls.innerHTML = '';
 
     let title;
     if (king > 0 && people > 0) {
       title = `King + ${people} ${people === 1 ? 'person' : 'people'}`;
     } else if (king > 0) {
-      title = 'The King';
+      title = followers > 0
+        ? `The King + ${followers} ${followers === 1 ? 'follower' : 'followers'}`
+        : 'The King';
     } else if (people > 0) {
       title = `${people} ${people === 1 ? 'person' : 'people'}`;
     } else {
       title = 'No one selected';
     }
 
-    this.selectionLabel.textContent = 'Selected';
-    this.selectionTitle.textContent = title;
-    this.selectionHint.textContent = title === 'No one selected'
-      ? 'Click a unit, drag a box, or click a building.'
-      : 'Right-click the ground to move. Assigned workers are not selectable.';
+    let hint;
+    if (title === 'No one selected') {
+      hint = directControl
+        ? 'Click a unit, drag a box, or click a building.'
+        : 'Click the King to select him. Civilians work on their own.';
+    } else if (!directControl && king > 0) {
+      if (followers > 0) {
+        hint = `Right-click the ground to move the King and ${followers === 1 ? 'his follower' : `his ${followers} followers`}.`;
+      } else {
+        hint = 'Right-click the ground to move the King. Ask nearby civilians to follow him.';
+      }
+    } else {
+      hint = directControl
+        ? 'Right-click the ground to move. After the town hall is finished, you control only the King.'
+        : 'Right-click the ground to move. Assigned workers are not selectable.';
+    }
+
+    setText(this.selectionLabel, 'Selected');
+    setText(this.selectionTitle, title);
+    setText(this.selectionHint, hint);
     this.selectionCard.classList.toggle('has-selection', king + people > 0);
     this.selectionCard.classList.remove('has-building');
+
+    const showFollow = !directControl && king > 0;
+    if (this.followControls) {
+      this.followControls.hidden = !showFollow;
+      if (showFollow) {
+        if (this.followBtn) {
+          this.followBtn.disabled = nearby === 0;
+          this.followBtn.title = nearby === 0
+            ? 'No civilians are within reach.'
+            : `Ask ${nearby} nearby ${nearby === 1 ? 'civilian' : 'civilians'} to follow the King`;
+          setText(this.followBtn, nearby > 0 ? `Ask nearby to follow (${nearby})` : 'Ask nearby to follow');
+        }
+        if (this.dismissBtn) {
+          this.dismissBtn.disabled = followers === 0;
+          this.dismissBtn.title = followers === 0
+            ? 'No one is following the King.'
+            : 'Dismiss followers back to work';
+          setText(this.dismissBtn, followers > 0 ? `Dismiss followers (${followers})` : 'Dismiss followers');
+        }
+      }
+    }
   }
 
   showBuilding(info) {
     this.panelMode = 'building';
+    if (this.followControls) this.followControls.hidden = true;
     this.buildingControls.hidden = false;
     this.selectionLabel.textContent = 'Building';
     this.selectionTitle.textContent = info.label;

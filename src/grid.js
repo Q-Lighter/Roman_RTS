@@ -14,11 +14,22 @@ export class BuildGrid {
     scene.add(this.mesh);
   }
 
-  // Start cell and snapped world centre for a footprint (in cells) near (x, z).
-  snap(typeId, x, z) {
+  // Turns a footprint by quarter turns. Odd turns swap its width and depth.
+  rotatedFootprint(typeId, rot = 0) {
     const def = this.settings.buildings.types[typeId];
-    const w = def.footprint.w;
-    const d = def.footprint.d;
+    const steps = this.settings.buildings.rotationSteps;
+    const rotation = ((rot % steps) + steps) % steps;
+    const swapped = rotation % 2 === 1;
+    return {
+      rot: rotation,
+      w: swapped ? def.footprint.d : def.footprint.w,
+      d: swapped ? def.footprint.w : def.footprint.d,
+    };
+  }
+
+  // Start cell and snapped world centre for a footprint (in cells) near (x, z).
+  snap(typeId, x, z, rot = 0) {
+    const { rot: rotation, w, d } = this.rotatedFootprint(typeId, rot);
     const gx = Math.round((x + this.half) / this.cell - w / 2);
     const gz = Math.round((z + this.half) / this.cell - d / 2);
     return {
@@ -26,6 +37,7 @@ export class BuildGrid {
       gz,
       w,
       d,
+      rot: rotation,
       x: -this.half + (gx + w / 2) * this.cell,
       z: -this.half + (gz + d / 2) * this.cell,
       width: w * this.cell,

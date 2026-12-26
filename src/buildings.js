@@ -156,8 +156,16 @@ export function createPlacedBuilding(typeId, placement, settings) {
   const scaffold = createScaffold(def, settings);
   group.add(scaffold);
 
+  const rotation = placement.rot ?? 0;
+  const steps = b.rotationSteps;
   group.position.set(placement.x, placement.baseY, placement.z);
+  group.rotation.y = rotation * (Math.PI * 2 / steps);
   group.userData.buildingType = typeId;
+
+  const footprint = {
+    w: placement.w ?? def.footprint.w,
+    d: placement.d ?? def.footprint.d,
+  };
 
   return {
     uid: 0,
@@ -167,9 +175,10 @@ export function createPlacedBuilding(typeId, placement, settings) {
     z: placement.z,
     gx: placement.gx,
     gz: placement.gz,
-    footprint: { w: def.footprint.w, d: def.footprint.d },
-    width: def.footprint.w * b.grid.cellSize,
-    depth: def.footprint.d * b.grid.cellSize,
+    rotation,
+    footprint,
+    width: placement.width ?? footprint.w * b.grid.cellSize,
+    depth: placement.depth ?? footprint.d * b.grid.cellSize,
     baseY: placement.baseY,
     group,
     model,
@@ -210,12 +219,12 @@ export function footprintMinHeight(terrain, x, z, width, depth, samples) {
 
 // Checks the grid cells under the footprint: off-map, too steep, or overlapping.
 // `extra` carries town rules such as cost and the one-hall rule.
-export function validatePlacement({ terrain, buildings, typeId, x, z, settings, grid, extra }) {
+export function validatePlacement({ terrain, buildings, typeId, x, z, settings, grid, extra, rot = 0 }) {
   const def = settings.buildings.types[typeId];
   const placement = settings.buildings.placement;
   if (!def) return { ok: false, reason: 'Unknown building.' };
 
-  const block = grid.snap(typeId, x, z);
+  const block = grid.snap(typeId, x, z, rot);
   const baseY = footprintMinHeight(
     terrain, block.x, block.z, block.width, block.depth, placement.footprintSamples,
   ) - placement.foundationSink;
@@ -395,7 +404,7 @@ export class BuildingPreview {
   }
 
   // Snaps to the grid, checks the cells and town rules, and colours the preview.
-  update(x, z, buildings, extra) {
+  update(x, z, buildings, extra, rot = 0) {
     const result = validatePlacement({
       terrain: this.terrain,
       buildings,
@@ -405,6 +414,7 @@ export class BuildingPreview {
       settings: this.settings,
       grid: this.grid,
       extra,
+      rot,
     });
 
     const color = result.ok ? this.placement.validColor : this.placement.invalidColor;
@@ -417,6 +427,7 @@ export class BuildingPreview {
 
     const baseY = result.baseY ?? this.terrain.heightAt(result.x, result.z) - this.placement.foundationSink;
     this.ghost.position.set(result.x, baseY, result.z);
+    this.ghost.rotation.y = result.rot * (Math.PI * 2 / this.settings.buildings.rotationSteps);
     this.root.visible = true;
     return result;
   }

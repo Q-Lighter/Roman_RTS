@@ -66,7 +66,9 @@ gathering stations.
 gradually, from the morning after a house is finished, if there is spare housing and food.
 - People whose house is destroyed get first call on new or rebuilt housing, ahead of newcomers.
 - The screen shows total and free civilians, and food and water use per day. You assign free civilians to
-buildings but do not control them directly.
+buildings and do not control them while they work.
+- Before the first town hall is finished, you control the King and all free civilians directly. After it is finished, you control only the King. You can ask nearby civilians to follow him. Only followers move with your orders, and a button dismisses them back to their old work. If the town hall is destroyed later, direct control of civilians stays off.
+- Idle civilians wander near their home, or near the town hall if they have no home yet.
 - Each building has a job list in priority order, which you can reorder. Civilians take the top job that needs
 doing.
 - While controlling the King, you can ask townsfolk to follow.
@@ -196,6 +198,7 @@ Tier is the town hall level needed. Each building has 3 upgrade tiers; the town 
 - Buildings snap to whole grid cells. The preview turns green when the cells are allowed and red when they are not.
 - A cell is blocked for a footprint when it is off the map, too steep for that building, or already overlaps another building. The planner also checks the store has the wood to pay for it and that the town hall is placed first.
 - Units do not use the building grid. They still move freely over the land and path around buildings and very steep ground.
+- Press R while placing a building to turn it in 90 degree steps. Its grid footprint and entrance turn with it, so long buildings need the matching cells in the new direction.
 
 
 ## 11. Research and hall upgrades

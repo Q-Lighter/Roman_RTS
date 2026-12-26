@@ -21,6 +21,8 @@ export class Town {
     this.allocations = new Map();
     this.newcomerTimer = 0;
     this.uidCounter = 1;
+    // Direct unit control starts on. A finished town hall turns it off for good.
+    this.directControl = true;
   }
 
   // ---------- Placement and costs ----------
@@ -74,7 +76,11 @@ export class Town {
   }
 
   freeCivilians() {
-    return this.civilians().filter((unit) => unit.employer === null).length;
+    return this.civilians().filter((unit) => unit.employer === null && !unit.following).length;
+  }
+
+  followers() {
+    return this.civilians().filter((unit) => unit.following);
   }
 
   _peopleCount() {
@@ -96,6 +102,46 @@ export class Town {
 
   _waterUsePerDay() {
     return this._peopleCount() * this.t.waterPerPersonPerDay;
+  }
+
+  // Gives everyone a bed where one is free. Homeless people go before newcomers.
+  _syncHomes() {
+    const completed = new Set();
+    for (const b of this.buildings) {
+      if (b.type === 'house' && b.completed) completed.add(b);
+    }
+    for (const unit of this.unitSystem.units) {
+      if (unit.home && !completed.has(unit.home)) {
+        unit.home = null;
+        unit.wasHomeless = true;
+        unit.wanderPause = null;
+      }
+    }
+    const homes = this.buildings
+      .filter((b) => completed.has(b))
+      .sort((a, b) => a.uid - b.uid);
+    if (homes.length === 0) return;
+
+    const cap = this.types.house.homes;
+    const used = new Map(homes.map((home) => [home, 0]));
+    for (const unit of this.unitSystem.units) {
+      if (unit.home && used.has(unit.home)) used.set(unit.home, used.get(unit.home) + 1);
+    }
+    const waiting = this.unitSystem.units
+      .filter((unit) => !unit.home)
+      .sort((a, b) => (Number(Boolean(b.wasHomeless)) - Number(Boolean(a.wasHomeless))) || a.id - b.id);
+
+    let next = 0;
+    for (const home of homes) {
+      let filled = used.get(home);
+      while (filled < cap && next < waiting.length) {
+        const unit = waiting[next++];
+        unit.home = home;
+        unit.wasHomeless = false;
+        unit.wanderPause = null;
+        filled++;
+      }
+    }
   }
 
   // ---------- Job assignment ----------
@@ -228,6 +274,7 @@ export class Town {
       site.finishedAt = this.time;
       site.builderCount = 0;
       updateConstructionVisual(site, this.settings);
+      if (site.type === 'townHall') this._lockDirectControl();
       this.callbacks.notify?.(`${def.label} finished.`, 'info');
     }
   }
@@ -300,6 +347,175 @@ export class Town {
     this.callbacks.notify?.('A newcomer has arrived.', 'info');
   }
 
+  // ---------- King followers and direct control ----------
+
+  _king() {
+    return this.unitSystem.units.find((unit) => unit.isKing) || null;
+  }
+
+  _detachWorker(unit) {
+    const b = unit.employer;
+    if (!b) return null;
+    const index = b.workers.indexOf(unit);
+    if (index >= 0) b.workers.splice(index, 1);
+    unit.employer = null;
+    unit.workKey = null;
+    unit.townJob = null;
+    return b;
+  }
+
+  nearbyCandidates(king = this._king()) {
+    if (!king) return [];
+    const radius = this.t.follow.radius;
+    return this.civilians().filter((unit) =>
+      !unit.following && Math.hypot(unit.x - king.x, unit.z - king.z) <= radius);
+  }
+
+  // Takes nearby civilians under the King's command. Workers leave their post until dismissed.
+  askNearbyToFollow() {
+    if (this.directControl) {
+      return { ok: false, added: 0, reason: 'You control everyone until the town hall is built.' };
+    }
+    const king = this._king();
+    if (!king) return { ok: false, added: 0, reason: 'The King is gone.' };
+    const candidates = this.nearbyCandidates(king);
+    if (candidates.length === 0) {
+      return { ok: false, added: 0, reason: 'No civilians are nearby.' };
+    }
+
+    for (const unit of candidates) {
+      unit.followReturnEmployer = unit.employer ? this._detachWorker(unit) : null;
+      unit.following = true;
+      unit.wanderPause = null;
+      unit.followRetry = 0;
+      this.unitSystem.stopUnit(unit);
+    }
+
+    const fx = Math.sin(king.facing);
+    const fz = Math.cos(king.facing);
+    this.unitSystem.commandFollow(
+      candidates, { x: king.x, z: king.z }, fx, fz, this.nav, this.t.follow,
+    );
+    return { ok: true, added: candidates.length };
+  }
+
+  // Sends followers back to their old workplace when it still has room. Others become idle.
+  dismissFollowers() {
+    const followers = this.followers();
+    if (followers.length === 0) return { ok: false, dismissed: 0, returned: 0 };
+    let returned = 0;
+    for (const unit of followers) {
+      unit.following = false;
+      unit.wanderPause = null;
+      unit.followRetry = 0;
+      this.unitSystem.stopUnit(unit);
+      const b = unit.followReturnEmployer;
+      unit.followReturnEmployer = null;
+      const def = b ? this.types[b.type] : null;
+      if (b && this.buildings.includes(b) && def && def.maxWorkers > 0 && b.workers.length < def.maxWorkers) {
+        unit.employer = b;
+        unit.workKey = null;
+        unit.townJob = null;
+        b.workers.push(unit);
+        returned++;
+      }
+    }
+    return { ok: true, dismissed: followers.length, returned };
+  }
+
+  // Followers walk with the King and take new places behind his target.
+  orderFollowers(target) {
+    const king = this._king();
+    const followers = this.followers();
+    if (!king || followers.length === 0) return 0;
+    let fx = target.x - king.x;
+    let fz = target.z - king.z;
+    if (Math.hypot(fx, fz) < 0.05) {
+      fx = Math.sin(king.facing);
+      fz = Math.cos(king.facing);
+    }
+    return this.unitSystem.commandFollow(followers, target, fx, fz, this.nav, this.t.follow).moved;
+  }
+
+  _updateFollowers(dt) {
+    const king = this._king();
+    if (!king) return;
+    const followers = this.followers();
+    if (followers.length === 0) return;
+    const follow = this.t.follow;
+    for (const unit of followers) {
+      if (unit.followRetry > 0) unit.followRetry = Math.max(0, unit.followRetry - dt);
+      if (unit.goal) continue;
+      if (Math.hypot(unit.x - king.x, unit.z - king.z) <= follow.regroupDistance) continue;
+      if (unit.followRetry > 0) continue;
+      const fx = Math.sin(king.facing);
+      const fz = Math.cos(king.facing);
+      this.unitSystem.commandFollow(
+        [unit], { x: king.x, z: king.z }, fx, fz, this.nav, follow,
+      );
+      unit.followRetry = follow.regroupRetrySeconds;
+    }
+  }
+
+  _lockDirectControl() {
+    if (!this.directControl) return;
+    this.directControl = false;
+    for (const unit of this.unitSystem.units) {
+      if (unit.isKing || unit.employer || unit.following) continue;
+      this.unitSystem.stopUnit(unit);
+      unit.wanderPause = null;
+    }
+  }
+
+  // ---------- Idle wandering ----------
+
+  _wanderAnchor(unit) {
+    if (unit.home && unit.home.completed && this.buildings.includes(unit.home)) return unit.home;
+    return this.buildings.find((b) => b.type === 'townHall' && b.completed) || null;
+  }
+
+  _wanderPause() {
+    const w = this.t.wander;
+    return w.minPauseSeconds + Math.random() * (w.maxPauseSeconds - w.minPauseSeconds);
+  }
+
+  _pickWanderTarget(unit, anchor) {
+    const w = this.t.wander;
+    const base = Math.max(anchor.width, anchor.depth) / 2;
+    for (let i = 0; i < w.pickTries; i++) {
+      const angle = Math.random() * TWO_PI;
+      const radius = base + w.minDistance + Math.random() * (w.maxDistance - w.minDistance);
+      const x = anchor.x + Math.cos(angle) * radius;
+      const z = anchor.z + Math.sin(angle) * radius;
+      if (this.nav.blockReasonAt(x, z) !== null) continue;
+      if (this.unitSystem.moveToPoint(unit, x, z, this.nav)) return true;
+    }
+    return false;
+  }
+
+  // Free civilians stroll near their home, or near the town hall if they have no home yet.
+  _updateIdleWander(dt) {
+    for (const unit of this.unitSystem.units) {
+      if (unit.isKing || unit.employer || unit.following || this.directControl) {
+        unit.wanderPause = null;
+        continue;
+      }
+      const anchor = this._wanderAnchor(unit);
+      if (!anchor) {
+        unit.wanderPause = null;
+        continue;
+      }
+      if (unit.goal || unit.path) continue;
+      if (unit.wanderPause === null || unit.wanderPause === undefined) {
+        unit.wanderPause = this._wanderPause();
+      }
+      unit.wanderPause -= dt;
+      if (unit.wanderPause > 0) continue;
+      if (this._pickWanderTarget(unit, anchor)) unit.wanderPause = null;
+      else unit.wanderPause = this.t.wander.retryPauseSeconds;
+    }
+  }
+
   // ---------- Worker assignment and job order ----------
 
   canAssign(building) {
@@ -320,12 +536,14 @@ export class Town {
     if (!building.completed && !(def.selfBuild && building.type === 'townHall')) {
       return { ok: false, reason: 'Finish building it first.' };
     }
-    const unit = this.civilians().find((candidate) => candidate.employer === null);
+    const unit = this.civilians().find((candidate) => candidate.employer === null && !candidate.following);
     if (!unit) return { ok: false, reason: 'No free civilians.' };
 
     unit.employer = building;
     unit.workKey = null;
     unit.townJob = null;
+    unit.wanderPause = null;
+    unit.followRetry = 0;
     building.workers.push(unit);
     return { ok: true, unit };
   }
@@ -336,6 +554,8 @@ export class Town {
     unit.employer = null;
     unit.workKey = null;
     unit.townJob = null;
+    unit.wanderPause = null;
+    unit.followRetry = 0;
     this.unitSystem.stopUnit(unit);
     return { ok: true, unit };
   }
@@ -395,10 +615,47 @@ export class Town {
 
     this._updateCaps();
     this._consume(dt);
+    this._syncHomes();
     this._assignJobs();
     this._applyWork(dt);
     this._updateNewcomers(dt);
+    this._syncHomes();
     this._updateWorkerTargets();
+    this._updateFollowers(dt);
+    this._updateIdleWander(dt);
+  }
+
+  // Removes a building at once, such as a town hall lost later in the game.
+  destroyBuilding(building) {
+    if (!building) return false;
+    const index = this.buildings.indexOf(building);
+    if (index < 0) return false;
+
+    for (const unit of building.workers.slice()) {
+      if (unit.employer === building) {
+        unit.employer = null;
+        unit.workKey = null;
+        unit.townJob = null;
+        unit.wanderPause = null;
+        if (!unit.following) this.unitSystem.stopUnit(unit);
+      }
+    }
+    building.workers = [];
+    this.allocations.clear();
+
+    for (const unit of this.unitSystem.units) {
+      if (unit.home === building) {
+        unit.home = null;
+        unit.wasHomeless = true;
+        unit.wanderPause = null;
+      }
+      if (unit.followReturnEmployer === building) unit.followReturnEmployer = null;
+    }
+
+    this.buildings.splice(index, 1);
+    if (building.group && building.group.parent) building.group.parent.remove(building.group);
+    this._syncHomes();
+    return true;
   }
 
   // ---------- Read-only summaries for the HUD ----------
@@ -406,8 +663,7 @@ export class Town {
   getSummary() {
     const housing = this._housing();
     const totalCivilians = this.civilians().length;
-    let assigned = 0;
-    for (const b of this.buildings) assigned += b.workers.length;
+    const free = this.freeCivilians();
     return {
       time: this.time,
       day: 1 + Math.floor(this.time / this.t.dayLengthSeconds),
@@ -416,8 +672,9 @@ export class Town {
       caps: { ...this.jobCaps },
       foodUsePerDay: this._foodUsePerDay(),
       waterUsePerDay: this._waterUsePerDay(),
-      civilians: { total: totalCivilians, free: totalCivilians - assigned },
+      civilians: { total: totalCivilians, free, followers: this.followers().length },
       housing,
+      directControl: this.directControl,
       lodgeReady: this._lodgeReady(),
     };
   }

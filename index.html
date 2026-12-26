@@ -37,15 +37,15 @@
             </div>
             <div class="control-row">
               <dt>Right-click</dt>
-              <dd>Move selected units</dd>
+              <dd>Move units or followers</dd>
             </div>
             <div class="control-row">
               <dt>Click building</dt>
               <dd>Assign workers, set jobs</dd>
             </div>
             <div class="control-row">
-              <dt><kbd>1</kbd>–<kbd>8</kbd><span class="or">·</span><kbd>Esc</kbd></dt>
-              <dd>Build <span class="or">/</span> cancel</dd>
+              <dt><kbd>1</kbd>–<kbd>8</kbd><kbd>R</kbd><kbd>Esc</kbd></dt>
+              <dd>Build <span class="or">/</span> rotate <span class="or">/</span> cancel</dd>
             </div>
           </dl>
         </section>
@@ -92,6 +92,10 @@
             <span id="selection-label" class="selection-label">Selected</span>
             <strong id="selection-title">No one selected</strong>
             <span id="selection-hint">Click a unit, drag a box, or click a building.</span>
+            <div id="follow-controls" class="follow-controls" hidden>
+              <button type="button" class="follow-btn" data-action="follow" title="Ask nearby civilians to follow the King">Ask nearby to follow</button>
+              <button type="button" class="follow-btn" data-action="dismiss" title="Dismiss followers back to work">Dismiss followers</button>
+            </div>
             <div id="building-controls" class="building-controls" hidden></div>
           </section>
         </aside>
@@ -102,8 +106,9 @@
           <div id="placement-banner" class="placement-banner" hidden>
             <span class="placement-pulse" aria-hidden="true"></span>
             <span id="placement-title">Placing: House</span>
+            <span id="placement-rotation" class="placement-rotation" title="Rotation · press R to turn">0°</span>
             <span class="placement-rule" aria-hidden="true"></span>
-            <span class="placement-tip">Snapped to grid · Click to place · Esc cancels</span>
+            <span class="placement-tip">Snapped to grid · R rotates · Click to place · Esc cancels</span>
           </div>
 
           <div class="build-bar panel" role="toolbar" aria-label="Build menu">

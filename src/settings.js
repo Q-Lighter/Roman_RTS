@@ -95,6 +95,7 @@ export const SETTINGS = {
       Numpad8: 'buildersLodge',
     },
     cancelKey: 'Escape',
+    rotateKey: 'KeyR',
   },
 
   navigation: {
@@ -209,6 +210,7 @@ export const SETTINGS = {
   },
 
   buildings: {
+    rotationSteps: 4,
     grid: {
       cellSize: 2,
       lineStep: 1,
@@ -471,6 +473,20 @@ export const SETTINGS = {
       ringStep: 0.75,
       maxRings: 6,
       angles: 12,
+    },
+    follow: {
+      radius: 8.5,
+      spacing: 1.55,
+      regroupDistance: 9,
+      regroupRetrySeconds: 1.5,
+    },
+    wander: {
+      minDistance: 1.2,
+      maxDistance: 5.5,
+      minPauseSeconds: 2.5,
+      maxPauseSeconds: 7,
+      retryPauseSeconds: 1,
+      pickTries: 12,
     },
     jobs: {
       build: { label: 'Build', working: 'building' },
