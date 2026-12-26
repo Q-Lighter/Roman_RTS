@@ -96,6 +96,8 @@ export const SETTINGS = {
     },
     cancelKey: 'Escape',
     rotateKey: 'KeyR',
+    followKey: 'KeyF',
+    dismissKey: 'KeyG',
   },
 
   navigation: {
@@ -199,6 +201,8 @@ export const SETTINGS = {
         selectionOpacity: 0.95,
         kingColor: 0xe4b967,
         kingOpacity: 0.62,
+        followerColor: 0x79dda6,
+        followerOpacity: 0.9,
         personInnerRadius: 0.62,
         personOuterRadius: 0.78,
         kingInnerRadius: 0.84,
@@ -473,6 +477,7 @@ export const SETTINGS = {
       ringStep: 0.75,
       maxRings: 6,
       angles: 12,
+      returnThreshold: 0.6,
     },
     follow: {
       radius: 8.5,
@@ -481,7 +486,7 @@ export const SETTINGS = {
       regroupRetrySeconds: 1.5,
     },
     wander: {
-      minDistance: 1.2,
+      minDistance: 2.5,
       maxDistance: 5.5,
       minPauseSeconds: 2.5,
       maxPauseSeconds: 7,

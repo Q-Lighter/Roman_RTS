@@ -40,6 +40,10 @@
               <dd>Move units or followers</dd>
             </div>
             <div class="control-row">
+              <dt><kbd>F</kbd><span class="or">/</span><kbd>G</kbd></dt>
+              <dd>Follow me <span class="or">/</span> dismiss</dd>
+            </div>
+            <div class="control-row">
               <dt>Click building</dt>
               <dd>Assign workers, set jobs</dd>
             </div>
@@ -93,8 +97,10 @@
             <strong id="selection-title">No one selected</strong>
             <span id="selection-hint">Click a unit, drag a box, or click a building.</span>
             <div id="follow-controls" class="follow-controls" hidden>
-              <button type="button" class="follow-btn" data-action="follow" title="Ask nearby civilians to follow the King">Ask nearby to follow</button>
-              <button type="button" class="follow-btn" data-action="dismiss" title="Dismiss followers back to work">Dismiss followers</button>
+              <button type="button" class="follow-btn" data-action="follow" title="Press F or click to ask nearby civilians to follow the King">Follow me</button>
+              <button type="button" class="follow-btn" data-action="dismiss" title="Press G or click to dismiss followers back to work">Dismiss</button>
+              <p id="follower-summary" class="follower-summary" aria-live="polite">Followers: 0</p>
+              <ul id="follower-list" class="follower-list" aria-label="Followers" hidden></ul>
             </div>
             <div id="building-controls" class="building-controls" hidden></div>
           </section>

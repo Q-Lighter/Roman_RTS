@@ -106,6 +106,13 @@ export class UnitSystem {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
+    this.followerRingMaterial = new THREE.MeshBasicMaterial({
+      color: ring.followerColor,
+      transparent: true,
+      opacity: ring.followerOpacity,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
     this.personRingGeometry = new THREE.RingGeometry(
       ring.personInnerRadius, ring.personOuterRadius, ring.segments,
     );
@@ -144,7 +151,7 @@ export class UnitSystem {
     );
     selectionRing.rotation.x = -Math.PI / 2;
     selectionRing.position.y = this.rings.y;
-    selectionRing.renderOrder = 2;
+    selectionRing.renderOrder = 3;
     selectionRing.visible = false;
     group.add(selectionRing);
 
@@ -155,6 +162,16 @@ export class UnitSystem {
       kingRing.position.y = this.rings.y;
       kingRing.renderOrder = 2;
       group.add(kingRing);
+    }
+
+    let followerRing = null;
+    if (!isKing) {
+      followerRing = new THREE.Mesh(this.personRingGeometry, this.followerRingMaterial);
+      followerRing.rotation.x = -Math.PI / 2;
+      followerRing.position.y = this.rings.y;
+      followerRing.renderOrder = 2;
+      followerRing.visible = false;
+      group.add(followerRing);
     }
 
     const unit = {
@@ -170,6 +187,7 @@ export class UnitSystem {
       visual,
       selectionRing,
       kingRing,
+      followerRing,
       selected: false,
       path: null,
       pathIndex: 0,
@@ -182,6 +200,7 @@ export class UnitSystem {
       prevZ: z,
       employer: null,
       workKey: null,
+      workSpot: null,
       townJob: null,
       home: null,
       wasHomeless: false,
@@ -260,6 +279,11 @@ export class UnitSystem {
   setSelected(unit, selected) {
     unit.selected = selected;
     unit.selectionRing.visible = selected;
+  }
+
+  setFollowing(unit, following) {
+    unit.following = Boolean(following);
+    if (unit.followerRing) unit.followerRing.visible = unit.following;
   }
 
   _syncTransform(unit) {
@@ -557,6 +581,21 @@ export class UnitSystem {
           }
 
           const overlap = minDist - dist;
+
+          // The King is not pushed by townsfolk; they step around him.
+          if (a.isKing || b.isKing) {
+            const subject = a.isKing ? b : a;
+            const sign = a.isKing ? 1 : -1;
+            const moved = this._constrain(
+              subject.x + sign * nx * overlap, subject.z + sign * nz * overlap, subject.radius, buildings,
+            );
+            if (moved) {
+              subject.x = moved.x;
+              subject.z = moved.z;
+            }
+            continue;
+          }
+
           let needB = overlap;
 
           const aNew = this._constrain(
@@ -621,19 +660,22 @@ export class UnitSystem {
       }
 
       // Gentle steering away from neighbours lets moving groups flow around each other.
+      // The King holds his ground and is never pushed by the crowd.
       let sepX = 0;
       let sepZ = 0;
-      for (const other of this.units) {
-        if (other === unit) continue;
-        const dx = unit.x - other.x;
-        const dz = unit.z - other.z;
-        const d = Math.hypot(dx, dz);
-        const minDist = unit.radius + other.radius + u.separationGap;
-        const reach = minDist + u.separationReach;
-        if (d > 1e-6 && d < reach) {
-          const push = (reach - d) * u.separationStrength * dt;
-          sepX += (dx / d) * push;
-          sepZ += (dz / d) * push;
+      if (!unit.isKing) {
+        for (const other of this.units) {
+          if (other === unit) continue;
+          const dx = unit.x - other.x;
+          const dz = unit.z - other.z;
+          const d = Math.hypot(dx, dz);
+          const minDist = unit.radius + other.radius + u.separationGap;
+          const reach = minDist + u.separationReach;
+          if (d > 1e-6 && d < reach) {
+            const push = (reach - d) * u.separationStrength * dt;
+            sepX += (dx / d) * push;
+            sepZ += (dz / d) * push;
+          }
         }
       }
 

@@ -67,7 +67,7 @@ gradually, from the morning after a house is finished, if there is spare housing
 - People whose house is destroyed get first call on new or rebuilt housing, ahead of newcomers.
 - The screen shows total and free civilians, and food and water use per day. You assign free civilians to
 buildings and do not control them while they work.
-- Before the first town hall is finished, you control the King and all free civilians directly. After it is finished, you control only the King. You can ask nearby civilians to follow him. Only followers move with your orders, and a button dismisses them back to their old work. If the town hall is destroyed later, direct control of civilians stays off.
+- Before the first town hall is finished, you control the King and all free civilians directly. After it is finished, you control only the King. With the King selected, press F or click Follow me to ask nearby civilians to follow him, before or after the hall is built. Only followers move with your orders, and press G or click Dismiss to send them back to their old work. If the town hall is destroyed later, direct control of civilians stays off.
 - Idle civilians wander near their home, or near the town hall if they have no home yet.
 - Each building has a job list in priority order, which you can reorder. Civilians take the top job that needs
 doing.

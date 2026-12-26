@@ -37,9 +37,13 @@ export class UI {
     this.followControls = document.getElementById('follow-controls');
     this.followBtn = this.followControls ? this.followControls.querySelector('[data-action="follow"]') : null;
     this.dismissBtn = this.followControls ? this.followControls.querySelector('[data-action="dismiss"]') : null;
+    this.followerSummary = document.getElementById('follower-summary');
+    this.followerList = document.getElementById('follower-list');
+    this.followerKey = null;
     this.placementRotation = document.getElementById('placement-rotation');
     this.selectionBox = document.getElementById('selection-box');
     this.noticeTimer = null;
+    this.noticeSeq = 0;
     this.buildRotation = 0;
 
     this.hud = {
@@ -164,7 +168,7 @@ export class UI {
 
   // ---------- Selection card: units or a building ----------
 
-  syncSelection({ king = 0, people = 0, directControl = true, followers = 0, nearby = 0 } = {}) {
+  syncSelection({ king = 0, people = 0, directControl = true, followers = 0, followerLabels = [], nearby = 0 } = {}) {
     this.panelMode = 'units';
     this.controlsKey = null;
     if (!this.buildingControls.hidden) this.buildingControls.hidden = true;
@@ -188,11 +192,13 @@ export class UI {
       hint = directControl
         ? 'Click a unit, drag a box, or click a building.'
         : 'Click the King to select him. Civilians work on their own.';
-    } else if (!directControl && king > 0) {
-      if (followers > 0) {
+    } else if (king > 0) {
+      if (people > 0) {
+        hint = 'Right-click the ground to move the selected units.';
+      } else if (followers > 0) {
         hint = `Right-click the ground to move the King and ${followers === 1 ? 'his follower' : `his ${followers} followers`}.`;
       } else {
-        hint = 'Right-click the ground to move the King. Ask nearby civilians to follow him.';
+        hint = 'Right-click the ground to move the King. F or Follow me gathers nearby civilians.';
       }
     } else {
       hint = directControl
@@ -206,7 +212,7 @@ export class UI {
     this.selectionCard.classList.toggle('has-selection', king + people > 0);
     this.selectionCard.classList.remove('has-building');
 
-    const showFollow = !directControl && king > 0;
+    const showFollow = king > 0;
     if (this.followControls) {
       this.followControls.hidden = !showFollow;
       if (showFollow) {
@@ -214,15 +220,38 @@ export class UI {
           this.followBtn.disabled = nearby === 0;
           this.followBtn.title = nearby === 0
             ? 'No civilians are within reach.'
-            : `Ask ${nearby} nearby ${nearby === 1 ? 'civilian' : 'civilians'} to follow the King`;
-          setText(this.followBtn, nearby > 0 ? `Ask nearby to follow (${nearby})` : 'Ask nearby to follow');
+            : `Press F or click to ask ${nearby} nearby ${nearby === 1 ? 'civilian' : 'civilians'} to follow the King`;
+          setText(this.followBtn, 'Follow me');
         }
         if (this.dismissBtn) {
           this.dismissBtn.disabled = followers === 0;
           this.dismissBtn.title = followers === 0
             ? 'No one is following the King.'
-            : 'Dismiss followers back to work';
-          setText(this.dismissBtn, followers > 0 ? `Dismiss followers (${followers})` : 'Dismiss followers');
+            : 'Press G or click to dismiss followers back to work';
+          setText(this.dismissBtn, 'Dismiss');
+        }
+        if (this.followerSummary) {
+          setText(this.followerSummary, `Followers: ${followers} · ${nearby} nearby`);
+        }
+        if (this.followerList) {
+          const counts = new Map();
+          for (const label of followerLabels.slice(0, followers)) {
+            counts.set(label, (counts.get(label) || 0) + 1);
+          }
+          const entries = [...counts.entries()].map(([label, count]) =>
+            (count > 1 ? `${count}× ${label}` : label),
+          );
+          const key = entries.join('|');
+          if (key !== this.followerKey) {
+            this.followerKey = key;
+            this.followerList.innerHTML = '';
+            for (const entry of entries) {
+              const item = document.createElement('li');
+              item.textContent = entry;
+              this.followerList.appendChild(item);
+            }
+          }
+          this.followerList.hidden = entries.length === 0;
         }
       }
     }
@@ -328,10 +357,13 @@ export class UI {
 
   notify(message, tone = 'error') {
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
+    this.noticeSeq += 1;
+    const seq = this.noticeSeq;
     this.noticeEl.textContent = message;
     this.noticeEl.dataset.tone = tone;
     this.noticeEl.hidden = false;
     this.noticeTimer = setTimeout(() => {
+      if (seq !== this.noticeSeq) return;
       this.noticeEl.hidden = true;
       this.noticeTimer = null;
     }, this.settings.ui.noticeDurationMs);

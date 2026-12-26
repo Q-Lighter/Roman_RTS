@@ -83,6 +83,13 @@ export class Town {
     return this.civilians().filter((unit) => unit.following);
   }
 
+  // Short label for who is following, based on their old job before they followed.
+  followerLabel(unit) {
+    const b = unit.followReturnEmployer;
+    if (b && this.types[b.type]) return `${this.types[b.type].label} worker`;
+    return 'Free civilian';
+  }
+
   _peopleCount() {
     return this.unitSystem.units.length;
   }
@@ -360,6 +367,7 @@ export class Town {
     if (index >= 0) b.workers.splice(index, 1);
     unit.employer = null;
     unit.workKey = null;
+    unit.workSpot = null;
     unit.townJob = null;
     return b;
   }
@@ -371,21 +379,19 @@ export class Town {
       !unit.following && Math.hypot(unit.x - king.x, unit.z - king.z) <= radius);
   }
 
-  // Takes nearby civilians under the King's command. Workers leave their post until dismissed.
+  // Takes nearby civilians under the King's command, before or after the town hall.
+  // Workers leave their post until dismissed.
   askNearbyToFollow() {
-    if (this.directControl) {
-      return { ok: false, added: 0, reason: 'You control everyone until the town hall is built.' };
-    }
     const king = this._king();
-    if (!king) return { ok: false, added: 0, reason: 'The King is gone.' };
+    if (!king) return { ok: false, added: 0, units: [], reason: 'The King is gone.' };
     const candidates = this.nearbyCandidates(king);
     if (candidates.length === 0) {
-      return { ok: false, added: 0, reason: 'No civilians are nearby.' };
+      return { ok: false, added: 0, units: [], reason: 'No civilians are nearby.' };
     }
 
     for (const unit of candidates) {
       unit.followReturnEmployer = unit.employer ? this._detachWorker(unit) : null;
-      unit.following = true;
+      this.unitSystem.setFollowing(unit, true);
       unit.wanderPause = null;
       unit.followRetry = 0;
       this.unitSystem.stopUnit(unit);
@@ -396,16 +402,16 @@ export class Town {
     this.unitSystem.commandFollow(
       candidates, { x: king.x, z: king.z }, fx, fz, this.nav, this.t.follow,
     );
-    return { ok: true, added: candidates.length };
+    return { ok: true, added: candidates.length, units: candidates };
   }
 
   // Sends followers back to their old workplace when it still has room. Others become idle.
   dismissFollowers() {
     const followers = this.followers();
-    if (followers.length === 0) return { ok: false, dismissed: 0, returned: 0 };
+    if (followers.length === 0) return { ok: false, dismissed: 0, returned: 0, units: [] };
     let returned = 0;
     for (const unit of followers) {
-      unit.following = false;
+      this.unitSystem.setFollowing(unit, false);
       unit.wanderPause = null;
       unit.followRetry = 0;
       this.unitSystem.stopUnit(unit);
@@ -420,7 +426,7 @@ export class Town {
         returned++;
       }
     }
-    return { ok: true, dismissed: followers.length, returned };
+    return { ok: true, dismissed: followers.length, returned, units: followers };
   }
 
   // Followers walk with the King and take new places behind his target.
@@ -493,10 +499,11 @@ export class Town {
     return false;
   }
 
-  // Free civilians stroll near their home, or near the town hall if they have no home yet.
+  // Only truly idle civilians stroll near their home, or near the town hall if they have no home yet.
+  // The King, workers and followers never wander.
   _updateIdleWander(dt) {
     for (const unit of this.unitSystem.units) {
-      if (unit.isKing || unit.employer || unit.following || this.directControl) {
+      if (unit.isKing || unit.employer || unit.following) {
         unit.wanderPause = null;
         continue;
       }
@@ -541,6 +548,7 @@ export class Town {
 
     unit.employer = building;
     unit.workKey = null;
+    unit.workSpot = null;
     unit.townJob = null;
     unit.wanderPause = null;
     unit.followRetry = 0;
@@ -553,6 +561,7 @@ export class Town {
     const unit = building.workers.pop();
     unit.employer = null;
     unit.workKey = null;
+    unit.workSpot = null;
     unit.townJob = null;
     unit.wanderPause = null;
     unit.followRetry = 0;
@@ -575,9 +584,18 @@ export class Town {
 
   _goToWorkSpot(unit, targetBuilding) {
     const key = `${targetBuilding.uid}:${unit.id}`;
-    if (unit.workKey === key) return;
-
     const w = this.t.worker;
+    if (unit.workKey === key) {
+      // If a passer-by nudged this worker off the spot, walk back and carry on.
+      if (
+        !unit.goal && !unit.path && unit.workSpot &&
+        Math.hypot(unit.x - unit.workSpot.x, unit.z - unit.workSpot.z) > w.returnThreshold
+      ) {
+        this.unitSystem.moveToPoint(unit, unit.workSpot.x, unit.workSpot.z, this.nav);
+      }
+      return;
+    }
+
     const baseRadius = Math.max(targetBuilding.width, targetBuilding.depth) / 2 + w.perimeterOffset;
     const start = (unit.id * 2.399) % TWO_PI;
     for (let ring = 0; ring < w.maxRings; ring++) {
@@ -589,6 +607,7 @@ export class Town {
         if (this.nav.blockReasonAt(x, z) !== null) continue;
         if (this.unitSystem.moveToPoint(unit, x, z, this.nav)) {
           unit.workKey = key;
+          unit.workSpot = { x, z };
           return;
         }
       }
@@ -635,6 +654,7 @@ export class Town {
       if (unit.employer === building) {
         unit.employer = null;
         unit.workKey = null;
+        unit.workSpot = null;
         unit.townJob = null;
         unit.wanderPause = null;
         if (!unit.following) this.unitSystem.stopUnit(unit);

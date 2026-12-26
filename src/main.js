@@ -110,22 +110,8 @@ function startGame() {
       if (!state.selectedBuilding) return;
       if (town.moveJob(state.selectedBuilding, jobId, direction)) syncSelection();
     },
-    onAskFollow: () => {
-      const result = town.askNearbyToFollow();
-      if (!result.ok) {
-        ui.notify(result.reason, 'info');
-        return;
-      }
-      const who = result.added === 1 ? 'A nearby civilian follows' : `${result.added} nearby civilians follow`;
-      ui.notify(`${who} the King.`, 'info');
-      syncSelection();
-    },
-    onDismissFollowers: () => {
-      const result = town.dismissFollowers();
-      if (!result.ok) return;
-      ui.notify('Followers dismissed back to work.', 'info');
-      syncSelection();
-    },
+    onAskFollow: handleAskFollow,
+    onDismissFollowers: handleDismissFollowers,
   });
 
   const input = new Input(canvas, SETTINGS, {
@@ -184,11 +170,11 @@ function startGame() {
     };
   }
 
-  // Before the first town hall is finished, all free units can be selected.
+  // Before the first town hall is finished, all free, non-following units can be selected.
   // After it is finished, only the King can be selected directly.
   // Destroying the hall later does not turn direct civilian control back on.
   function canSelectDirectly(unit) {
-    if (unit.employer) return false;
+    if (unit.following || unit.employer) return false;
     if (town.directControl) return true;
     return unit.isKing;
   }
@@ -225,11 +211,13 @@ function startGame() {
   function selectionInfo() {
     const counts = selectedCounts();
     const king = unitSystem.units.find((unit) => unit.isKing) || null;
+    const followers = town.followers();
     return {
       ...counts,
       directControl: town.directControl,
-      followers: town.followers().length,
-      nearby: !town.directControl && king ? town.nearbyCandidates(king).length : 0,
+      followers: followers.length,
+      followerLabels: followers.map((unit) => town.followerLabel(unit)),
+      nearby: king ? town.nearbyCandidates(king).length : 0,
     };
   }
 
@@ -482,26 +470,41 @@ function startGame() {
       return;
     }
 
-    // After the hall is built, orders move the King and only his followers.
-    if (!town.directControl) {
-      const king = selected.find((unit) => unit.isKing);
-      if (!king) {
-        ui.notify('Select the King first.', 'info');
-        return;
-      }
-      const result = unitSystem.commandMove([king], target, nav);
-      if (!result.ok) {
-        ui.notify(result.reason || 'No way to reach that spot.', 'error');
-        return;
-      }
-      town.orderFollowers(target);
-      return;
-    }
-
+    const kingSelected = selected.some((unit) => unit.isKing);
     const result = unitSystem.commandMove(selected, target, nav);
     if (!result.ok) {
       ui.notify(result.reason || 'No way to reach that spot.', 'error');
+      return;
     }
+    // Followers move with the King, before or after the hall is built.
+    if (kingSelected) town.orderFollowers(target);
+  }
+
+  // ---------- Followers ----------
+
+  function handleAskFollow() {
+    const result = town.askNearbyToFollow();
+    if (!result.ok) {
+      ui.notify(result.reason || 'No civilians are nearby.', 'info');
+      return;
+    }
+    for (const unit of result.units || []) {
+      state.selection.delete(unit);
+      unitSystem.setSelected(unit, false);
+    }
+    const who = result.added === 1 ? '1 nearby civilian follows' : `${result.added} nearby civilians follow`;
+    ui.notify(`${who} the King.`, 'info');
+    syncSelection();
+  }
+
+  function handleDismissFollowers() {
+    const result = town.dismissFollowers();
+    if (!result.ok) {
+      ui.notify('No one is following the King.', 'info');
+      return;
+    }
+    ui.notify('Followers dismissed back to work.', 'info');
+    syncSelection();
   }
 
   // ---------- Input callbacks ----------
@@ -524,6 +527,14 @@ function startGame() {
       return;
     }
     if (event.repeat) return;
+    if (event.code === SETTINGS.controls.followKey) {
+      handleAskFollow();
+      return;
+    }
+    if (event.code === SETTINGS.controls.dismissKey) {
+      handleDismissFollowers();
+      return;
+    }
     if (state.buildMode && event.code === SETTINGS.controls.rotateKey) {
       state.buildRotation = (state.buildRotation + 1) % SETTINGS.buildings.rotationSteps;
       ui.setBuildRotation(state.buildRotation);
@@ -560,7 +571,8 @@ function startGame() {
     }
 
     if (event.button === 2) {
-      if (state.buildMode || state.drag) return;
+      if (state.buildMode) return;
+      if (state.drag) cancelDrag();
       orderMove(event.clientX, event.clientY);
     }
   }
