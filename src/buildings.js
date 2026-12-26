@@ -25,43 +25,46 @@ function createPyramidGeometry(width, depth, height) {
 
 function createPartGeometry(part) {
   if (part.type === 'pyramid') return createPyramidGeometry(part.width, part.depth, part.height);
+  if (part.type === 'cylinder') {
+    return new THREE.CylinderGeometry(
+      part.radiusTop, part.radiusBottom, part.height, part.radialSegments,
+    );
+  }
   return new THREE.BoxGeometry(part.size[0], part.size[1], part.size[2]);
+}
+
+function partHeight(part) {
+  if (part.type === 'box') return part.size[1];
+  return part.height;
 }
 
 function partPosition(part) {
   const base = part.at;
-  if (part.type === 'pyramid') {
+  if (part.type === 'pyramid' || part.type === 'cylinder') {
     return [base[0], base[1] + part.height / 2, base[2]];
   }
   return [base[0], base[1] + part.size[1] / 2, base[2]];
 }
 
-function buildBuildingGroup(typeId, settings, materials, includeFoundation) {
+export function modelTopHeight(def) {
+  let top = 0;
+  for (const part of def.parts) top = Math.max(top, part.at[1] + partHeight(part));
+  return top;
+}
+
+function buildModelGroup(typeId, settings, materials) {
   const b = settings.buildings;
   const def = b.types[typeId];
   const group = new THREE.Group();
-  group.name = `building-${typeId}`;
-
-  if (includeFoundation) {
-    const inset = b.foundationInset;
-    const foundation = new THREE.Mesh(
-      new THREE.BoxGeometry(def.width - inset * 2, b.foundationDepth, def.depth - inset * 2),
-      materials.forColor(b.foundationColor),
-    );
-    foundation.position.y = -b.foundationDepth / 2 + 0.02;
-    foundation.castShadow = true;
-    foundation.receiveShadow = true;
-    group.add(foundation);
-  }
-
   const threshold = b.placement.lineThresholdDeg;
+
   for (const part of def.parts) {
     const geometry = createPartGeometry(part);
     const mesh = new THREE.Mesh(geometry, materials.forColor(part.color));
     const [px, py, pz] = partPosition(part);
     mesh.position.set(px, py, pz);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.castShadow = materials.castShadow !== false;
+    mesh.receiveShadow = materials.receiveShadow !== false;
     if (materials.addEdges) {
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(geometry, threshold),
@@ -73,29 +76,124 @@ function buildBuildingGroup(typeId, settings, materials, includeFoundation) {
     if (materials.renderOrder !== undefined) mesh.renderOrder = materials.renderOrder;
     group.add(mesh);
   }
-
   return group;
 }
 
-export function createPlacedBuilding(typeId, x, z, baseY, settings) {
+function createFoundation(def, settings, materials) {
+  const b = settings.buildings;
+  const inset = b.foundationInset;
+  const cell = b.grid.cellSize;
+  const foundation = new THREE.Mesh(
+    new THREE.BoxGeometry(
+      def.footprint.w * cell - inset * 2, b.foundationDepth, def.footprint.d * cell - inset * 2,
+    ),
+    materials.forColor(b.foundationColor),
+  );
+  foundation.position.y = -b.foundationDepth / 2 + 0.02;
+  foundation.castShadow = true;
+  foundation.receiveShadow = true;
+  return foundation;
+}
+
+// Thin wooden posts and rails that show a building site before it is finished.
+function createScaffold(def, settings) {
+  const c = settings.buildings.construction;
+  const scaffold = new THREE.Group();
+  scaffold.name = 'scaffold';
+  const material = new THREE.MeshStandardMaterial({
+    color: c.scaffoldColor,
+    roughness: 0.95,
+    metalness: 0,
+    flatShading: true,
+  });
+  const t = c.scaffoldThickness;
+  const inset = c.scaffoldInset;
+  const cell = settings.buildings.grid.cellSize;
+  const halfW = (def.footprint.w * cell) / 2 - inset;
+  const halfD = (def.footprint.d * cell) / 2 - inset;
+  const top = Math.max(1.4, modelTopHeight(def) * c.scaffoldHeightFactor);
+  const corners = [
+    [-halfW, -halfD], [halfW, -halfD], [halfW, halfD], [-halfW, halfD],
+  ];
+
+  for (const [cx, cz] of corners) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(t, top, t), material);
+    post.position.set(cx, top / 2, cz);
+    post.castShadow = true;
+    scaffold.add(post);
+  }
+  for (let i = 0; i < 4; i++) {
+    const [ax, az] = corners[i];
+    const [bx, bz] = corners[(i + 1) % 4];
+    const rail = new THREE.Mesh(
+      new THREE.BoxGeometry(Math.abs(bx - ax) + t, t, Math.abs(bz - az) + t),
+      material,
+    );
+    rail.position.set((ax + bx) / 2, top - t / 2, (az + bz) / 2);
+    rail.castShadow = true;
+    scaffold.add(rail);
+  }
+  return scaffold;
+}
+
+export function createPlacedBuilding(typeId, placement, settings) {
   const def = settings.buildings.types[typeId];
+  const b = settings.buildings;
   const materials = {
     forColor: (color) =>
       new THREE.MeshStandardMaterial({ color, roughness: 0.95, metalness: 0 }),
   };
-  const group = buildBuildingGroup(typeId, settings, materials, true);
-  group.position.set(x, baseY, z);
+  const group = new THREE.Group();
+  group.name = `building-${typeId}`;
+
+  const foundation = createFoundation(def, settings, materials);
+  foundation.raycast = () => {}; // do not let clicks on the ground hit the buried base
+  group.add(foundation);
+
+  const model = buildModelGroup(typeId, settings, materials);
+  group.add(model);
+
+  const scaffold = createScaffold(def, settings);
+  group.add(scaffold);
+
+  group.position.set(placement.x, placement.baseY, placement.z);
+  group.userData.buildingType = typeId;
 
   return {
+    uid: 0,
     type: typeId,
     label: def.label,
-    x,
-    z,
-    width: def.width,
-    depth: def.depth,
-    baseY,
+    x: placement.x,
+    z: placement.z,
+    gx: placement.gx,
+    gz: placement.gz,
+    footprint: { w: def.footprint.w, d: def.footprint.d },
+    width: def.footprint.w * b.grid.cellSize,
+    depth: def.footprint.d * b.grid.cellSize,
+    baseY: placement.baseY,
     group,
+    model,
+    scaffold,
+    completed: false,
+    buildProgress: 0,
+    builders: 0,
+    workers: [],
+    jobOrder: def.jobs.slice(),
+    jobCounts: {},
   };
+}
+
+export function updateConstructionVisual(building, settings) {
+  const def = settings.buildings.types[building.type];
+  if (building.completed) {
+    building.model.scale.y = 1;
+    building.scaffold.visible = false;
+    return;
+  }
+  const c = settings.buildings.construction;
+  const progress = Math.max(0, Math.min(1, building.buildProgress / def.buildWork));
+  building.model.scale.y = c.startScaleY + (1 - c.startScaleY) * progress;
+  building.scaffold.visible = true;
 }
 
 export function footprintMinHeight(terrain, x, z, width, depth, samples) {
@@ -110,64 +208,60 @@ export function footprintMinHeight(terrain, x, z, width, depth, samples) {
   return minHeight;
 }
 
-export function footprintMaxSlope(terrain, x, z, width, depth, samples) {
-  let maxSlope = 0;
-  for (let j = 0; j < samples; j++) {
-    const v = samples === 1 ? 0 : j / (samples - 1) - 0.5;
-    for (let i = 0; i < samples; i++) {
-      const u = samples === 1 ? 0 : i / (samples - 1) - 0.5;
-      maxSlope = Math.max(maxSlope, terrain.slopeAt(x + u * width, z + v * depth));
-    }
-  }
-  return maxSlope;
-}
-
-// Checks the map edge, steep ground, building overlaps and the one-hall rule.
-export function validatePlacement({ terrain, buildings, typeId, x, z, settings }) {
+// Checks the grid cells under the footprint: off-map, too steep, or overlapping.
+// `extra` carries town rules such as cost and the one-hall rule.
+export function validatePlacement({ terrain, buildings, typeId, x, z, settings, grid, extra }) {
   const def = settings.buildings.types[typeId];
   const placement = settings.buildings.placement;
   if (!def) return { ok: false, reason: 'Unknown building.' };
 
-  if (def.unique && buildings.some((building) => building.type === typeId)) {
-    return { ok: false, reason: `Only one ${def.label.toLowerCase()} is allowed.` };
-  }
+  const block = grid.snap(typeId, x, z);
+  const baseY = footprintMinHeight(
+    terrain, block.x, block.z, block.width, block.depth, placement.footprintSamples,
+  ) - placement.foundationSink;
+  const context = { ...block, baseY, maxSlope: 0 };
 
-  const halfW = def.width / 2;
-  const halfD = def.depth / 2;
-  const pad = placement.mapEdgePad;
-  if (
-    !terrain.inBounds(x - halfW, z - halfD, pad) ||
-    !terrain.inBounds(x + halfW, z + halfD, pad)
-  ) {
-    return { ok: false, reason: 'Outside the map.' };
-  }
-
-  const samples = placement.footprintSamples;
-  const maxSlope = footprintMaxSlope(terrain, x, z, def.width, def.depth, samples);
-  const baseY = footprintMinHeight(terrain, x, z, def.width, def.depth, samples) - placement.foundationSink;
-
-  if (maxSlope > def.maxSlope) {
-    return { ok: false, reason: 'Too steep for a building.', baseY, maxSlope, x, z };
-  }
-
-  for (const other of buildings) {
-    const gap = placement.gap;
-    const overlapsX = Math.abs(x - other.x) < (def.width + other.width) / 2 + gap;
-    const overlapsZ = Math.abs(z - other.z) < (def.depth + other.depth) / 2 + gap;
-    if (overlapsX && overlapsZ) {
-      return { ok: false, reason: `Overlaps the ${other.label.toLowerCase()}.`, baseY, maxSlope, x, z };
+  for (let dz = 0; dz < block.d; dz++) {
+    for (let dx = 0; dx < block.w; dx++) {
+      if (!grid.isOnMap(block.gx + dx, block.gz + dz)) {
+        return { ...context, ok: false, reason: 'Outside the map.' };
+      }
     }
   }
 
-  return { ok: true, baseY, maxSlope, x, z };
+  let maxSlope = 0;
+  for (let dz = 0; dz < block.d; dz++) {
+    for (let dx = 0; dx < block.w; dx++) {
+      maxSlope = Math.max(maxSlope, grid.cellMaxSlope(block.gx + dx, block.gz + dz));
+    }
+  }
+  context.maxSlope = maxSlope;
+  if (maxSlope > def.maxSlope) {
+    return { ...context, ok: false, reason: 'Too steep for a building.' };
+  }
+
+  for (const other of buildings) {
+    const overlapsX = block.gx < other.gx + other.footprint.w && block.gx + block.w > other.gx;
+    const overlapsZ = block.gz < other.gz + other.footprint.d && block.gz + block.d > other.gz;
+    if (overlapsX && overlapsZ) {
+      return { ...context, ok: false, reason: `Overlaps the ${other.label.toLowerCase()}.` };
+    }
+  }
+
+  if (extra && !extra.ok) {
+    return { ...context, ok: false, reason: extra.reason };
+  }
+
+  return { ...context, ok: true, reason: null };
 }
 
 // Transparent coloured ghost of the building plus a footprint that follows the ground.
 export class BuildingPreview {
-  constructor(scene, terrain, settings) {
+  constructor(scene, terrain, settings, grid) {
     this.scene = scene;
     this.terrain = terrain;
     this.settings = settings;
+    this.grid = grid;
     this.placement = settings.buildings.placement;
     this.type = null;
     this.def = null;
@@ -278,8 +372,10 @@ export class BuildingPreview {
       addEdges: true,
       edgeMaterial: this.edgeMaterial,
       renderOrder: 5,
+      castShadow: false,
+      receiveShadow: false,
     };
-    const group = buildBuildingGroup(typeId, this.settings, materials, false);
+    const group = buildModelGroup(typeId, this.settings, materials);
     this.ghost.add(group);
     this.root.visible = false;
   }
@@ -298,8 +394,8 @@ export class BuildingPreview {
     this.root.visible = false;
   }
 
-  // Places the preview at a ground point. Returns the placement check result.
-  update(x, z, buildings) {
+  // Snaps to the grid, checks the cells and town rules, and colours the preview.
+  update(x, z, buildings, extra) {
     const result = validatePlacement({
       terrain: this.terrain,
       buildings,
@@ -307,6 +403,8 @@ export class BuildingPreview {
       x,
       z,
       settings: this.settings,
+      grid: this.grid,
+      extra,
     });
 
     const color = result.ok ? this.placement.validColor : this.placement.invalidColor;
@@ -315,12 +413,10 @@ export class BuildingPreview {
     this.fillMaterial.color.setHex(color);
     this.outlineMaterial.color.setHex(color);
 
-    const width = this.def.width;
-    const depth = this.def.depth;
-    this._updateFootprint(x, z, width, depth);
+    this._updateFootprint(result.x, result.z, result.width, result.depth);
 
-    const baseY = result.baseY ?? this.terrain.heightAt(x, z) - this.placement.foundationSink;
-    this.ghost.position.set(x, baseY, z);
+    const baseY = result.baseY ?? this.terrain.heightAt(result.x, result.z) - this.placement.foundationSink;
+    this.ghost.position.set(result.x, baseY, result.z);
     this.root.visible = true;
     return result;
   }

@@ -190,6 +190,13 @@ Tier is the town hall level needed. Each building has 3 upgrade tiers; the town 
 | 4 | Stable and bowyer | Horses and bows | Numbers, quality |
 | 5 | Iron mine and forge | Iron gear | Speed, quality |
 
+### Building grid
+- All buildings sit on one map grid. The starting cell size is 2 world units. Each building's footprint is set in grid cells in the settings file.
+- The grid is shown only while placing a building. Its lines are drawn over the terrain, so they rise and fall with the hills.
+- Buildings snap to whole grid cells. The preview turns green when the cells are allowed and red when they are not.
+- A cell is blocked for a footprint when it is off the map, too steep for that building, or already overlaps another building. The planner also checks the store has the wood to pay for it and that the town hall is placed first.
+- Units do not use the building grid. They still move freely over the land and path around buildings and very steep ground.
+
 
 ## 11. Research and hall upgrades
 

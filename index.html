@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <meta name="description" content="South West Devon: first steps on the test ground. Place buildings and lead your people over the hills.">
-    <title>South West Devon · First Steps</title>
+    <meta name="description" content="South West Devon: a working town on the test ground. Gather wood, food and water, build homes, and grow the settlement.">
+    <title>South West Devon · A Working Town</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg">
     <link rel="stylesheet" href="./styles.css">
   </head>
@@ -17,10 +17,10 @@
         <section class="brand panel" aria-label="About and controls">
           <div class="brand-kicker">
             <span class="kicker">South West Devon</span>
-            <span class="tag">Update 1</span>
+            <span class="tag">Update 2</span>
           </div>
-          <h1>First Steps</h1>
-          <p class="brand-copy">A test ground for your town. Place buildings and lead your people over the hills.</p>
+          <h1>A Working Town</h1>
+          <p class="brand-copy">Gather wood, food and water. Build homes and workplaces, then grow the town.</p>
           <div class="rule" aria-hidden="true"></div>
           <dl class="controls">
             <div class="control-row">
@@ -40,38 +40,61 @@
               <dd>Move selected units</dd>
             </div>
             <div class="control-row">
-              <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span class="or">·</span><kbd>Esc</kbd></dt>
+              <dt>Click building</dt>
+              <dd>Assign workers, set jobs</dd>
+            </div>
+            <div class="control-row">
+              <dt><kbd>1</kbd>–<kbd>8</kbd><span class="or">·</span><kbd>Esc</kbd></dt>
               <dd>Build <span class="or">/</span> cancel</dd>
             </div>
           </dl>
         </section>
 
-        <section class="ledger panel" aria-label="Buildings built">
-          <h2>Settlement</h2>
-          <ul>
-            <li>
-              <span class="ledger-dot dot-hall" aria-hidden="true"></span>
-              <span class="ledger-name">Town hall</span>
-              <span class="ledger-count" data-count="townHall">0 / 1</span>
-            </li>
-            <li>
-              <span class="ledger-dot dot-house" aria-hidden="true"></span>
-              <span class="ledger-name">Houses</span>
-              <span class="ledger-count" data-count="house">0</span>
-            </li>
-            <li>
-              <span class="ledger-dot dot-hut" aria-hidden="true"></span>
-              <span class="ledger-name">Woodcutter's huts</span>
-              <span class="ledger-count" data-count="woodcutter">0</span>
-            </li>
-          </ul>
-        </section>
+        <aside class="right-stack">
+          <section class="ledger panel town-panel" aria-label="Town stores and people">
+            <div class="town-head">
+              <h2>Town</h2>
+              <span class="day-badge" title="One day lasts 5 minutes">Day <b id="hud-day">1</b></span>
+            </div>
+            <ul class="resources">
+              <li class="resource-row">
+                <span class="ledger-dot dot-wood" aria-hidden="true"></span>
+                <span class="ledger-name">Wood</span>
+                <span class="res-amount"><b id="hud-wood">260</b><small id="hud-wood-cap">/ 500</small></span>
+                <span class="res-use" id="hud-wood-use"></span>
+              </li>
+              <li class="resource-row">
+                <span class="ledger-dot dot-food" aria-hidden="true"></span>
+                <span class="ledger-name">Food</span>
+                <span class="res-amount"><b id="hud-food">70</b><small id="hud-food-cap">/ 300</small></span>
+                <span class="res-use" id="hud-food-use">use 16.5 / day</span>
+              </li>
+              <li class="resource-row">
+                <span class="ledger-dot dot-water" aria-hidden="true"></span>
+                <span class="ledger-name">Water</span>
+                <span class="res-amount"><b id="hud-water">80</b><small id="hud-water-cap">/ 300</small></span>
+                <span class="res-use" id="hud-water-use">use 22 / day</span>
+              </li>
+            </ul>
+            <div class="town-people">
+              <div class="people-row">
+                <span class="people-label">Civilians</span>
+                <span class="people-value"><b id="hud-civ-total">10</b> total · <b id="hud-civ-free">10</b> free</span>
+              </div>
+              <div class="people-row">
+                <span class="people-label">Housing</span>
+                <span class="people-value"><b id="hud-beds">0</b> beds · <b id="hud-homeless">11</b> homeless</span>
+              </div>
+            </div>
+          </section>
 
-        <section id="selection-card" class="selection panel" aria-label="Current selection">
-          <span class="selection-label">Selected</span>
-          <strong id="selection-title">No one selected</strong>
-          <span id="selection-hint">Click a unit or drag a box to select.</span>
-        </section>
+          <section id="selection-card" class="selection panel" aria-label="Current selection">
+            <span id="selection-label" class="selection-label">Selected</span>
+            <strong id="selection-title">No one selected</strong>
+            <span id="selection-hint">Click a unit, drag a box, or click a building.</span>
+            <div id="building-controls" class="building-controls" hidden></div>
+          </section>
+        </aside>
 
         <div class="dock">
           <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
@@ -80,62 +103,153 @@
             <span class="placement-pulse" aria-hidden="true"></span>
             <span id="placement-title">Placing: House</span>
             <span class="placement-rule" aria-hidden="true"></span>
-            <span class="placement-tip">Click the map to place · Esc cancels</span>
+            <span class="placement-tip">Snapped to grid · Click to place · Esc cancels</span>
           </div>
 
           <div class="build-bar panel" role="toolbar" aria-label="Build menu">
             <div class="build-heading">
               <span>Build</span>
-              <small>Keys 1 – 3</small>
+              <small>Keys 1 – 8</small>
             </div>
-            <div class="build-divider" aria-hidden="true"></div>
+            <div class="build-grid">
+              <button type="button" class="build-btn" data-building="townHall" aria-pressed="false" title="Town hall (1)">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="5" y="13" width="18" height="10" rx="1" fill="#c8b592"/>
+                    <rect x="10.5" y="7" width="7" height="9" rx="0.8" fill="#dccaa8"/>
+                    <polygon points="14,2.5 20.5,7 7.5,7" fill="#9a775a"/>
+                    <rect x="12.5" y="16" width="3" height="7" rx="0.6" fill="#5b4b3c"/>
+                    <rect x="0.5" y="8" width="3.2" height="8" fill="#a84338"/>
+                  </svg>
+                  <kbd class="build-key">1</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Town hall</span>
+                  <span class="build-note">70 wood</span>
+                </span>
+              </button>
 
-            <button type="button" class="build-btn" data-building="townHall" aria-pressed="false" title="Town hall (1)">
-              <span class="build-icon" aria-hidden="true">
-                <svg viewBox="0 0 28 28" focusable="false">
-                  <rect x="5" y="13" width="18" height="10" rx="1" fill="#c8b592"/>
-                  <rect x="10.5" y="7" width="7" height="9" rx="0.8" fill="#dccaa8"/>
-                  <polygon points="14,2.5 20.5,7 7.5,7" fill="#9a775a"/>
-                  <rect x="12.5" y="16" width="3" height="7" rx="0.6" fill="#5b4b3c"/>
-                  <rect x="0.5" y="8" width="3.2" height="8" fill="#a84338"/>
-                </svg>
-              </span>
-              <span class="build-copy">
-                <span class="build-name">Town hall</span>
-                <span class="build-note">One only</span>
-              </span>
-              <kbd class="build-key">1</kbd>
-            </button>
+              <button type="button" class="build-btn" data-building="house" aria-pressed="false" title="House (2)">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="7" y="13" width="14" height="10" rx="1" fill="#d3c2a2"/>
+                    <polygon points="14,5 24,14 4,14" fill="#aa6c55"/>
+                    <rect x="12.3" y="16.5" width="3.4" height="6.5" rx="0.6" fill="#5b4b3c"/>
+                  </svg>
+                  <kbd class="build-key">2</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">House</span>
+                  <span class="build-note">22 wood</span>
+                </span>
+              </button>
 
-            <button type="button" class="build-btn" data-building="house" aria-pressed="false" title="House (2)">
-              <span class="build-icon" aria-hidden="true">
-                <svg viewBox="0 0 28 28" focusable="false">
-                  <rect x="7" y="13" width="14" height="10" rx="1" fill="#d3c2a2"/>
-                  <polygon points="14,5 24,14 4,14" fill="#aa6c55"/>
-                  <rect x="12.3" y="16.5" width="3.4" height="6.5" rx="0.6" fill="#5b4b3c"/>
-                </svg>
-              </span>
-              <span class="build-copy">
-                <span class="build-name">House</span>
-              </span>
-              <kbd class="build-key">2</kbd>
-            </button>
+              <button type="button" class="build-btn" data-building="woodcutter" aria-pressed="false" title="Woodcutter's hut (3)">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="7" y="14" width="14" height="9" rx="1" fill="#a48664"/>
+                    <polygon points="4,14.5 14,8 24,14.5" fill="#6a5746"/>
+                    <rect x="9" y="17" width="4" height="6" rx="0.5" fill="#4b3e33"/>
+                    <rect x="17" y="21" width="6" height="2.3" rx="1.1" fill="#d0ab78"/>
+                    <rect x="18.3" y="18.4" width="5.2" height="2.3" rx="1.1" fill="#bd9867"/>
+                  </svg>
+                  <kbd class="build-key">3</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Woodcutter</span>
+                  <span class="build-note">14 wood</span>
+                </span>
+              </button>
 
-            <button type="button" class="build-btn" data-building="woodcutter" aria-pressed="false" title="Woodcutter's hut (3)">
-              <span class="build-icon" aria-hidden="true">
-                <svg viewBox="0 0 28 28" focusable="false">
-                  <rect x="7" y="14" width="14" height="9" rx="1" fill="#a48664"/>
-                  <polygon points="4,14.5 14,8 24,14.5" fill="#6a5746"/>
-                  <rect x="9" y="17" width="4" height="6" rx="0.5" fill="#4b3e33"/>
-                  <rect x="17" y="21" width="6" height="2.3" rx="1.1" fill="#d0ab78"/>
-                  <rect x="18.3" y="18.4" width="5.2" height="2.3" rx="1.1" fill="#bd9867"/>
-                </svg>
-              </span>
-              <span class="build-copy">
-                <span class="build-name">Woodcutter's hut</span>
-              </span>
-              <kbd class="build-key">3</kbd>
-            </button>
+              <button type="button" class="build-btn" data-building="forager" aria-pressed="false" title="Forager and hunter's hut (4)">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="7" y="14" width="13" height="9" rx="1" fill="#b09c6e"/>
+                    <polygon points="4,14.5 13,7.5 22,14.5" fill="#80774a"/>
+                    <rect x="9" y="17" width="3.5" height="6" rx="0.5" fill="#4b3e33"/>
+                    <rect x="21.5" y="11" width="1.3" height="12" fill="#6b543b"/>
+                    <rect x="18" y="11" width="5.5" height="1.2" fill="#6b543b"/>
+                    <rect x="19.3" y="12.2" width="2" height="4" rx="0.6" fill="#96453a"/>
+                  </svg>
+                  <kbd class="build-key">4</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Forager hut</span>
+                  <span class="build-note">16 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="farm" aria-pressed="false" title="Farm (5)">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="3" y="16" width="22" height="9" rx="1" fill="#5c4a3a"/>
+                    <rect x="5" y="13" width="3" height="4" rx="0.8" fill="#7f9a4d"/>
+                    <rect x="10" y="12" width="3" height="5" rx="0.8" fill="#8ea956"/>
+                    <rect x="15" y="11" width="3" height="6" rx="0.8" fill="#7f9a4d"/>
+                    <rect x="20" y="13" width="3" height="4" rx="0.8" fill="#8ea956"/>
+                    <rect x="13.3" y="6" width="1.4" height="10" fill="#6b543b"/>
+                    <rect x="10.5" y="8" width="7" height="1.4" fill="#6b543b"/>
+                  </svg>
+                  <kbd class="build-key">5</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Farm</span>
+                  <span class="build-note">24 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="well" aria-pressed="false" title="Well (6)">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="9" y="5" width="1.6" height="15" fill="#6b543b"/>
+                    <rect x="17.4" y="5" width="1.6" height="15" fill="#6b543b"/>
+                    <polygon points="14,2 23,8 5,8" fill="#796753"/>
+                    <rect x="6" y="18" width="16" height="6" rx="1.5" fill="#a29c90"/>
+                    <ellipse cx="14" cy="19.2" rx="5.5" ry="1.6" fill="#3f5866"/>
+                  </svg>
+                  <kbd class="build-key">6</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Well</span>
+                  <span class="build-note">12 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="storehouse" aria-pressed="false" title="Storehouse (7)">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="6" y="13" width="17" height="10" rx="1" fill="#b29b79"/>
+                    <polygon points="4,13.5 14.5,6 25,13.5" fill="#6d5745"/>
+                    <rect x="12.4" y="16" width="4.2" height="7" rx="0.6" fill="#4d3f33"/>
+                    <rect x="20" y="18" width="4" height="4" rx="0.6" fill="#8f724f"/>
+                    <rect x="20.4" y="14.7" width="3.2" height="3.2" rx="0.5" fill="#a1815a"/>
+                  </svg>
+                  <kbd class="build-key">7</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Storehouse</span>
+                  <span class="build-note">26 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="buildersLodge" aria-pressed="false" title="Builders' lodge (8)">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="7" y="14" width="13" height="9" rx="1" fill="#ae936c"/>
+                    <polygon points="4,14.5 13.5,7 23,14.5" fill="#66503f"/>
+                    <rect x="9.5" y="17.5" width="3.5" height="5.5" rx="0.5" fill="#4b3e33"/>
+                    <rect x="21.5" y="8" width="1.4" height="15" fill="#6b543b"/>
+                    <rect x="18" y="13" width="8.5" height="1.3" fill="#6b543b"/>
+                    <rect x="22.5" y="6.5" width="1.2" height="7" transform="rotate(35 23 10)" fill="#c19a66"/>
+                  </svg>
+                  <kbd class="build-key">8</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Builders' lodge</span>
+                  <span class="build-note">28 wood</span>
+                </span>
+              </button>
+            </div>
           </div>
         </div>
 

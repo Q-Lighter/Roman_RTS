@@ -3,8 +3,10 @@ import { SETTINGS } from './settings.js';
 import { Terrain } from './terrain.js';
 import { CameraRig } from './camera.js';
 import { Navigation } from './navigation.js';
+import { BuildGrid } from './grid.js';
 import { BuildingPreview, createPlacedBuilding } from './buildings.js';
 import { UnitSystem } from './units.js';
+import { Town } from './town.js';
 import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
 
@@ -60,7 +62,8 @@ function startGame() {
   const nav = new Navigation(terrain, SETTINGS);
   const unitSystem = new UnitSystem(scene, terrain, SETTINGS);
   unitSystem.spawnInitial();
-  const preview = new BuildingPreview(scene, terrain, SETTINGS);
+  const buildGrid = new BuildGrid(scene, terrain, SETTINGS);
+  const preview = new BuildingPreview(scene, terrain, SETTINGS, buildGrid);
 
   const counts = {};
   for (const type of Object.keys(SETTINGS.buildings.types)) counts[type] = 0;
@@ -71,10 +74,43 @@ function startGame() {
     buildings: [],
     counts,
     selection: new Set(),
+    selectedBuilding: null,
     drag: null,
   };
 
-  const ui = new UI(SETTINGS, (type) => toggleBuildMode(type));
+  let town;
+  let ui;
+  town = new Town(SETTINGS, terrain, unitSystem, nav, state.buildings, {
+    notify: (message, tone) => ui.notify(message, tone),
+  });
+  ui = new UI(SETTINGS, {
+    onBuildSelect: (type) => toggleBuildMode(type),
+    onAssignWorker: () => {
+      if (!state.selectedBuilding) return;
+      const result = town.assignWorker(state.selectedBuilding);
+      if (!result.ok) {
+        ui.notify(result.reason, 'error');
+        return;
+      }
+      state.selection.delete(result.unit);
+      unitSystem.setSelected(result.unit, false);
+      syncSelection();
+    },
+    onUnassignWorker: () => {
+      if (!state.selectedBuilding) return;
+      const result = town.unassignWorker(state.selectedBuilding);
+      if (!result.ok) {
+        ui.notify(result.reason, 'error');
+        return;
+      }
+      syncSelection();
+    },
+    onMoveJob: (jobId, direction) => {
+      if (!state.selectedBuilding) return;
+      if (town.moveJob(state.selectedBuilding, jobId, direction)) syncSelection();
+    },
+  });
+
   const input = new Input(canvas, SETTINGS, {
     onKeyDown: handleKeyDown,
     onPointerDown: handlePointerDown,
@@ -91,12 +127,30 @@ function startGame() {
 
   // ---------- Ground picking and screen projection ----------
 
-  function pickGroundAt(clientX, clientY) {
+  function setRay(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndc, cameraRig.camera);
+  }
+
+  function pickGroundAt(clientX, clientY) {
+    setRay(clientX, clientY);
     return terrain.pickGround(raycaster.ray, groundHit);
+  }
+
+  function pickBuildingAt(clientX, clientY) {
+    if (state.buildings.length === 0) return null;
+    setRay(clientX, clientY);
+    const hits = raycaster.intersectObjects(state.buildings.map((b) => b.group), true);
+    for (const hit of hits) {
+      let object = hit.object;
+      while (object) {
+        if (object.userData && object.userData.building) return object.userData.building;
+        object = object.parent;
+      }
+    }
+    return null;
   }
 
   function unitScreenPosition(unit) {
@@ -117,6 +171,7 @@ function startGame() {
     let best = null;
     let bestDistance = SETTINGS.units.pickRadiusPx;
     for (const unit of unitSystem.units) {
+      if (unit.employer) continue; // assigned workers are not directly controlled
       const point = unitScreenPosition(unit);
       if (!point.visible) continue;
       const distance = Math.hypot(point.x - clientX, point.y - clientY);
@@ -130,37 +185,61 @@ function startGame() {
 
   // ---------- Selection ----------
 
-  function syncSelection() {
+  function selectedCounts() {
     let king = 0;
     let people = 0;
     for (const unit of unitSystem.units) {
-      const selected = state.selection.has(unit);
-      if (unit.selected !== selected) unitSystem.setSelected(unit, selected);
-      if (selected) {
-        if (unit.isKing) king++;
-        else people++;
-      }
+      if (!state.selection.has(unit)) continue;
+      if (unit.isKing) king++;
+      else people++;
     }
-    ui.syncSelection({ king, people });
+    return { king, people };
+  }
+
+  function refreshPanel() {
+    if (state.selectedBuilding) {
+      ui.showBuilding(town.getBuildingInfo(state.selectedBuilding));
+    } else {
+      ui.syncSelection(selectedCounts());
+    }
+  }
+
+  // Syncs ring visuals, then updates the selection card (building or units).
+  function syncSelection() {
+    for (const unit of unitSystem.units) {
+      const selected = state.selection.has(unit) && !unit.employer;
+      if (unit.selected !== selected) unitSystem.setSelected(unit, selected);
+    }
+    refreshPanel();
   }
 
   function selectAtPoint(clientX, clientY, additive) {
     const unit = pickUnitAt(clientX, clientY);
-    if (!unit) {
-      if (!additive) state.selection.clear();
-    } else if (additive) {
-      if (state.selection.has(unit)) state.selection.delete(unit);
-      else state.selection.add(unit);
-    } else {
-      state.selection.clear();
-      state.selection.add(unit);
+
+    if (unit) {
+      state.selectedBuilding = null;
+      if (additive) {
+        if (state.selection.has(unit)) state.selection.delete(unit);
+        else state.selection.add(unit);
+      } else {
+        state.selection.clear();
+        state.selection.add(unit);
+      }
+      syncSelection();
+      return;
     }
-    syncSelection();
+
+    if (!additive) {
+      state.selectedBuilding = pickBuildingAt(clientX, clientY);
+      state.selection.clear();
+      syncSelection();
+    }
   }
 
   function selectInBox(rect, additive) {
     const hits = [];
     for (const unit of unitSystem.units) {
+      if (unit.employer) continue;
       const point = unitScreenPosition(unit);
       if (!point.visible) continue;
       if (
@@ -172,6 +251,7 @@ function startGame() {
         hits.push(unit);
       }
     }
+    if (hits.length > 0 || !additive) state.selectedBuilding = null;
     if (!additive) state.selection.clear();
     for (const unit of hits) state.selection.add(unit);
     syncSelection();
@@ -230,7 +310,9 @@ function startGame() {
       state.previewResult = null;
       return;
     }
-    state.previewResult = preview.update(hit.x, hit.z, state.buildings);
+    state.previewResult = preview.update(
+      hit.x, hit.z, state.buildings, town.checkBuild(state.buildMode),
+    );
   }
 
   function toggleBuildMode(type) {
@@ -250,6 +332,7 @@ function startGame() {
     state.buildMode = type;
     state.previewResult = null;
     preview.setType(type);
+    buildGrid.show();
     ui.setBuildMode(type);
     updateCursor();
     refreshPreview();
@@ -260,6 +343,7 @@ function startGame() {
     state.buildMode = null;
     state.previewResult = null;
     preview.hide();
+    buildGrid.hide();
     ui.setBuildMode(null);
     updateCursor();
   }
@@ -275,22 +359,32 @@ function startGame() {
       return;
     }
 
-    const result = preview.update(hit.x, hit.z, state.buildings);
+    const result = preview.update(hit.x, hit.z, state.buildings, town.checkBuild(type));
     state.previewResult = result;
     if (!result.ok) {
       ui.notify(`Can't build there: ${result.reason}`, 'error');
       return;
     }
 
-    const building = createPlacedBuilding(type, hit.x, hit.z, result.baseY, SETTINGS);
+    const building = createPlacedBuilding(type, result, SETTINGS);
+    building.group.userData.building = building;
+    town.registerBuilding(building);
+    town.payCost(type);
     scene.add(building.group);
-    state.buildings.push(building);
     state.counts[type] += 1;
 
     nav.setBuildings(state.buildings);
     unitSystem.onBuildingsChanged(state.buildings, nav);
     ui.updateCounts(state.counts);
-    ui.notify(`${def.label} placed.`, 'info');
+
+    state.selectedBuilding = building;
+    state.selection.clear();
+    syncSelection();
+
+    const message = type === 'townHall'
+      ? 'Town hall site placed. Add workers to build it.'
+      : `${def.label} site placed. It needs builders.`;
+    ui.notify(message, 'info');
 
     if (def.unique) {
       cancelBuildMode();
@@ -311,7 +405,7 @@ function startGame() {
 
   function orderMove(clientX, clientY) {
     if (state.selection.size === 0) {
-      ui.notify('Select a unit or group first.', 'info');
+      ui.notify('Select a free unit or the King first.', 'info');
       return;
     }
 
@@ -328,7 +422,7 @@ function startGame() {
       return;
     }
 
-    const selected = unitSystem.units.filter((unit) => state.selection.has(unit));
+    const selected = unitSystem.units.filter((unit) => state.selection.has(unit) && !unit.employer);
     const result = unitSystem.commandMove(selected, target, nav);
     if (!result.ok) {
       ui.notify(result.reason || 'No way to reach that spot.', 'error');
@@ -343,7 +437,15 @@ function startGame() {
         cancelDrag();
         return;
       }
-      if (state.buildMode) cancelBuildMode();
+      if (state.buildMode) {
+        cancelBuildMode();
+        return;
+      }
+      if (state.selectedBuilding || state.selection.size > 0) {
+        state.selectedBuilding = null;
+        state.selection.clear();
+        syncSelection();
+      }
       return;
     }
     if (event.repeat) return;
@@ -441,6 +543,7 @@ function startGame() {
 
   ui.updateCounts(state.counts);
   ui.setBuildMode(null);
+  ui.updateTown(town.getSummary());
   syncSelection();
   updateCursor();
 
@@ -453,8 +556,13 @@ function startGame() {
     lastTime = now;
 
     cameraRig.update(dt, input.getPanVector());
+    town.update(dt);
     if (state.buildMode) refreshPreview();
     unitSystem.update(dt, state.buildings);
+
+    ui.updateTown(town.getSummary());
+    if (state.selectedBuilding) ui.showBuilding(town.getBuildingInfo(state.selectedBuilding));
+
     renderer.render(scene, cameraRig.camera);
     requestAnimationFrame(frame);
   }
@@ -462,7 +570,10 @@ function startGame() {
 
   // Read-only hook for automated checks. It is only added with ?debug in the URL.
   if (new URLSearchParams(window.location.search).has('debug')) {
-    window.__rts = { state, unitSystem, nav, terrain, cameraRig, preview, input, renderer, scene, settings: SETTINGS };
+    window.__rts = {
+      state, unitSystem, town, nav, terrain, cameraRig, preview, buildGrid, input,
+      renderer, scene, settings: SETTINGS, ui,
+    };
   }
 }
 

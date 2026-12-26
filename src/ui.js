@@ -1,19 +1,58 @@
 // All page text and controls outside the 3D view.
+function setText(el, text) {
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+function floorAmount(value) {
+  return String(Math.round(value + 1e-6));
+}
+
+function formatRate(value) {
+  return Number(value.toFixed(1)).toString();
+}
+
+function formatCost(def) {
+  return Object.entries(def.cost)
+    .map(([resource, amount]) => `${amount} ${resource}`)
+    .join(' + ');
+}
+
 export class UI {
-  constructor(settings, onBuildSelect) {
+  constructor(settings, callbacks = {}) {
     this.settings = settings;
-    this.onBuildSelect = onBuildSelect;
+    this.cb = typeof callbacks === 'function' ? { onBuildSelect: callbacks } : callbacks;
     this.activeType = null;
     this.counts = {};
+    this.panelMode = 'none';
+    this.controlsKey = null;
 
     this.noticeEl = document.getElementById('notice');
     this.placementBanner = document.getElementById('placement-banner');
     this.placementTitle = document.getElementById('placement-title');
+    this.selectionLabel = document.getElementById('selection-label');
     this.selectionTitle = document.getElementById('selection-title');
     this.selectionHint = document.getElementById('selection-hint');
     this.selectionCard = document.getElementById('selection-card');
+    this.buildingControls = document.getElementById('building-controls');
     this.selectionBox = document.getElementById('selection-box');
     this.noticeTimer = null;
+
+    this.hud = {
+      day: document.getElementById('hud-day'),
+      wood: document.getElementById('hud-wood'),
+      woodCap: document.getElementById('hud-wood-cap'),
+      woodUse: document.getElementById('hud-wood-use'),
+      food: document.getElementById('hud-food'),
+      foodCap: document.getElementById('hud-food-cap'),
+      foodUse: document.getElementById('hud-food-use'),
+      water: document.getElementById('hud-water'),
+      waterCap: document.getElementById('hud-water-cap'),
+      waterUse: document.getElementById('hud-water-use'),
+      civTotal: document.getElementById('hud-civ-total'),
+      civFree: document.getElementById('hud-civ-free'),
+      beds: document.getElementById('hud-beds'),
+      homeless: document.getElementById('hud-homeless'),
+    };
 
     this.buttons = Array.from(document.querySelectorAll('.build-btn'));
     this.buttonsByType = new Map();
@@ -22,29 +61,56 @@ export class UI {
       this.buttonsByType.set(type, button);
       button.addEventListener('click', () => {
         button.blur();
-        this.onBuildSelect(type);
+        this.cb.onBuildSelect?.(type);
       });
     }
 
-    this.countEls = new Map();
-    for (const el of document.querySelectorAll('[data-count]')) {
-      this.countEls.set(el.dataset.count, el);
-    }
+    this.buildingControls.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-action]');
+      if (!button || button.disabled) return;
+      button.blur();
+      const action = button.dataset.action;
+      if (action === 'assign') this.cb.onAssignWorker?.();
+      else if (action === 'unassign') this.cb.onUnassignWorker?.();
+      else if (action === 'job-up') this.cb.onMoveJob?.(button.dataset.job, -1);
+      else if (action === 'job-down') this.cb.onMoveJob?.(button.dataset.job, 1);
+    });
   }
+
+  // ---------- Town stores, people and day ----------
+
+  updateTown(info) {
+    setText(this.hud.day, String(info.day));
+    for (const resource of ['wood', 'food', 'water']) {
+      setText(this.hud[resource], floorAmount(info.resources[resource]));
+      setText(this.hud[`${resource}Cap`], `/ ${floorAmount(info.caps[resource])}`);
+    }
+    setText(this.hud.foodUse, `use ${formatRate(info.foodUsePerDay)} / day`);
+    setText(this.hud.waterUse, `use ${formatRate(info.waterUsePerDay)} / day`);
+    setText(this.hud.civTotal, String(info.civilians.total));
+    setText(this.hud.civFree, String(info.civilians.free));
+    setText(this.hud.beds, String(info.housing.beds));
+    setText(this.hud.homeless, String(info.housing.homeless));
+  }
+
+  // ---------- Build menu ----------
 
   updateCounts(counts) {
     this.counts = counts;
     for (const [type, def] of Object.entries(this.settings.buildings.types)) {
       const count = counts[type] || 0;
-      const countEl = this.countEls.get(type);
-      if (countEl) countEl.textContent = def.unique ? `${count} / 1` : String(count);
-
       const button = this.buttonsByType.get(type);
       if (!button) continue;
       const unavailable = Boolean(def.unique && count > 0);
       button.disabled = unavailable;
       const note = button.querySelector('.build-note');
-      if (note && def.unique) note.textContent = unavailable ? 'Placed' : 'One only';
+      if (note) {
+        const cost = formatCost(def);
+        let text;
+        if (def.unique) text = unavailable ? 'Placed' : `${cost} · one only`;
+        else text = `${cost} · ×${count}`;
+        setText(note, text);
+      }
     }
   }
 
@@ -65,7 +131,14 @@ export class UI {
     }
   }
 
+  // ---------- Selection card: units or a building ----------
+
   syncSelection({ king, people }) {
+    this.panelMode = 'units';
+    this.controlsKey = null;
+    this.buildingControls.hidden = true;
+    this.buildingControls.innerHTML = '';
+
     let title;
     if (king > 0 && people > 0) {
       title = `King + ${people} ${people === 1 ? 'person' : 'people'}`;
@@ -77,12 +150,111 @@ export class UI {
       title = 'No one selected';
     }
 
+    this.selectionLabel.textContent = 'Selected';
     this.selectionTitle.textContent = title;
     this.selectionHint.textContent = title === 'No one selected'
-      ? 'Click a unit or drag a box to select.'
-      : 'Right-click the ground to move.';
+      ? 'Click a unit, drag a box, or click a building.'
+      : 'Right-click the ground to move. Assigned workers are not selectable.';
     this.selectionCard.classList.toggle('has-selection', king + people > 0);
+    this.selectionCard.classList.remove('has-building');
   }
+
+  showBuilding(info) {
+    this.panelMode = 'building';
+    this.buildingControls.hidden = false;
+    this.selectionLabel.textContent = 'Building';
+    this.selectionTitle.textContent = info.label;
+    setText(this.selectionHint, info.hint);
+    this.selectionCard.classList.add('has-building');
+    this.selectionCard.classList.remove('has-selection');
+
+    const key = [
+      info.uid,
+      info.completed ? 1 : 0,
+      info.workersEnabled ? 1 : 0,
+      info.maxWorkers,
+      info.jobs.map((job) => `${job.id}:${job.locked ? 1 : 0}`).join(','),
+    ].join('|');
+
+    if (key !== this.controlsKey) {
+      this.controlsKey = key;
+      this._buildBuildingControls(info);
+    }
+    this._updateBuildingControls(info);
+  }
+
+  _buildBuildingControls(info) {
+    const parts = [];
+
+    if (info.workersEnabled) {
+      parts.push(`
+        <div class="worker-row">
+          <span class="worker-label">Workers</span>
+          <span class="worker-spacer"></span>
+          <button type="button" class="worker-btn" data-action="unassign" aria-label="Remove one worker" title="Remove one worker">−</button>
+          <span class="worker-count"><b data-worker-count>0</b> / ${info.maxWorkers}</span>
+          <button type="button" class="worker-btn" data-action="assign" aria-label="Add one worker" title="Add one worker">+</button>
+        </div>
+      `);
+    }
+
+    if (info.jobs.length > 0) {
+      const rows = info.jobs.map((job, index) => `
+        <li class="job-row${job.locked ? ' is-locked' : ''}" data-job="${job.id}">
+          <span class="job-order">${index + 1}</span>
+          <span class="job-copy">
+            <span class="job-name">${job.label}</span>
+            ${job.locked ? `<span class="job-lock">${job.lockedNote}</span>` : ''}
+          </span>
+          <span class="job-count" data-job-count title="Workers on this job">0</span>
+          <button type="button" class="job-btn" data-action="job-up" data-job="${job.id}" aria-label="Move ${job.label} up" title="Move up"${index === 0 ? ' disabled' : ''}>↑</button>
+          <button type="button" class="job-btn" data-action="job-down" data-job="${job.id}" aria-label="Move ${job.label} down" title="Move down"${index === info.jobs.length - 1 ? ' disabled' : ''}>↓</button>
+        </li>
+      `).join('');
+      parts.push(`
+        <div class="job-head"><span>Job list</span><span class="job-head-hint">top first · workers</span></div>
+        <ol class="job-list">${rows}</ol>
+      `);
+    }
+
+    parts.push('<p class="panel-note" id="building-note"></p>');
+    this.buildingControls.innerHTML = parts.join('');
+  }
+
+  _updateBuildingControls(info) {
+    setText(this.selectionHint, info.hint);
+    const note = this.buildingControls.querySelector('#building-note');
+    if (note) {
+      setText(note, info.note || '');
+      note.hidden = !info.note;
+    }
+
+    const assign = this.buildingControls.querySelector('[data-action="assign"]');
+    const unassign = this.buildingControls.querySelector('[data-action="unassign"]');
+    if (assign) {
+      assign.disabled = !info.canAdd;
+      assign.title = info.canAdd ? 'Add one free civilian' : (info.assignHint || 'No free civilians.');
+    }
+    if (unassign) {
+      unassign.disabled = !info.canRemove;
+      unassign.title = info.canRemove ? 'Return one civilian to the free pool' : 'No workers here.';
+    }
+    setText(this.buildingControls.querySelector('[data-worker-count]'), String(info.workers));
+
+    for (const row of this.buildingControls.querySelectorAll('.job-row')) {
+      const id = row.dataset.job;
+      const job = info.jobs.find((entry) => entry.id === id);
+      if (!job) continue;
+      const countEl = row.querySelector('[data-job-count]');
+      const text = job.locked ? '–' : String(job.count);
+      setText(countEl, text);
+      countEl.hidden = job.locked;
+      row.classList.toggle('is-active', job.count > 0);
+      row.classList.toggle('is-locked', job.locked);
+    }
+  }
+
+  // ---------- Notices and drag box ----------
 
   notify(message, tone = 'error') {
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);

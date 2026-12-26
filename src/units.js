@@ -14,6 +14,7 @@ export class UnitSystem {
     this.personLook = settings.units.look.person;
     this.kingLook = settings.units.look.king;
     this.units = [];
+    this.personIndex = 0;
 
     this._createSharedParts();
   }
@@ -118,8 +119,13 @@ export class UnitSystem {
     this._addUnit('king', spawn.king.x, spawn.king.z, 0);
     const count = Math.min(this.u.peopleCount, spawn.people.length);
     for (let i = 0; i < count; i++) {
-      this._addUnit('person', spawn.people[i].x, spawn.people[i].z, i);
+      this._addUnit('person', spawn.people[i].x, spawn.people[i].z, this.personIndex++);
     }
+  }
+
+  // Adds a new free civilian (a newcomer). Returns the unit.
+  addPerson(x, z) {
+    return this._addUnit('person', x, z, this.personIndex++);
   }
 
   _addUnit(kind, x, z, index) {
@@ -153,6 +159,7 @@ export class UnitSystem {
 
     const unit = {
       id: this.units.length,
+      personNumber: index,
       kind,
       isKing,
       x,
@@ -173,11 +180,15 @@ export class UnitSystem {
       bobOffset: 0,
       prevX: x,
       prevZ: z,
+      employer: null,
+      workKey: null,
+      townJob: null,
     };
 
     this._syncTransform(unit);
     this.scene.add(group);
     this.units.push(unit);
+    return unit;
   }
 
   _createPersonVisual(look) {
@@ -431,6 +442,25 @@ export class UnitSystem {
 
     if (moved === 0) return { ok: false, moved: 0, reason: 'No way to reach that spot.' };
     return { ok: true, moved };
+  }
+
+  // Sends one unit to a single work point. Returns true when a path was set.
+  moveToPoint(unit, x, z, nav) {
+    if (!nav.isWalkableWorld(x, z)) return false;
+    const path = nav.findPath({ x: unit.x, z: unit.z }, { x, z });
+    if (!path || path.length === 0) return false;
+    unit.path = path;
+    unit.pathIndex = 0;
+    unit.goal = { x, z };
+    unit.moving = true;
+    return true;
+  }
+
+  stopUnit(unit) {
+    unit.path = null;
+    unit.pathIndex = 0;
+    unit.goal = null;
+    unit.moving = false;
   }
 
   _resolveOverlaps(buildings) {
