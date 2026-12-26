@@ -1,1 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="description" content="South West Devon: first steps on the test ground. Place buildings and lead your people over the hills.">
+    <title>South West Devon · First Steps</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <main id="app">
+      <canvas id="scene" aria-label="3D test terrain"></canvas>
 
+      <div id="hud">
+        <section class="brand panel" aria-label="About and controls">
+          <div class="brand-kicker">
+            <span class="kicker">South West Devon</span>
+            <span class="tag">Update 1</span>
+          </div>
+          <h1>First Steps</h1>
+          <p class="brand-copy">A test ground for your town. Place buildings and lead your people over the hills.</p>
+          <div class="rule" aria-hidden="true"></div>
+          <dl class="controls">
+            <div class="control-row">
+              <dt><kbd>WASD</kbd><span class="or">/</span><kbd>Arrows</kbd></dt>
+              <dd>Move camera</dd>
+            </div>
+            <div class="control-row">
+              <dt>Screen edges</dt>
+              <dd>Move camera</dd>
+            </div>
+            <div class="control-row">
+              <dt>Click <span class="or">/</span> drag</dt>
+              <dd>Select units</dd>
+            </div>
+            <div class="control-row">
+              <dt>Right-click</dt>
+              <dd>Move selected units</dd>
+            </div>
+            <div class="control-row">
+              <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span class="or">·</span><kbd>Esc</kbd></dt>
+              <dd>Build <span class="or">/</span> cancel</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="ledger panel" aria-label="Buildings built">
+          <h2>Settlement</h2>
+          <ul>
+            <li>
+              <span class="ledger-dot dot-hall" aria-hidden="true"></span>
+              <span class="ledger-name">Town hall</span>
+              <span class="ledger-count" data-count="townHall">0 / 1</span>
+            </li>
+            <li>
+              <span class="ledger-dot dot-house" aria-hidden="true"></span>
+              <span class="ledger-name">Houses</span>
+              <span class="ledger-count" data-count="house">0</span>
+            </li>
+            <li>
+              <span class="ledger-dot dot-hut" aria-hidden="true"></span>
+              <span class="ledger-name">Woodcutter's huts</span>
+              <span class="ledger-count" data-count="woodcutter">0</span>
+            </li>
+          </ul>
+        </section>
+
+        <section id="selection-card" class="selection panel" aria-label="Current selection">
+          <span class="selection-label">Selected</span>
+          <strong id="selection-title">No one selected</strong>
+          <span id="selection-hint">Click a unit or drag a box to select.</span>
+        </section>
+
+        <div class="dock">
+          <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+          <div id="placement-banner" class="placement-banner" hidden>
+            <span class="placement-pulse" aria-hidden="true"></span>
+            <span id="placement-title">Placing: House</span>
+            <span class="placement-rule" aria-hidden="true"></span>
+            <span class="placement-tip">Click the map to place · Esc cancels</span>
+          </div>
+
+          <div class="build-bar panel" role="toolbar" aria-label="Build menu">
+            <div class="build-heading">
+              <span>Build</span>
+              <small>Keys 1 – 3</small>
+            </div>
+            <div class="build-divider" aria-hidden="true"></div>
+
+            <button type="button" class="build-btn" data-building="townHall" aria-pressed="false" title="Town hall (1)">
+              <span class="build-icon" aria-hidden="true">
+                <svg viewBox="0 0 28 28" focusable="false">
+                  <rect x="5" y="13" width="18" height="10" rx="1" fill="#c8b592"/>
+                  <rect x="10.5" y="7" width="7" height="9" rx="0.8" fill="#dccaa8"/>
+                  <polygon points="14,2.5 20.5,7 7.5,7" fill="#9a775a"/>
+                  <rect x="12.5" y="16" width="3" height="7" rx="0.6" fill="#5b4b3c"/>
+                  <rect x="0.5" y="8" width="3.2" height="8" fill="#a84338"/>
+                </svg>
+              </span>
+              <span class="build-copy">
+                <span class="build-name">Town hall</span>
+                <span class="build-note">One only</span>
+              </span>
+              <kbd class="build-key">1</kbd>
+            </button>
+
+            <button type="button" class="build-btn" data-building="house" aria-pressed="false" title="House (2)">
+              <span class="build-icon" aria-hidden="true">
+                <svg viewBox="0 0 28 28" focusable="false">
+                  <rect x="7" y="13" width="14" height="10" rx="1" fill="#d3c2a2"/>
+                  <polygon points="14,5 24,14 4,14" fill="#aa6c55"/>
+                  <rect x="12.3" y="16.5" width="3.4" height="6.5" rx="0.6" fill="#5b4b3c"/>
+                </svg>
+              </span>
+              <span class="build-copy">
+                <span class="build-name">House</span>
+              </span>
+              <kbd class="build-key">2</kbd>
+            </button>
+
+            <button type="button" class="build-btn" data-building="woodcutter" aria-pressed="false" title="Woodcutter's hut (3)">
+              <span class="build-icon" aria-hidden="true">
+                <svg viewBox="0 0 28 28" focusable="false">
+                  <rect x="7" y="14" width="14" height="9" rx="1" fill="#a48664"/>
+                  <polygon points="4,14.5 14,8 24,14.5" fill="#6a5746"/>
+                  <rect x="9" y="17" width="4" height="6" rx="0.5" fill="#4b3e33"/>
+                  <rect x="17" y="21" width="6" height="2.3" rx="1.1" fill="#d0ab78"/>
+                  <rect x="18.3" y="18.4" width="5.2" height="2.3" rx="1.1" fill="#bd9867"/>
+                </svg>
+              </span>
+              <span class="build-copy">
+                <span class="build-name">Woodcutter's hut</span>
+              </span>
+              <kbd class="build-key">3</kbd>
+            </button>
+          </div>
+        </div>
+
+        <div id="selection-box" class="selection-box" hidden></div>
+      </div>
+
+      <div id="fatal" class="fatal" role="alert" hidden>
+        <div class="fatal-card panel">
+          <span class="kicker">South West Devon</span>
+          <h2>The scene could not start.</h2>
+          <p>This game needs a browser with WebGL 2. Reload the page or try a newer browser.</p>
+          <p class="fatal-detail" data-fatal-detail></p>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
