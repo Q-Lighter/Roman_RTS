@@ -40,6 +40,13 @@ export class UI {
     this.followerSummary = document.getElementById('follower-summary');
     this.followerList = document.getElementById('follower-list');
     this.followerKey = null;
+    this.attackWarning = document.getElementById('attack-warning');
+    this.gameOverEl = document.getElementById('game-over');
+    this.gameOverReason = document.getElementById('game-over-reason');
+    this.restartBtn = document.getElementById('restart-btn');
+    this.testButtons = Array.from(document.querySelectorAll('.test-btn'));
+    this.testFps = document.getElementById('hud-fps');
+    this.testUnits = document.getElementById('hud-units');
     this.placementRotation = document.getElementById('placement-rotation');
     this.selectionBox = document.getElementById('selection-box');
     this.noticeTimer = null;
@@ -61,6 +68,8 @@ export class UI {
       civFree: document.getElementById('hud-civ-free'),
       beds: document.getElementById('hud-beds'),
       homeless: document.getElementById('hud-homeless'),
+      militia: document.getElementById('hud-militia'),
+      wounded: document.getElementById('hud-wounded'),
     };
 
     this.buttons = Array.from(document.querySelectorAll('.build-btn'));
@@ -83,6 +92,11 @@ export class UI {
       else if (action === 'unassign') this.cb.onUnassignWorker?.();
       else if (action === 'job-up') this.cb.onMoveJob?.(button.dataset.job, -1);
       else if (action === 'job-down') this.cb.onMoveJob?.(button.dataset.job, 1);
+      else if (action === 'repair-add') this.cb.onAssignRepairer?.();
+      else if (action === 'repair-remove') this.cb.onUnassignRepairer?.();
+      else if (action === 'call-tools') this.cb.onCallToArms?.('tools');
+      else if (action === 'call-spears') this.cb.onCallToArms?.('spears');
+      else if (action === 'stand-down') this.cb.onStandDown?.();
     });
 
     if (this.followControls) {
@@ -92,6 +106,21 @@ export class UI {
         button.blur();
         if (button.dataset.action === 'follow') this.cb.onAskFollow?.();
         else if (button.dataset.action === 'dismiss') this.cb.onDismissFollowers?.();
+      });
+    }
+
+    for (const button of this.testButtons) {
+      button.addEventListener('click', () => {
+        button.blur();
+        if (button.dataset.test === 'attack') this.cb.onStartAttack?.();
+        else if (button.dataset.test === 'spawn300') this.cb.onSpawnStress?.();
+      });
+    }
+
+    if (this.restartBtn) {
+      this.restartBtn.addEventListener('click', () => {
+        this.restartBtn.blur();
+        this.cb.onRestart?.();
       });
     }
   }
@@ -110,6 +139,36 @@ export class UI {
     setText(this.hud.civFree, String(info.civilians.free));
     setText(this.hud.beds, String(info.housing.beds));
     setText(this.hud.homeless, String(info.housing.homeless));
+    const militia = info.militia || { count: 0, wounded: 0 };
+    setText(this.hud.militia, String(militia.count));
+    setText(this.hud.wounded, String(militia.wounded));
+  }
+
+  // ---------- Romans, warnings and test readouts ----------
+
+  updateCombat(info) {
+    if (this.attackWarning) {
+      if (info.warningActive && info.warningText) {
+        setText(this.attackWarning, info.warningText);
+        this.attackWarning.dataset.tone = info.warningTone || 'warning';
+        this.attackWarning.hidden = false;
+      } else if (!this.attackWarning.hidden) {
+        this.attackWarning.hidden = true;
+      }
+    }
+  }
+
+  updateTestInfo({ fps = 0, units = 0 } = {}) {
+    setText(this.testFps, String(fps));
+    setText(this.testUnits, String(units));
+  }
+
+  showGameOver(reason) {
+    if (this.attackWarning) this.attackWarning.hidden = true;
+    if (!this.gameOverEl) return;
+    setText(this.gameOverReason, reason || 'The town has fallen.');
+    this.gameOverEl.hidden = false;
+    if (this.restartBtn) this.restartBtn.focus();
   }
 
   // ---------- Build menu ----------
@@ -272,6 +331,7 @@ export class UI {
       info.completed ? 1 : 0,
       info.workersEnabled ? 1 : 0,
       info.maxWorkers,
+      info.hall ? 1 : 0,
       info.jobs.map((job) => `${job.id}:${job.locked ? 1 : 0}`).join(','),
     ].join('|');
 
@@ -293,6 +353,26 @@ export class UI {
           <button type="button" class="worker-btn" data-action="unassign" aria-label="Remove one worker" title="Remove one worker">−</button>
           <span class="worker-count"><b data-worker-count>0</b> / ${info.maxWorkers}</span>
           <button type="button" class="worker-btn" data-action="assign" aria-label="Add one worker" title="Add one worker">+</button>
+        </div>
+      `);
+    }
+
+    if (info.hall) {
+      parts.push(`
+        <div class="worker-row repair-row">
+          <span class="worker-label">Repairers</span>
+          <span class="worker-spacer"></span>
+          <button type="button" class="worker-btn" data-action="repair-remove" aria-label="Remove one repairer" title="Remove one repairer">−</button>
+          <span class="worker-count"><b data-repair-count>0</b> / ${info.hall.maxRepairers}</span>
+          <button type="button" class="worker-btn" data-action="repair-add" aria-label="Add one repairer" title="Add one repairer">+</button>
+        </div>
+        <div class="arms-block">
+          <div class="arms-head"><span>Call to arms</span><span class="arms-status" data-arms-status>Militia: 0 · Wounded: 0</span></div>
+          <div class="arms-buttons">
+            <button type="button" class="follow-btn arms-btn" data-action="call-tools">Work tools</button>
+            <button type="button" class="follow-btn arms-btn" data-action="call-spears">Spears</button>
+            <button type="button" class="follow-btn arms-btn arms-stand" data-action="stand-down">Stand down</button>
+          </div>
         </div>
       `);
     }
@@ -339,6 +419,43 @@ export class UI {
       unassign.title = info.canRemove ? 'Return one civilian to the free pool' : 'No workers here.';
     }
     setText(this.buildingControls.querySelector('[data-worker-count]'), String(info.workers));
+
+    if (info.hall) {
+      const hall = info.hall;
+      const repairAdd = this.buildingControls.querySelector('[data-action="repair-add"]');
+      const repairRemove = this.buildingControls.querySelector('[data-action="repair-remove"]');
+      setText(this.buildingControls.querySelector('[data-repair-count]'), String(hall.repairers));
+      if (repairAdd) {
+        repairAdd.disabled = !hall.canAddRepairer;
+        repairAdd.title = hall.addRepairerHint;
+      }
+      if (repairRemove) {
+        repairRemove.disabled = !hall.canRemoveRepairer;
+        repairRemove.title = hall.canRemoveRepairer ? 'Return one repairer to the free pool' : 'No repairers assigned.';
+      }
+      const callTools = this.buildingControls.querySelector('[data-action="call-tools"]');
+      const callSpears = this.buildingControls.querySelector('[data-action="call-spears"]');
+      const standDown = this.buildingControls.querySelector('[data-action="stand-down"]');
+      if (callTools) {
+        callTools.disabled = !hall.canCallTools;
+        callTools.title = hall.canCallTools ? 'Call every able civilian to arms with work tools' : 'Everyone able already has a tool.';
+      }
+      if (callSpears) {
+        setText(callSpears, hall.spearCost > 0
+          ? `Spears (${hall.spearCost} wood)`
+          : 'Spears');
+        callSpears.disabled = !hall.canCallSpears;
+        callSpears.title = !hall.canCallSpears
+          ? (hall.spearCost > 0 ? `Need ${hall.spearCost} wood.` : 'Everyone able already has a spear.')
+          : 'Call every able civilian to arms with sharpened spears';
+      }
+      if (standDown) {
+        standDown.disabled = !hall.canStandDown;
+        standDown.title = hall.canStandDown ? 'Send the militia back to civilian life' : 'No one is called to arms.';
+      }
+      setText(this.buildingControls.querySelector('[data-arms-status]'),
+        `Militia: ${hall.militia}${hall.militiaWeapon ? ` (${hall.militiaWeapon})` : ''} · Wounded: ${hall.wounded}`);
+    }
 
     for (const row of this.buildingControls.querySelectorAll('.job-row')) {
       const id = row.dataset.job;

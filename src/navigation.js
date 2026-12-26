@@ -82,9 +82,15 @@ export class Navigation {
 
     this.baseWalkable = new Uint8Array(this.count);
     this.walkable = new Uint8Array(this.count);
+    this.romanWalkable = new Uint8Array(this.count);
+    // Defense cells are blocked for Romans, but can be crossed at extra cost so they pick a breach.
+    this.defenseGrid = new Uint8Array(this.count);
+    this.defenseGate = new Uint8Array(this.count);
+    this.defenseUid = new Int32Array(this.count);
     this.buildings = [];
     this._buildBaseGrid();
     this.walkable.set(this.baseWalkable);
+    this.romanWalkable.set(this.baseWalkable);
   }
 
   cellCenterX(ix) {
@@ -102,17 +108,27 @@ export class Navigation {
     return iz * this.cols + ix;
   }
 
-  isWalkableWorld(x, z) {
+  isWalkableWorld(x, z, team = 'town') {
     const index = this.cellAt(x, z);
-    return index >= 0 && this.walkable[index] === 1;
+    if (index < 0) return false;
+    const grid = team === 'roman' ? this.romanWalkable : this.walkable;
+    return grid[index] === 1;
   }
 
   setBuildings(buildings) {
     this.buildings = buildings;
     this.walkable.set(this.baseWalkable);
+    this.romanWalkable.set(this.baseWalkable);
+    this.defenseGrid.fill(0);
+    this.defenseGate.fill(0);
+    this.defenseUid.fill(0);
 
+    const defs = this.settings.buildings.types;
     const padding = this.maxUnitRadius + this.nav.buildingPadding;
     for (const building of buildings) {
+      const def = defs[building.type] || {};
+      const opensForTownsfolk = Boolean(def.opensForTownsfolk);
+      const isDefense = def.defense === 'fence' || def.defense === 'gate';
       const rx = building.width / 2 + padding;
       const rz = building.depth / 2 + padding;
       const i0 = Math.max(0, Math.ceil((building.x - rx + this.half) / this.cell - 0.5));
@@ -122,18 +138,29 @@ export class Navigation {
       for (let iz = j0; iz <= j1; iz++) {
         const row = iz * this.cols;
         for (let ix = i0; ix <= i1; ix++) {
-          this.walkable[row + ix] = 0;
+          const index = row + ix;
+          // Gates stay open for townsfolk. Fences and gates both block Romans.
+          if (!opensForTownsfolk) this.walkable[index] = 0;
+          this.romanWalkable[index] = 0;
+          if (isDefense) {
+            this.defenseGrid[index] = 1;
+            this.defenseGate[index] = def.defense === 'gate' ? 1 : 0;
+            this.defenseUid[index] = building.uid || 0;
+          }
         }
       }
     }
   }
 
   // A short, player-facing reason why a point cannot take a move order.
-  blockReasonAt(x, z) {
+  blockReasonAt(x, z, team = 'town') {
     if (!this.terrain.inBounds(x, z, this.nav.boundaryInset)) return 'outside';
 
+    const defs = this.settings.buildings.types;
     const padding = this.maxUnitRadius + this.nav.buildingPadding;
     for (const building of this.buildings) {
+      const def = defs[building.type];
+      if (team === 'town' && def && def.opensForTownsfolk) continue;
       if (
         Math.abs(x - building.x) <= building.width / 2 + padding &&
         Math.abs(z - building.z) <= building.depth / 2 + padding
@@ -144,7 +171,8 @@ export class Navigation {
 
     const index = this.cellAt(x, z);
     if (index < 0) return 'outside';
-    if (this.walkable[index] === 0) return 'steep';
+    const grid = team === 'roman' ? this.romanWalkable : this.walkable;
+    if (grid[index] === 0) return 'steep';
     return null;
   }
 

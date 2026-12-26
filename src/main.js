@@ -7,6 +7,7 @@ import { BuildGrid } from './grid.js';
 import { BuildingPreview, createPlacedBuilding } from './buildings.js';
 import { UnitSystem } from './units.js';
 import { Town } from './town.js';
+import { CombatSystem } from './combat.js';
 import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
 
@@ -77,12 +78,23 @@ function startGame() {
     selectedBuilding: null,
     drag: null,
     buildRotation: 0,
+    gameOver: false,
   };
 
   let town;
   let ui;
+  let combat;
   town = new Town(SETTINGS, terrain, unitSystem, nav, state.buildings, {
     notify: (message, tone) => ui.notify(message, tone),
+  });
+  combat = new CombatSystem(scene, terrain, SETTINGS, unitSystem, town, nav, {
+    removeBuilding: (building) => removeBuilding(building),
+    notify: (message, tone) => ui.notify(message, tone),
+    onUnitRemoved: (unit) => {
+      state.selection.delete(unit);
+      unitSystem.setSelected(unit, false);
+    },
+    onGameOver: (reason) => handleGameOver(reason),
   });
   ui = new UI(SETTINGS, {
     onBuildSelect: (type) => toggleBuildMode(type),
@@ -112,6 +124,53 @@ function startGame() {
     },
     onAskFollow: handleAskFollow,
     onDismissFollowers: handleDismissFollowers,
+    onAssignRepairer: () => {
+      if (!state.selectedBuilding) return;
+      const result = town.assignRepairer(state.selectedBuilding);
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      syncSelection();
+    },
+    onUnassignRepairer: () => {
+      if (!state.selectedBuilding) return;
+      const result = town.unassignRepairer(state.selectedBuilding);
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      syncSelection();
+    },
+    onCallToArms: (weapon) => {
+      const result = town.callToArms(weapon);
+      if (!result.ok) {
+        ui.notify(result.reason, 'error');
+        return;
+      }
+      const label = weapon === 'spears' ? 'sharpened spears' : 'work tools';
+      const total = town.getSummary().militia.count;
+      ui.notify(`${total} ${total === 1 ? 'civilian' : 'civilians'} called to arms with ${label}.`, 'info');
+      syncSelection();
+    },
+    onStandDown: () => {
+      const result = town.standDown();
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      ui.notify('Militia stood down.', 'info');
+      syncSelection();
+    },
+    onStartAttack: () => {
+      const result = combat.startAttackNow();
+      if (!result.ok) ui.notify(result.reason, 'info');
+    },
+    onSpawnStress: () => {
+      const result = combat.spawnStressTest();
+      if (!result.ok) ui.notify(result.reason, 'info');
+    },
+    onRestart: () => window.location.reload(),
   });
 
   const input = new Input(canvas, SETTINGS, {
@@ -157,7 +216,9 @@ function startGame() {
   }
 
   function unitScreenPosition(unit) {
-    const look = unit.isKing ? SETTINGS.units.look.king : SETTINGS.units.look.person;
+    const look = unit.isKing
+      ? SETTINGS.units.look.king
+      : unit.isRoman ? SETTINGS.units.look.roman : SETTINGS.units.look.person;
     const height = SETTINGS.units.pickHeight * look.scale;
     projected
       .set(unit.x, terrain.heightAt(unit.x, unit.z) + height, unit.z)
@@ -174,9 +235,11 @@ function startGame() {
   // After it is finished, only the King can be selected directly.
   // Destroying the hall later does not turn direct civilian control back on.
   function canSelectDirectly(unit) {
-    if (unit.following || unit.employer) return false;
+    if (!unit || unit.dead || unit.team !== 'town' || unit.wounded) return false;
+    if (unit.isKing) return true;
+    if (unit.following || unit.employer || unit.militia || unit.repairer) return false;
     if (town.directControl) return true;
-    return unit.isKing;
+    return false;
   }
 
   function pickUnitAt(clientX, clientY) {
@@ -210,7 +273,7 @@ function startGame() {
 
   function selectionInfo() {
     const counts = selectedCounts();
-    const king = unitSystem.units.find((unit) => unit.isKing) || null;
+    const king = town._king();
     const followers = town.followers();
     return {
       ...counts,
@@ -240,9 +303,20 @@ function startGame() {
 
   function handleDirectControlLost() {
     for (const unit of unitSystem.units) {
-      if (!unit.isKing) state.selection.delete(unit);
+      if (unit.isKing || unit.team !== 'town') continue;
+      state.selection.delete(unit);
     }
     syncSelection();
+  }
+
+  function handleGameOver(reason) {
+    state.gameOver = true;
+    cancelDrag();
+    if (state.buildMode) cancelBuildMode();
+    state.selection.clear();
+    state.selectedBuilding = null;
+    syncSelection();
+    ui.showGameOver(reason);
   }
 
   function selectAtPoint(clientX, clientY, additive) {
@@ -348,6 +422,7 @@ function startGame() {
   }
 
   function toggleBuildMode(type) {
+    if (state.gameOver) return;
     const def = SETTINGS.buildings.types[type];
     if (!def) return;
 
@@ -385,7 +460,7 @@ function startGame() {
 
   function attemptPlace(clientX, clientY) {
     const type = state.buildMode;
-    if (!type) return;
+    if (!type || state.gameOver) return;
     const def = SETTINGS.buildings.types[type];
 
     const hit = pickGroundAt(clientX, clientY);
@@ -451,6 +526,7 @@ function startGame() {
   }
 
   function orderMove(clientX, clientY) {
+    if (state.gameOver) return;
     const selected = unitSystem.units.filter((unit) => state.selection.has(unit) && canSelectDirectly(unit));
     if (selected.length === 0) {
       ui.notify(town.directControl ? 'Select a free unit or the King first.' : 'Select the King first.', 'info');
@@ -483,6 +559,7 @@ function startGame() {
   // ---------- Followers ----------
 
   function handleAskFollow() {
+    if (state.gameOver) return;
     const result = town.askNearbyToFollow();
     if (!result.ok) {
       ui.notify(result.reason || 'No civilians are nearby.', 'info');
@@ -498,6 +575,7 @@ function startGame() {
   }
 
   function handleDismissFollowers() {
+    if (state.gameOver) return;
     const result = town.dismissFollowers();
     if (!result.ok) {
       ui.notify('No one is following the King.', 'info');
@@ -510,6 +588,7 @@ function startGame() {
   // ---------- Input callbacks ----------
 
   function handleKeyDown(event) {
+    if (state.gameOver) return;
     if (event.code === SETTINGS.controls.cancelKey) {
       if (state.drag) {
         cancelDrag();
@@ -546,6 +625,7 @@ function startGame() {
   }
 
   function handlePointerDown(event) {
+    if (state.gameOver) return;
     const active = document.activeElement;
     if (active && active !== document.body && typeof active.blur === 'function') {
       active.blur();
@@ -637,29 +717,46 @@ function startGame() {
   ui.updateCounts(state.counts);
   ui.setBuildMode(null);
   ui.updateTown(town.getSummary());
+  ui.updateCombat(combat.getStatus());
+  ui.updateTestInfo({ fps: 0, units: unitSystem.units.length });
   syncSelection();
   updateCursor();
 
   let lastTime = performance.now();
+  let fps = 0;
+  let fpsFrames = 0;
+  let fpsTime = 0;
   let wasDirectControl = town.directControl;
   function frame(now) {
-    const dt = Math.min(
-      SETTINGS.rendering.maxDeltaSeconds,
-      Math.max(0, (now - lastTime) / 1000),
-    );
+    const rawDt = Math.max(0, (now - lastTime) / 1000);
+    const dt = Math.min(SETTINGS.rendering.maxDeltaSeconds, rawDt);
     lastTime = now;
 
+    fpsFrames += 1;
+    fpsTime += rawDt;
+    if (fpsTime >= 0.5) {
+      fps = Math.round(fpsFrames / fpsTime);
+      fpsFrames = 0;
+      fpsTime = 0;
+    }
+
     cameraRig.update(dt, input.getPanVector());
-    town.update(dt);
-    if (wasDirectControl && !town.directControl) {
-      wasDirectControl = false;
-      handleDirectControlLost();
+    if (!state.gameOver) {
+      town.update(dt);
+      combat.update(dt);
+      if (wasDirectControl && !town.directControl) {
+        wasDirectControl = false;
+        handleDirectControlLost();
+      }
+      unitSystem.update(dt, state.buildings);
     }
     if (state.buildMode) refreshPreview();
-    unitSystem.update(dt, state.buildings);
 
     ui.updateTown(town.getSummary());
+    ui.updateCombat(combat.getStatus());
+    ui.updateTestInfo({ fps, units: unitSystem.units.length });
     refreshPanel();
+    combat.updateHealthBars(cameraRig.camera);
 
     renderer.render(scene, cameraRig.camera);
     requestAnimationFrame(frame);
@@ -669,8 +766,9 @@ function startGame() {
   // Read-only hook for automated checks. It is only added with ?debug in the URL.
   if (new URLSearchParams(window.location.search).has('debug')) {
     window.__rts = {
-      state, unitSystem, town, nav, terrain, cameraRig, preview, buildGrid, input,
+      state, unitSystem, town, combat, nav, terrain, cameraRig, preview, buildGrid, input,
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
+      getFps: () => fps,
     };
   }
 }

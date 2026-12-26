@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <meta name="description" content="South West Devon: a working town on the test ground. Gather wood, food and water, build homes, and grow the settlement.">
-    <title>South West Devon · A Working Town</title>
+    <meta name="description" content="South West Devon: build a town, call the militia, fence the land and hold off the first Romans.">
+    <title>South West Devon · First Romans</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg">
     <link rel="stylesheet" href="./styles.css">
   </head>
@@ -14,13 +14,14 @@
       <canvas id="scene" aria-label="3D test terrain"></canvas>
 
       <div id="hud">
+        <div class="left-stack">
         <section class="brand panel" aria-label="About and controls">
           <div class="brand-kicker">
             <span class="kicker">South West Devon</span>
-            <span class="tag">Update 2</span>
+            <span class="tag">Update 3</span>
           </div>
-          <h1>A Working Town</h1>
-          <p class="brand-copy">Gather wood, food and water. Build homes and workplaces, then grow the town.</p>
+          <h1>First Romans</h1>
+          <p class="brand-copy">Gather, build and grow the town. Call civilians to arms, fence the land and hold off the Romans.</p>
           <div class="rule" aria-hidden="true"></div>
           <dl class="controls">
             <div class="control-row">
@@ -48,11 +49,26 @@
               <dd>Assign workers, set jobs</dd>
             </div>
             <div class="control-row">
-              <dt><kbd>1</kbd>–<kbd>8</kbd><kbd>R</kbd><kbd>Esc</kbd></dt>
+              <dt>Town hall</dt>
+              <dd>Repairers, call to arms</dd>
+            </div>
+            <div class="control-row">
+              <dt><kbd>1</kbd>–<kbd>0</kbd><kbd>R</kbd><kbd>Esc</kbd></dt>
               <dd>Build <span class="or">/</span> rotate <span class="or">/</span> cancel</dd>
             </div>
           </dl>
         </section>
+        <section class="test-panel panel" aria-label="Test controls">
+          <div class="test-head">
+            <span class="test-title">Test</span>
+            <span class="test-perf"><b id="hud-fps">--</b> FPS · <b id="hud-units">11</b> units</span>
+          </div>
+          <div class="test-actions">
+            <button type="button" class="test-btn" data-test="attack" title="Start the next Roman attack now">Attack now</button>
+            <button type="button" class="test-btn" data-test="spawn300" title="Spawn 300 Roman units for the stress test">Spawn 300 units</button>
+          </div>
+        </section>
+        </div>
 
         <aside class="right-stack">
           <section class="ledger panel town-panel" aria-label="Town stores and people">
@@ -89,6 +105,10 @@
                 <span class="people-label">Housing</span>
                 <span class="people-value"><b id="hud-beds">0</b> beds · <b id="hud-homeless">11</b> homeless</span>
               </div>
+              <div class="people-row">
+                <span class="people-label">Defence</span>
+                <span class="people-value"><b id="hud-militia">0</b> militia · <b id="hud-wounded">0</b> wounded</span>
+              </div>
             </div>
           </section>
 
@@ -106,6 +126,8 @@
           </section>
         </aside>
 
+        <div id="attack-warning" class="attack-warning" role="alert" hidden></div>
+
         <div class="dock">
           <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
 
@@ -120,7 +142,7 @@
           <div class="build-bar panel" role="toolbar" aria-label="Build menu">
             <div class="build-heading">
               <span>Build</span>
-              <small>Keys 1 – 8</small>
+              <small>Keys 1 – 0</small>
             </div>
             <div class="build-grid">
               <button type="button" class="build-btn" data-building="townHall" aria-pressed="false" title="Town hall (1)">
@@ -260,11 +282,72 @@
                   <span class="build-note">28 wood</span>
                 </span>
               </button>
+
+              <button type="button" class="build-btn" data-building="healer" aria-pressed="false" title="Healer's hut (9)">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="6" y="14" width="16" height="9" rx="1" fill="#c8bfa2"/>
+                    <polygon points="4,14.5 14,7 24,14.5" fill="#6f7752"/>
+                    <rect x="12.5" y="17" width="3" height="6" rx="0.5" fill="#4b3e33"/>
+                    <rect x="18.3" y="16.3" width="4.4" height="1.5" rx="0.4" fill="#6f9a5b"/>
+                    <rect x="19.75" y="14.8" width="1.5" height="4.4" rx="0.4" fill="#6f9a5b"/>
+                  </svg>
+                  <kbd class="build-key">9</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Healer's hut</span>
+                  <span class="build-note">30 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="fence" aria-pressed="false" title="Wooden fence (0)">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="4" y="12" width="2.4" height="12" rx="0.6" fill="#6b543b"/>
+                    <rect x="12.8" y="12" width="2.4" height="12" rx="0.6" fill="#6b543b"/>
+                    <rect x="21.6" y="12" width="2.4" height="12" rx="0.6" fill="#6b543b"/>
+                    <rect x="3" y="15.5" width="22" height="2.2" rx="0.6" fill="#9a7d5e"/>
+                    <rect x="3" y="20" width="22" height="2.2" rx="0.6" fill="#9a7d5e"/>
+                  </svg>
+                  <kbd class="build-key">0</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Wooden fence</span>
+                  <span class="build-note">3 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="gate" aria-pressed="false" title="Wooden gate (click to build, R rotates)">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="4.5" y="6" width="3" height="18" rx="0.6" fill="#6b543b"/>
+                    <rect x="20.5" y="6" width="3" height="18" rx="0.6" fill="#6b543b"/>
+                    <rect x="4" y="5" width="20" height="3" rx="0.8" fill="#7d6448"/>
+                    <rect x="9" y="10.5" width="2.2" height="12" rx="0.5" fill="#9a7d5e"/>
+                    <rect x="16.8" y="10.5" width="2.2" height="12" rx="0.5" fill="#9a7d5e"/>
+                    <rect x="11.2" y="12" width="1.8" height="1.4" fill="#8a6c4a"/>
+                    <rect x="15" y="12" width="1.8" height="1.4" fill="#8a6c4a"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Wooden gate</span>
+                  <span class="build-note">8 wood</span>
+                </span>
+              </button>
             </div>
           </div>
         </div>
 
         <div id="selection-box" class="selection-box" hidden></div>
+      </div>
+
+      <div id="game-over" class="game-over" role="dialog" aria-modal="true" aria-labelledby="game-over-title" hidden>
+        <div class="game-over-card panel">
+          <span class="kicker">South West Devon</span>
+          <h2 id="game-over-title">The town has fallen.</h2>
+          <p id="game-over-reason"></p>
+          <button type="button" id="restart-btn" class="restart-btn">Restart</button>
+        </div>
       </div>
 
       <div id="fatal" class="fatal" role="alert" hidden>

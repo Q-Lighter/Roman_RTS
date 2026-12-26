@@ -21,6 +21,8 @@ export class Town {
     this.allocations = new Map();
     this.newcomerTimer = 0;
     this.uidCounter = 1;
+    this.repairers = [];
+    this.raidActive = false;
     // Direct unit control starts on. A finished town hall turns it off for good.
     this.directControl = true;
   }
@@ -34,6 +36,8 @@ export class Town {
     building.builders = 0;
     building.builderCount = 0;
     building.finishedAt = null;
+    building.maxHealth = this.types[building.type].health ?? 100;
+    building.health = building.maxHealth;
     building.workers = [];
     building.jobOrder = this.types[building.type].jobs.slice();
     building.jobCounts = {};
@@ -71,27 +75,39 @@ export class Town {
 
   // ---------- People and housing ----------
 
+  _townUnits() {
+    return this.unitSystem.units.filter((unit) => unit.team === 'town' && !unit.dead);
+  }
+
   civilians() {
-    return this.unitSystem.units.filter((unit) => !unit.isKing);
+    return this.unitSystem.units.filter((unit) => unit.team === 'town' && !unit.isKing && !unit.dead);
   }
 
   freeCivilians() {
-    return this.civilians().filter((unit) => unit.employer === null && !unit.following).length;
+    return this.civilians().filter((unit) =>
+      unit.employer === null && !unit.following && !unit.repairer && !unit.militia &&
+      !unit.wounded && !unit.hiding,
+    ).length;
   }
 
   followers() {
     return this.civilians().filter((unit) => unit.following);
   }
 
+  _canWork(unit) {
+    return !unit.wounded && !unit.militia && !unit.repairer && !unit.dead && !unit.hiding;
+  }
+
   // Short label for who is following, based on their old job before they followed.
   followerLabel(unit) {
-    const b = unit.followReturnEmployer;
+    if (unit.militia) return unit.weapon === 'spears' ? 'Spear militia' : 'Tool militia';
+    const b = unit.followReturnEmployer || unit.militiaReturnEmployer;
     if (b && this.types[b.type]) return `${this.types[b.type].label} worker`;
     return 'Free civilian';
   }
 
   _peopleCount() {
-    return this.unitSystem.units.length;
+    return this._townUnits().length;
   }
 
   _housing() {
@@ -117,7 +133,8 @@ export class Town {
     for (const b of this.buildings) {
       if (b.type === 'house' && b.completed) completed.add(b);
     }
-    for (const unit of this.unitSystem.units) {
+    const townsfolk = this._townUnits();
+    for (const unit of townsfolk) {
       if (unit.home && !completed.has(unit.home)) {
         unit.home = null;
         unit.wasHomeless = true;
@@ -131,10 +148,10 @@ export class Town {
 
     const cap = this.types.house.homes;
     const used = new Map(homes.map((home) => [home, 0]));
-    for (const unit of this.unitSystem.units) {
+    for (const unit of townsfolk) {
       if (unit.home && used.has(unit.home)) used.set(unit.home, used.get(unit.home) + 1);
     }
-    const waiting = this.unitSystem.units
+    const waiting = townsfolk
       .filter((unit) => !unit.home)
       .sort((a, b) => (Number(Boolean(b.wasHomeless)) - Number(Boolean(a.wasHomeless))) || a.id - b.id);
 
@@ -203,6 +220,7 @@ export class Town {
 
     for (const b of workplaces) {
       for (const unit of b.workers) {
+        if (!this._canWork(unit)) continue;
         let chosen = null;
         for (const jobId of b.jobOrder) {
           if (jobId === 'build') {
@@ -376,7 +394,8 @@ export class Town {
     if (!king) return [];
     const radius = this.t.follow.radius;
     return this.civilians().filter((unit) =>
-      !unit.following && Math.hypot(unit.x - king.x, unit.z - king.z) <= radius);
+      !unit.following && !unit.repairer && !unit.wounded &&
+      Math.hypot(unit.x - king.x, unit.z - king.z) <= radius);
   }
 
   // Takes nearby civilians under the King's command, before or after the town hall.
@@ -390,10 +409,18 @@ export class Town {
     }
 
     for (const unit of candidates) {
-      unit.followReturnEmployer = unit.employer ? this._detachWorker(unit) : null;
+      unit.hiding = false;
+      unit.hideGoal = null;
+      if (unit.employer) unit.followReturnEmployer = this._detachWorker(unit);
+      else if (!unit.followReturnEmployer && unit.militia && unit.militiaReturnEmployer) {
+        unit.followReturnEmployer = unit.militiaReturnEmployer;
+      }
       this.unitSystem.setFollowing(unit, true);
       unit.wanderPause = null;
       unit.followRetry = 0;
+      unit.militiaTargetId = null;
+      unit.militiaChaseKey = null;
+      unit.chaseGoal = null;
       this.unitSystem.stopUnit(unit);
     }
 
@@ -406,6 +433,7 @@ export class Town {
   }
 
   // Sends followers back to their old workplace when it still has room. Others become idle.
+  // Followers who are militia stay called up and defend on their own.
   dismissFollowers() {
     const followers = this.followers();
     if (followers.length === 0) return { ok: false, dismissed: 0, returned: 0, units: [] };
@@ -414,13 +442,24 @@ export class Town {
       this.unitSystem.setFollowing(unit, false);
       unit.wanderPause = null;
       unit.followRetry = 0;
+      unit.militiaTargetId = null;
+      unit.militiaChaseKey = null;
+      unit.chaseGoal = null;
       this.unitSystem.stopUnit(unit);
+      if (unit.militia) {
+        if (!unit.militiaReturnEmployer && unit.followReturnEmployer) {
+          unit.militiaReturnEmployer = unit.followReturnEmployer;
+        }
+        unit.followReturnEmployer = null;
+        continue;
+      }
       const b = unit.followReturnEmployer;
       unit.followReturnEmployer = null;
       const def = b ? this.types[b.type] : null;
       if (b && this.buildings.includes(b) && def && def.maxWorkers > 0 && b.workers.length < def.maxWorkers) {
         unit.employer = b;
         unit.workKey = null;
+        unit.workSpot = null;
         unit.townJob = null;
         b.workers.push(unit);
         returned++;
@@ -432,13 +471,18 @@ export class Town {
   // Followers walk with the King and take new places behind his target.
   orderFollowers(target) {
     const king = this._king();
-    const followers = this.followers();
+    const followers = this.followers().filter((unit) => !unit.wounded);
     if (!king || followers.length === 0) return 0;
     let fx = target.x - king.x;
     let fz = target.z - king.z;
     if (Math.hypot(fx, fz) < 0.05) {
       fx = Math.sin(king.facing);
       fz = Math.cos(king.facing);
+    }
+    for (const unit of followers) {
+      unit.militiaTargetId = null;
+      unit.militiaChaseKey = null;
+      unit.chaseGoal = null;
     }
     return this.unitSystem.commandFollow(followers, target, fx, fz, this.nav, this.t.follow).moved;
   }
@@ -450,8 +494,9 @@ export class Town {
     if (followers.length === 0) return;
     const follow = this.t.follow;
     for (const unit of followers) {
+      if (unit.wounded) continue;
       if (unit.followRetry > 0) unit.followRetry = Math.max(0, unit.followRetry - dt);
-      if (unit.goal) continue;
+      if (unit.goal || unit.militiaChaseKey) continue;
       if (Math.hypot(unit.x - king.x, unit.z - king.z) <= follow.regroupDistance) continue;
       if (unit.followRetry > 0) continue;
       const fx = Math.sin(king.facing);
@@ -466,8 +511,8 @@ export class Town {
   _lockDirectControl() {
     if (!this.directControl) return;
     this.directControl = false;
-    for (const unit of this.unitSystem.units) {
-      if (unit.isKing || unit.employer || unit.following) continue;
+    for (const unit of this.civilians()) {
+      if (unit.employer || unit.following) continue;
       this.unitSystem.stopUnit(unit);
       unit.wanderPause = null;
     }
@@ -502,8 +547,8 @@ export class Town {
   // Only truly idle civilians stroll near their home, or near the town hall if they have no home yet.
   // The King, workers and followers never wander.
   _updateIdleWander(dt) {
-    for (const unit of this.unitSystem.units) {
-      if (unit.isKing || unit.employer || unit.following) {
+    for (const unit of this._townUnits()) {
+      if (unit.isKing || unit.employer || unit.following || unit.repairer || unit.militia || unit.wounded || unit.hiding) {
         unit.wanderPause = null;
         continue;
       }
@@ -520,6 +565,369 @@ export class Town {
       if (unit.wanderPause > 0) continue;
       if (this._pickWanderTarget(unit, anchor)) unit.wanderPause = null;
       else unit.wanderPause = this.t.wander.retryPauseSeconds;
+    }
+  }
+
+  // ---------- Civilians hide or flee during a raid ----------
+
+  setRaidActive(active) {
+    if (Boolean(active) === this.raidActive) return;
+    this.raidActive = Boolean(active);
+    for (const unit of this.civilians()) {
+      if (this.raidActive) {
+        if (unit.militia || unit.following || unit.wounded) continue;
+        unit.hiding = true;
+        unit.hideGoal = null;
+        unit.hideThinkAt = 0;
+        unit.workKey = null;
+        unit.workSpot = null;
+        unit.repairTarget = null;
+        unit.repairPathFor = 0;
+        unit.wanderPause = null;
+        this.unitSystem.stopUnit(unit);
+      } else if (unit.hiding) {
+        unit.hiding = false;
+        unit.hideGoal = null;
+        unit.hideThinkAt = 0;
+        unit.workKey = null;
+        unit.workSpot = null;
+        unit.repairTarget = null;
+        unit.repairPathFor = 0;
+        unit.wanderPause = null;
+        this.unitSystem.stopUnit(unit);
+      }
+    }
+  }
+
+  _nearestRomanThreat(unit) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const other of this.unitSystem.units) {
+      if (!other.isRoman || other.dead || other.wounded) continue;
+      const d = Math.hypot(other.x - unit.x, other.z - unit.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = other;
+      }
+    }
+    return best ? { x: best.x, z: best.z } : null;
+  }
+
+  _hideSpotFor(unit, threat) {
+    const cfg = this.settings.combat.civilians;
+    let anchor = this.buildings.find((b) => b.type === 'townHall' && b.completed && b.health > 0);
+    if (!anchor) {
+      const home = unit.home;
+      if (home && home.completed && this.buildings.includes(home) && home.health > 0) anchor = home;
+    }
+    if (anchor) {
+      const half = Math.max(anchor.width, anchor.depth) / 2;
+      let baseAngle;
+      if (threat && Math.hypot(threat.x - anchor.x, threat.z - anchor.z) > 1e-3) {
+        baseAngle = Math.atan2(anchor.z - threat.z, anchor.x - threat.x);
+      } else {
+        baseAngle = Math.atan2(unit.z - anchor.z, unit.x - anchor.x);
+      }
+      const frac = (((unit.id * 0.61803398875) % 1) * 2) - 1;
+      const ring = unit.id % 3;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const flip = frac >= 0 ? 1 : -1;
+        const angle = baseAngle + frac * cfg.hideSpreadRadians + flip * attempt * 0.35;
+        const radius = half + cfg.hideRingOffset + ring * cfg.hideRingSpacing + Math.floor(attempt / 2) * 0.8;
+        const x = anchor.x + Math.cos(angle) * radius;
+        const z = anchor.z + Math.sin(angle) * radius;
+        if (this.nav.blockReasonAt(x, z) === null) return { x, z };
+      }
+      return null;
+    }
+    // No hall or home: run away from the nearest Roman.
+    if (!threat) return null;
+    const base = Math.atan2(unit.z - threat.z, unit.x - threat.x);
+    const limit = this.terrain.half - 2;
+    for (const distance of [cfg.fleeDistance, cfg.fleeDistance * 0.7, cfg.fleeDistance * 0.45]) {
+      for (let k = 0; k < cfg.fleeTries; k++) {
+        const angle = base + ((k % 2 ? 1 : -1) * Math.ceil(k / 2)) * 0.3;
+        const x = Math.max(-limit, Math.min(limit, unit.x + Math.cos(angle) * distance));
+        const z = Math.max(-limit, Math.min(limit, unit.z + Math.sin(angle) * distance));
+        if (this.nav.blockReasonAt(x, z) !== null) continue;
+        if (Math.hypot(x - threat.x, z - threat.z) < cfg.fleeMinDistance) continue;
+        return { x, z };
+      }
+    }
+    return null;
+  }
+
+  _updateRaidBehavior(dt) {
+    if (!this.raidActive) return;
+    const cfg = this.settings.combat.civilians;
+    for (const unit of this.civilians()) {
+      if (!unit.hiding) continue;
+      if (unit.militia || unit.following || unit.wounded || unit.dead) {
+        unit.hiding = false;
+        unit.hideGoal = null;
+        continue;
+      }
+      unit.hideThinkAt = (unit.hideThinkAt || 0) - dt;
+      const busy = Boolean(unit.goal || unit.path);
+      const resting = Boolean(unit.hideGoal) && !busy;
+      if (unit.hideThinkAt > 0 && (busy || resting || !unit.hideGoal)) continue;
+      unit.hideThinkAt = cfg.hideRethinkSeconds;
+      const threat = this._nearestRomanThreat(unit);
+      const spot = this._hideSpotFor(unit, threat);
+      if (!spot) {
+        unit.hideGoal = null;
+        unit.hideThinkAt = 0.8;
+        continue;
+      }
+      if (Math.hypot(unit.x - spot.x, unit.z - spot.z) <= 0.45) {
+        if (busy) this.unitSystem.stopUnit(unit);
+        unit.hideGoal = { x: spot.x, z: spot.z };
+        continue;
+      }
+      if (busy && unit.hideGoal && Math.hypot(unit.hideGoal.x - spot.x, unit.hideGoal.z - spot.z) < 1.2) continue;
+      if (this.unitSystem.moveToPoint(unit, spot.x, spot.z, this.nav)) {
+        unit.hideGoal = { x: spot.x, z: spot.z };
+      } else {
+        unit.hideGoal = null;
+        unit.hideThinkAt = 0.8;
+      }
+    }
+  }
+
+  // ---------- Call to arms ----------
+
+  _militia() {
+    return this.civilians().filter((unit) => unit.militia);
+  }
+
+  _ableForMilitia() {
+    return this.civilians().filter((unit) => !unit.wounded && !unit.repairer);
+  }
+
+  militiaWeapon() {
+    const list = this._militia();
+    if (list.length === 0) return null;
+    return list.every((unit) => unit.weapon === 'spears') ? 'spears' : 'tools';
+  }
+
+  // Calls every able civilian to arms, with work tools or sharpened spears.
+  // Existing followers stay with the King. Workers remember their old workplace.
+  callToArms(weapon) {
+    if (weapon !== 'tools' && weapon !== 'spears') {
+      return { ok: false, added: 0, switched: 0, cost: 0, reason: 'Unknown weapon.' };
+    }
+    const able = this._ableForMilitia();
+    if (able.length === 0) {
+      return { ok: false, added: 0, switched: 0, cost: 0, reason: 'No civilians can take up arms.' };
+    }
+    const m = this.settings.combat.militia;
+    let cost = 0;
+    if (weapon === 'spears') {
+      const paying = able.filter((unit) => !unit.militia || unit.weapon !== 'spears').length;
+      cost = paying * m.spearWoodCost;
+      if (this.resources.wood + 1e-6 < cost) {
+        return { ok: false, added: 0, switched: 0, cost, reason: `Not enough wood for spears (need ${cost}).` };
+      }
+      this.resources.wood -= cost;
+    }
+
+    let added = 0;
+    let switched = 0;
+    for (const unit of able) {
+      unit.hiding = false;
+      unit.hideGoal = null;
+      if (!unit.militia) {
+        unit.militia = true;
+        unit.militiaReturnEmployer = unit.following ? null : (unit.employer ? this._detachWorker(unit) : null);
+        unit.militiaTargetId = null;
+        unit.militiaChaseKey = null;
+        unit.chaseGoal = null;
+        unit.wanderPause = null;
+        unit.followRetry = 0;
+        if (!unit.following) this.unitSystem.stopUnit(unit);
+        added++;
+      } else if (unit.weapon !== weapon) {
+        switched++;
+      }
+      unit.weapon = weapon;
+      this.unitSystem.setWeapon(unit, weapon);
+    }
+    return { ok: true, added, switched, cost };
+  }
+
+  // Sends militia back to civilian life and to their old workplaces when there is room.
+  standDown() {
+    const list = this._militia();
+    if (list.length === 0) return { ok: false, dismissed: 0, returned: 0, reason: 'No one is called to arms.' };
+    let returned = 0;
+    for (const unit of list) {
+      unit.militia = false;
+      unit.weapon = null;
+      unit.militiaTargetId = null;
+      unit.militiaChaseKey = null;
+      unit.chaseGoal = null;
+      this.unitSystem.setWeapon(unit, null);
+      const b = unit.militiaReturnEmployer;
+      unit.militiaReturnEmployer = null;
+      unit.wanderPause = null;
+      unit.followRetry = 0;
+      if (unit.following) {
+        if (!unit.followReturnEmployer && b) unit.followReturnEmployer = b;
+        continue;
+      }
+      this.unitSystem.stopUnit(unit);
+      const def = b ? this.types[b.type] : null;
+      if (b && this.buildings.includes(b) && def && def.maxWorkers > 0 && b.workers.length < def.maxWorkers) {
+        unit.employer = b;
+        unit.workKey = null;
+        unit.workSpot = null;
+        unit.townJob = null;
+        b.workers.push(unit);
+        returned++;
+      }
+    }
+    return { ok: true, dismissed: list.length, returned };
+  }
+
+  // ---------- Town hall repairers ----------
+
+  assignRepairer(hall) {
+    if (!hall || hall.type !== 'townHall' || !hall.completed) {
+      return { ok: false, reason: 'Finish the town hall first.' };
+    }
+    const max = this.settings.combat.repair.maxRepairers;
+    if (this.repairers.length >= max) {
+      return { ok: false, reason: 'All repairer slots are full.' };
+    }
+    const unit = this.civilians().find((candidate) =>
+      candidate.employer === null && !candidate.following && !candidate.repairer &&
+      !candidate.militia && !candidate.wounded && !candidate.hiding,
+    );
+    if (!unit) return { ok: false, reason: 'No free civilians.' };
+    unit.repairer = true;
+    unit.repairTarget = null;
+    unit.repairPathFor = 0;
+    unit.wanderPause = null;
+    unit.followRetry = 0;
+    this.unitSystem.stopUnit(unit);
+    this.repairers.push(unit);
+    return { ok: true, unit };
+  }
+
+  unassignRepairer() {
+    const unit = this.repairers.pop();
+    if (!unit) return { ok: false, reason: 'No repairers assigned.' };
+    unit.repairer = false;
+    unit.repairTarget = null;
+    unit.repairPathFor = 0;
+    unit.wanderPause = null;
+    this.unitSystem.stopUnit(unit);
+    return { ok: true, unit };
+  }
+
+  _releaseRepairers() {
+    for (const unit of this.repairers) {
+      unit.repairer = false;
+      unit.repairTarget = null;
+      unit.repairPathFor = 0;
+      unit.wanderPause = null;
+      this.unitSystem.stopUnit(unit);
+    }
+    this.repairers = [];
+  }
+
+  _repairEdgeDistance(unit, building) {
+    const dx = Math.max(0, Math.abs(unit.x - building.x) - building.width / 2);
+    const dz = Math.max(0, Math.abs(unit.z - building.z) - building.depth / 2);
+    return Math.hypot(dx, dz);
+  }
+
+  _repairSpot(unit, building) {
+    const r = this.settings.combat.repair;
+    const basePad = r.range * r.spotPadFactor;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const nearX = clamp(unit.x, building.x - building.width / 2, building.x + building.width / 2);
+    const nearZ = clamp(unit.z, building.z - building.depth / 2, building.z + building.depth / 2);
+    const spots = [];
+    // Thin fences block whole nav cells, so step a little further out until a spot is clear.
+    for (let step = 0; step < r.spotPadTries; step++) {
+      const pad = basePad + step * r.spotPadStep;
+      spots.push(
+        { x: nearX, z: building.z - building.depth / 2 - pad },
+        { x: nearX, z: building.z + building.depth / 2 + pad },
+        { x: building.x - building.width / 2 - pad, z: nearZ },
+        { x: building.x + building.width / 2 + pad, z: nearZ },
+      );
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          spots.push({
+            x: building.x + sx * (building.width / 2 + pad),
+            z: building.z + sz * (building.depth / 2 + pad),
+          });
+        }
+      }
+    }
+    const inRange = spots.filter((spot) => this._repairEdgeDistance(spot, building) <= r.range - 0.01);
+    inRange.sort((a, b) =>
+      Math.hypot(a.x - unit.x, a.z - unit.z) - Math.hypot(b.x - unit.x, b.z - unit.z));
+    for (const spot of inRange) {
+      if (this.nav.blockReasonAt(spot.x, spot.z) === null) return spot;
+    }
+    return null;
+  }
+
+  _repairTargetFor(unit) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const b of this.buildings) {
+      if (!b.completed || b.health >= b.maxHealth - 1e-6) continue;
+      const d = this._repairEdgeDistance(unit, b);
+      if (d < bestDist) {
+        bestDist = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  _updateRepairers(dt) {
+    if (this.repairers.length === 0) return;
+    this.repairers = this.repairers.filter((unit) => unit.repairer && !unit.dead);
+    const r = this.settings.combat.repair;
+    for (const unit of this.repairers) {
+      if (unit.wounded || unit.militia || unit.hiding) continue;
+      let target = unit.repairTarget;
+      if (target && (!this.buildings.includes(target) || !target.completed || target.health >= target.maxHealth - 1e-6)) {
+        target = null;
+        unit.repairTarget = null;
+        unit.repairPathFor = 0;
+      }
+      if (!target) {
+        target = this._repairTargetFor(unit);
+        if (!target) continue;
+        unit.repairTarget = target;
+        unit.repairPathFor = 0;
+      }
+      const edge = this._repairEdgeDistance(unit, target);
+      if (edge <= r.range) {
+        if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+        target.health = Math.min(target.maxHealth, target.health + r.ratePerSecond * dt);
+        if (target.health >= target.maxHealth - 1e-6) {
+          target.health = target.maxHealth;
+          unit.repairTarget = null;
+          unit.repairPathFor = 0;
+        }
+        const dx = target.x - unit.x;
+        const dz = target.z - unit.z;
+        if (Math.hypot(dx, dz) > 0.01) unit.facing = Math.atan2(dx, dz);
+        continue;
+      }
+      if (unit.repairPathFor !== target.uid || (!unit.goal && !unit.path)) {
+        const spot = this._repairSpot(unit, target);
+        if (spot && this.unitSystem.moveToPoint(unit, spot.x, spot.z, this.nav)) {
+          unit.repairPathFor = target.uid;
+        }
+      }
     }
   }
 
@@ -543,7 +951,10 @@ export class Town {
     if (!building.completed && !(def.selfBuild && building.type === 'townHall')) {
       return { ok: false, reason: 'Finish building it first.' };
     }
-    const unit = this.civilians().find((candidate) => candidate.employer === null && !candidate.following);
+    const unit = this.civilians().find((candidate) =>
+      candidate.employer === null && !candidate.following && !candidate.repairer &&
+      !candidate.militia && !candidate.wounded && !candidate.hiding,
+    );
     if (!unit) return { ok: false, reason: 'No free civilians.' };
 
     unit.employer = building;
@@ -620,6 +1031,7 @@ export class Town {
         if (b.workers[i].employer !== b) b.workers.splice(i, 1);
       }
       for (const unit of b.workers) {
+        if (!this._canWork(unit)) continue;
         const alloc = this.allocations.get(unit);
         const target = alloc && alloc.jobId === 'build' && alloc.site ? alloc.site : b;
         this._goToWorkSpot(unit, target);
@@ -635,11 +1047,13 @@ export class Town {
     this._updateCaps();
     this._consume(dt);
     this._syncHomes();
+    this._updateRaidBehavior(dt);
     this._assignJobs();
     this._applyWork(dt);
     this._updateNewcomers(dt);
     this._syncHomes();
     this._updateWorkerTargets();
+    this._updateRepairers(dt);
     this._updateFollowers(dt);
     this._updateIdleWander(dt);
   }
@@ -663,19 +1077,85 @@ export class Town {
     building.workers = [];
     this.allocations.clear();
 
-    for (const unit of this.unitSystem.units) {
+    for (const unit of this._townUnits()) {
       if (unit.home === building) {
         unit.home = null;
         unit.wasHomeless = true;
         unit.wanderPause = null;
       }
       if (unit.followReturnEmployer === building) unit.followReturnEmployer = null;
+      if (unit.militiaReturnEmployer === building) unit.militiaReturnEmployer = null;
+      if (unit.repairTarget === building) {
+        unit.repairTarget = null;
+        unit.repairPathFor = 0;
+      }
     }
+    if (building.type === 'townHall') this._releaseRepairers();
 
     this.buildings.splice(index, 1);
     if (building.group && building.group.parent) building.group.parent.remove(building.group);
     this._syncHomes();
     return true;
+  }
+
+  // Handles a townsperson who died of wounds in battle.
+  onUnitDied(unit) {
+    if (!unit) return;
+    if (unit.isKing) {
+      this.handleKingLost();
+      return;
+    }
+    const b = unit.employer;
+    if (b) {
+      const i = b.workers.indexOf(unit);
+      if (i >= 0) b.workers.splice(i, 1);
+      unit.employer = null;
+    }
+    const ri = this.repairers.indexOf(unit);
+    if (ri >= 0) this.repairers.splice(ri, 1);
+    this.allocations.delete(unit);
+    unit.repairer = false;
+    unit.repairTarget = null;
+    unit.hiding = false;
+    unit.hideGoal = null;
+    unit.militia = false;
+    unit.weapon = null;
+    this.unitSystem.setFollowing(unit, false);
+    unit.followReturnEmployer = null;
+    unit.militiaReturnEmployer = null;
+    unit.townJob = null;
+    unit.home = null;
+  }
+
+  // With no King, followers go back to work and no one can be asked to follow.
+  handleKingLost() {
+    const followers = this.followers();
+    for (const unit of followers) {
+      this.unitSystem.setFollowing(unit, false);
+      unit.followRetry = 0;
+      unit.wanderPause = null;
+      unit.militiaTargetId = null;
+      unit.militiaChaseKey = null;
+      unit.chaseGoal = null;
+      this.unitSystem.stopUnit(unit);
+      if (unit.militia) {
+        if (!unit.militiaReturnEmployer && unit.followReturnEmployer) {
+          unit.militiaReturnEmployer = unit.followReturnEmployer;
+        }
+        unit.followReturnEmployer = null;
+        continue;
+      }
+      const b = unit.followReturnEmployer;
+      unit.followReturnEmployer = null;
+      const def = b ? this.types[b.type] : null;
+      if (b && this.buildings.includes(b) && def && def.maxWorkers > 0 && b.workers.length < def.maxWorkers) {
+        unit.employer = b;
+        unit.workKey = null;
+        unit.workSpot = null;
+        unit.townJob = null;
+        b.workers.push(unit);
+      }
+    }
   }
 
   // ---------- Read-only summaries for the HUD ----------
@@ -684,6 +1164,8 @@ export class Town {
     const housing = this._housing();
     const totalCivilians = this.civilians().length;
     const free = this.freeCivilians();
+    const wounded = this.civilians().filter((unit) => unit.wounded).length;
+    const militia = this._militia();
     return {
       time: this.time,
       day: 1 + Math.floor(this.time / this.t.dayLengthSeconds),
@@ -696,6 +1178,9 @@ export class Town {
       housing,
       directControl: this.directControl,
       lodgeReady: this._lodgeReady(),
+      militia: { count: militia.length, weapon: this.militiaWeapon(), wounded },
+      hiding: this.civilians().filter((unit) => unit.hiding).length,
+      repairers: this.repairers.length,
     };
   }
 
@@ -706,6 +1191,9 @@ export class Town {
     const workersEnabled = maxWorkers > 0 && (building.completed || (def.selfBuild && building.type === 'townHall'));
     const canAdd = workersEnabled && building.workers.length < maxWorkers && this.freeCivilians() > 0;
     const canRemove = workersEnabled && building.workers.length > 0;
+    const health = building.health ?? def.health ?? 100;
+    const maxHealth = building.maxHealth ?? def.health ?? 100;
+    const healthNote = health < maxHealth - 1e-6 ? `${Math.ceil(health)} / ${maxHealth} health · ` : '';
 
     let assignHint = '';
     if (maxWorkers > 0 && !workersEnabled) assignHint = 'Finish building it first.';
@@ -730,16 +1218,51 @@ export class Town {
         note = this.t.siteNeedsHallNote;
       }
     } else if (def.homes > 0) {
-      hint = `Homes for ${def.homes} people.`;
+      hint = `${healthNote}Homes for ${def.homes} people.`;
       note = 'Homeless people get beds here first.';
+    } else if (def.defense || building.type === 'healer') {
+      const prefix = building.type === 'healer' ? 'Basic doctor · ' : '';
+      hint = `${prefix}${Math.ceil(health)} / ${maxHealth} health`;
+      note = def.note || '';
     } else {
-      hint = `${building.workers.length} / ${maxWorkers} workers`;
+      hint = `${healthNote}${building.workers.length} / ${maxWorkers} workers`;
       if (building.type === 'storehouse' && building.workers.length > 0) {
         const bonus = def.storageBonus;
         note = `Adds storage: +${bonus.wood} wood, +${bonus.food} food, +${bonus.water} water.`;
+      } else if (building.type === 'townHall') {
+        note = 'Assign workers or repairers. Call civilians to arms or stand them down.';
       } else {
         note = 'Workers take the top job that needs doing.';
       }
+    }
+
+    let hall = null;
+    if (building.type === 'townHall') {
+      const able = this._ableForMilitia();
+      const militiaUnits = able.filter((unit) => unit.militia);
+      const nonSpear = able.filter((unit) => !unit.militia || unit.weapon !== 'spears').length;
+      const spearCost = nonSpear * this.settings.combat.militia.spearWoodCost;
+      const maxRepairers = this.settings.combat.repair.maxRepairers;
+      const free = this.freeCivilians();
+      hall = {
+        isHall: true,
+        repairers: this.repairers.length,
+        maxRepairers,
+        canAddRepairer: building.completed && this.repairers.length < maxRepairers && free > 0,
+        canRemoveRepairer: this.repairers.length > 0,
+        addRepairerHint: !building.completed
+          ? 'Finish the town hall first.'
+          : this.repairers.length >= maxRepairers
+            ? 'All repairer slots are full.'
+            : free === 0 ? 'No free civilians.' : 'Assign a free civilian to repair damaged buildings',
+        militia: militiaUnits.length,
+        militiaWeapon: this.militiaWeapon(),
+        wounded: this.civilians().filter((unit) => unit.wounded).length,
+        canCallTools: able.some((unit) => !unit.militia || unit.weapon !== 'tools'),
+        canCallSpears: nonSpear > 0 && this.resources.wood + 1e-6 >= spearCost,
+        spearCost,
+        canStandDown: militiaUnits.length > 0,
+      };
     }
 
     const jobs = (building.completed || building.type === 'townHall') ? building.jobOrder.map((id) => {
@@ -768,6 +1291,9 @@ export class Town {
       assignHint,
       jobs,
       homes: def.homes,
+      health: Math.max(0, Math.ceil(building.health ?? maxHealth)),
+      maxHealth,
+      hall,
     };
   }
 }

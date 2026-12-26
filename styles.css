@@ -95,15 +95,131 @@ kbd {
   text-transform: uppercase;
 }
 
-/* ---------- Top left: title and controls ---------- */
+/* ---------- Top left: title, controls and test panel ---------- */
 
-.brand {
+.left-stack {
   position: absolute;
   top: 20px;
   left: 20px;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   width: 334px;
+  pointer-events: none;
+}
+
+.brand {
+  width: 100%;
   padding: 18px 20px 16px;
+  pointer-events: auto;
+}
+
+.test-panel {
+  padding: 9px 12px 10px;
+  pointer-events: auto;
+}
+
+.test-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.test-title {
+  color: var(--gold);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.test-perf {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.test-perf b {
+  color: #f6eddc;
+  font-weight: 650;
+}
+
+.test-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.test-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 27px;
+  padding: 4px 8px;
+  border: 1px solid rgba(233, 214, 180, 0.2);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #efe4d0;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.test-btn:hover {
+  border-color: rgba(211, 168, 108, 0.6);
+  background: rgba(211, 168, 108, 0.16);
+}
+
+.test-btn:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+
+/* ---------- Attack warning banner ---------- */
+
+.attack-warning {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  z-index: 4;
+  max-width: min(460px, calc(100vw - 40px));
+  padding: 9px 18px;
+  border: 1px solid rgba(240, 100, 92, 0.7);
+  border-radius: 999px;
+  background: rgba(69, 24, 20, 0.94);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  color: #ffe3de;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+  animation: notice-in 0.18s ease-out;
+}
+
+.attack-warning[data-tone="warning"] {
+  border-color: rgba(228, 185, 103, 0.72);
+  background: rgba(64, 42, 20, 0.95);
+  color: #ffe8c4;
+}
+
+@media (max-width: 1180px) {
+  .attack-warning {
+    top: 10px;
+    max-width: 350px;
+    padding: 7px 12px;
+    font-size: 12px;
+  }
 }
 
 .brand-kicker {
@@ -469,15 +585,76 @@ kbd {
   background: var(--green);
 }
 
-/* ---------- Building panel: workers and jobs ---------- */
+/* ---------- Building panel: workers, repairers, militia and jobs ---------- */
 
 .building-controls {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  margin-top: 8px;
-  padding-top: 9px;
+  gap: 6px;
+  margin-top: 7px;
+  padding-top: 8px;
   border-top: 1px solid rgba(233, 214, 180, 0.1);
+}
+
+.arms-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 1px;
+}
+
+.arms-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--gold);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.arms-head > span:first-child {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.arms-status {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.arms-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 4px;
+}
+
+.arms-btn {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  min-height: 26px;
+  padding: 2px 3px;
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+.arms-stand {
+  border-color: rgba(240, 100, 92, 0.3);
+}
+
+.arms-stand:hover:not(:disabled) {
+  border-color: rgba(240, 100, 92, 0.65);
+  background: rgba(240, 100, 92, 0.14);
 }
 
 .worker-row {
@@ -584,7 +761,7 @@ kbd {
   grid-template-columns: 12px minmax(0, 1fr) 22px 23px 23px;
   align-items: center;
   gap: 4px;
-  padding: 4px 4px 4px 6px;
+  padding: 3px 4px 3px 6px;
   border: 1px solid rgba(233, 214, 180, 0.08);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.025);
@@ -839,7 +1016,7 @@ kbd {
 
 .build-grid {
   display: grid;
-  grid-template-columns: repeat(4, 172px);
+  grid-template-columns: repeat(6, 166px);
   gap: 6px;
 }
 
@@ -848,8 +1025,8 @@ kbd {
   align-items: center;
   gap: 7px;
   width: 100%;
-  min-height: 46px;
-  padding: 6px 7px;
+  min-height: 42px;
+  padding: 5px 7px;
   border: 1px solid rgba(233, 214, 180, 0.13);
   border-radius: 11px;
   background: rgba(255, 255, 255, 0.035);
@@ -963,6 +1140,64 @@ kbd {
   color: #ffe9c7;
 }
 
+/* ---------- Game over overlay ---------- */
+
+.game-over {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(12, 14, 16, 0.82);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.game-over-card {
+  width: min(440px, 100%);
+  padding: 28px;
+  text-align: center;
+}
+
+.game-over-card h2 {
+  margin: 12px 0 8px;
+  font-family: var(--serif);
+  font-size: 30px;
+  font-weight: 600;
+}
+
+.game-over-card p {
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.restart-btn {
+  min-height: 38px;
+  padding: 8px 24px;
+  border: 1px solid rgba(255, 232, 196, 0.55);
+  border-radius: 10px;
+  background: linear-gradient(180deg, #e0b67a, #c39455);
+  color: #211a10;
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.restart-btn:hover {
+  background: linear-gradient(180deg, #f0c98e, #d2a364);
+}
+
+.restart-btn:focus-visible {
+  outline: 2px solid var(--cream);
+  outline-offset: 2px;
+}
+
 /* ---------- Drag selection box and fatal message ---------- */
 
 .selection-box {
@@ -1024,14 +1259,80 @@ kbd {
     width: 274px;
   }
 
+  .left-stack {
+    width: 310px;
+  }
+
   .build-grid {
-    grid-template-columns: repeat(4, 164px);
+    grid-template-columns: repeat(6, 162px);
+  }
+}
+
+@media (max-height: 760px) {
+  .right-stack {
+    top: 14px;
+    gap: 8px;
+  }
+
+  .ledger {
+    padding: 11px 14px 10px;
+  }
+
+  .selection {
+    padding: 10px 14px;
+    gap: 2px;
+  }
+
+  .building-controls {
+    gap: 5px;
+    margin-top: 6px;
+    padding-top: 7px;
+  }
+
+  .job-head {
+    margin-top: 0;
+  }
+
+  .job-row {
+    padding: 2px 4px 2px 6px;
+  }
+
+  .left-stack {
+    top: 14px;
+    gap: 8px;
+  }
+
+  .brand {
+    padding: 14px 16px 12px;
+  }
+
+  .rule {
+    margin: 10px 0 9px;
+  }
+
+  .controls {
+    gap: 4px;
   }
 }
 
 @media (max-width: 1200px) {
-  .brand {
+  .left-stack {
     width: 300px;
+  }
+
+  .arms-head {
+    gap: 4px;
+  }
+
+  .arms-status {
+    font-size: 9.5px;
+  }
+
+  .arms-buttons {
+    gap: 3px;
+  }
+
+  .brand {
     padding: 15px 16px 14px;
   }
 
@@ -1045,7 +1346,7 @@ kbd {
   }
 
   .right-stack {
-    width: 262px;
+    width: 274px;
   }
 
   .build-bar {
@@ -1058,24 +1359,24 @@ kbd {
   }
 
   .build-grid {
-    grid-template-columns: repeat(4, 156px);
+    grid-template-columns: repeat(6, 158px);
     gap: 5px;
   }
 
   .build-btn {
     gap: 6px;
-    min-height: 44px;
-    padding: 6px 6px;
+    min-height: 40px;
+    padding: 4px 6px;
   }
 
   .build-icon {
-    width: 27px;
-    height: 27px;
+    width: 26px;
+    height: 26px;
   }
 
   .build-icon svg {
-    width: 22px;
-    height: 22px;
+    width: 21px;
+    height: 21px;
   }
 }
 
@@ -1086,9 +1387,17 @@ kbd {
     display: none;
   }
 
-  .brand {
+  .arms-btn {
+    flex: 1 1 40%;
+  }
+
+  .left-stack {
     width: auto;
     max-width: 250px;
+  }
+
+  .brand {
+    width: auto;
   }
 
   .brand-kicker {
@@ -1102,7 +1411,7 @@ kbd {
   }
 
   .build-grid {
-    grid-template-columns: repeat(4, 148px);
+    grid-template-columns: repeat(6, 148px);
   }
 
   .placement-tip,

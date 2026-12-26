@@ -13,8 +13,16 @@ export class UnitSystem {
     this.rings = settings.units.look.rings;
     this.personLook = settings.units.look.person;
     this.kingLook = settings.units.look.king;
+    this.romanLook = settings.units.look.roman;
+    this.weaponLook = settings.units.look.weapons;
     this.units = [];
     this.personIndex = 0;
+    this.romanIndex = 0;
+    this.nextId = 0;
+    this._hashCell = Math.max(2,
+      (Math.max(
+        this.personLook.radius, this.kingLook.radius, this.romanLook.radius,
+      ) * 2 + this.u.separationGap + this.u.separationReach) * 1.15);
 
     this._createSharedParts();
   }
@@ -119,6 +127,67 @@ export class UnitSystem {
     this.kingRingGeometry = new THREE.RingGeometry(
       ring.kingInnerRadius, ring.kingOuterRadius, ring.segments,
     );
+
+    const r = this.romanLook;
+    this.romanParts = {
+      bodyGeometry: new THREE.CylinderGeometry(
+        r.bodyTopRadius, r.bodyBottomRadius, r.bodyHeight, r.bodySegments,
+      ),
+      bodyMaterial: new THREE.MeshStandardMaterial({
+        color: r.bodyColor,
+        roughness: 0.9,
+        metalness: 0,
+        flatShading: true,
+      }),
+      headGeometry: new THREE.SphereGeometry(r.headRadius, r.headSegments, r.headRings),
+      headMaterial,
+      helmetGeometry: new THREE.CylinderGeometry(
+        r.helmetRadius * 0.82, r.helmetRadius, r.helmetHeight, 8,
+      ),
+      helmetMaterial: new THREE.MeshStandardMaterial({
+        color: r.helmetColor,
+        roughness: 0.6,
+        metalness: 0.2,
+        flatShading: true,
+      }),
+      shieldGeometry: new THREE.BoxGeometry(r.shieldWidth, r.shieldHeight, r.shieldDepth),
+      shieldMaterial: new THREE.MeshStandardMaterial({
+        color: r.shieldColor,
+        roughness: 0.9,
+        metalness: 0,
+        flatShading: true,
+      }),
+      spearGeometry: new THREE.CylinderGeometry(0.035, 0.035, r.spearLength, 5),
+      spearMaterial: new THREE.MeshStandardMaterial({
+        color: r.spearColor,
+        roughness: 0.9,
+        metalness: 0,
+      }),
+    };
+
+    const w = this.weaponLook;
+    this.weaponParts = {
+      toolGeometry: new THREE.BoxGeometry(w.toolThickness, w.toolLength, w.toolThickness),
+      toolMaterial: new THREE.MeshStandardMaterial({
+        color: w.toolColor,
+        roughness: 0.9,
+        metalness: 0,
+        flatShading: true,
+      }),
+      spearShaftGeometry: new THREE.CylinderGeometry(w.spearRadius, w.spearRadius, w.spearLength, 5),
+      spearShaftMaterial: new THREE.MeshStandardMaterial({
+        color: w.spearColor,
+        roughness: 0.9,
+        metalness: 0,
+      }),
+      spearTipGeometry: new THREE.ConeGeometry(w.spearTipRadius, w.spearTipLength, 5),
+      spearTipMaterial: new THREE.MeshStandardMaterial({
+        color: w.spearTipColor,
+        roughness: 0.45,
+        metalness: 0.25,
+        flatShading: true,
+      }),
+    };
   }
 
   spawnInitial() {
@@ -135,65 +204,92 @@ export class UnitSystem {
     return this._addUnit('person', x, z, this.personIndex++);
   }
 
+  // Adds a Roman soldier. Returns the unit.
+  addRoman(x, z) {
+    return this._addUnit('roman', x, z, this.romanIndex++);
+  }
+
   _addUnit(kind, x, z, index) {
     const isKing = kind === 'king';
-    const look = isKing ? this.kingLook : this.personLook;
+    const isRoman = kind === 'roman';
+    const team = isRoman ? 'roman' : 'town';
+    const look = isKing ? this.kingLook : isRoman ? this.romanLook : this.personLook;
 
     const group = new THREE.Group();
-    group.name = isKing ? 'unit-king' : `unit-person-${index + 1}`;
+    group.name = isKing ? 'unit-king' : isRoman ? `unit-roman-${index + 1}` : `unit-person-${index + 1}`;
 
-    const visual = isKing ? this._createKingVisual(look) : this._createPersonVisual(look);
+    const visual = isKing
+      ? this._createKingVisual(look)
+      : isRoman ? this._createRomanVisual(look) : this._createPersonVisual(look);
     group.add(visual);
 
-    const selectionRing = new THREE.Mesh(
-      isKing ? this.kingRingGeometry : this.personRingGeometry,
-      this.selectionRingMaterial,
-    );
-    selectionRing.rotation.x = -Math.PI / 2;
-    selectionRing.position.y = this.rings.y;
-    selectionRing.renderOrder = 3;
-    selectionRing.visible = false;
-    group.add(selectionRing);
-
+    let selectionRing = null;
     let kingRing = null;
-    if (isKing) {
-      kingRing = new THREE.Mesh(this.kingRingGeometry, this.kingRingMaterial);
-      kingRing.rotation.x = -Math.PI / 2;
-      kingRing.position.y = this.rings.y;
-      kingRing.renderOrder = 2;
-      group.add(kingRing);
+    let followerRing = null;
+    let toolMesh = null;
+    let spearMesh = null;
+    let weaponVisual = null;
+
+    if (!isRoman) {
+      selectionRing = new THREE.Mesh(
+        isKing ? this.kingRingGeometry : this.personRingGeometry,
+        this.selectionRingMaterial,
+      );
+      selectionRing.rotation.x = -Math.PI / 2;
+      selectionRing.position.y = this.rings.y;
+      selectionRing.renderOrder = 3;
+      selectionRing.visible = false;
+      group.add(selectionRing);
+
+      if (isKing) {
+        kingRing = new THREE.Mesh(this.kingRingGeometry, this.kingRingMaterial);
+        kingRing.rotation.x = -Math.PI / 2;
+        kingRing.position.y = this.rings.y;
+        kingRing.renderOrder = 2;
+        group.add(kingRing);
+      } else {
+        followerRing = new THREE.Mesh(this.personRingGeometry, this.followerRingMaterial);
+        followerRing.rotation.x = -Math.PI / 2;
+        followerRing.position.y = this.rings.y;
+        followerRing.renderOrder = 2;
+        followerRing.visible = false;
+        group.add(followerRing);
+
+        weaponVisual = this._createWeaponVisual();
+        visual.add(weaponVisual);
+        toolMesh = weaponVisual.userData.tool;
+        spearMesh = weaponVisual.userData.spear;
+      }
     }
 
-    let followerRing = null;
-    if (!isKing) {
-      followerRing = new THREE.Mesh(this.personRingGeometry, this.followerRingMaterial);
-      followerRing.rotation.x = -Math.PI / 2;
-      followerRing.position.y = this.rings.y;
-      followerRing.renderOrder = 2;
-      followerRing.visible = false;
-      group.add(followerRing);
-    }
+    const healthKey = isKing ? 'king' : isRoman ? 'roman' : 'civilian';
+    const maxHealth = this.settings.combat.health[healthKey];
 
     const unit = {
-      id: this.units.length,
+      id: this.nextId++,
       personNumber: index,
       kind,
+      team,
       isKing,
+      isRoman,
       x,
       z,
       radius: look.radius,
-      speed: isKing ? this.u.kingSpeed : this.u.moveSpeed,
+      speed: isKing ? this.u.kingSpeed : isRoman ? this.settings.combat.romans.speed : this.u.moveSpeed,
       group,
       visual,
       selectionRing,
       kingRing,
       followerRing,
+      weaponVisual,
+      toolMesh,
+      spearMesh,
       selected: false,
       path: null,
       pathIndex: 0,
       goal: null,
       moving: false,
-      facing: 0,
+      facing: isRoman ? Math.PI : 0,
       bobPhase: index * 1.73,
       bobOffset: 0,
       prevX: x,
@@ -208,12 +304,96 @@ export class UnitSystem {
       followReturnEmployer: null,
       followRetry: 0,
       wanderPause: null,
+      health: maxHealth,
+      maxHealth,
+      wounded: false,
+      recoverAt: 0,
+      lastDamagedAt: -Infinity,
+      dead: false,
+      militia: false,
+      weapon: null,
+      repairer: false,
+      repairTarget: null,
+      repairPathFor: 0,
+      militiaReturnEmployer: null,
+      militiaTargetId: null,
+      militiaChaseKey: null,
+      chaseGoal: null,
+      attackTimer: 0,
+      thinkTimer: 0,
+      flowDir: null,
+      breachUid: 0,
+      targetKind: null,
+      targetUid: null,
+      damage: 0,
     };
 
     this._syncTransform(unit);
     this.scene.add(group);
     this.units.push(unit);
     return unit;
+  }
+
+  _createWeaponVisual() {
+    const w = this.weaponLook;
+    const parts = this.weaponParts;
+    const group = new THREE.Group();
+    group.name = 'weapon';
+
+    const tool = new THREE.Mesh(parts.toolGeometry, parts.toolMaterial);
+    tool.position.set(w.handX, w.toolY, w.handZ);
+    tool.rotation.z = w.toolTilt;
+    tool.castShadow = true;
+    tool.visible = false;
+    group.add(tool);
+
+    const spear = new THREE.Group();
+    const shaft = new THREE.Mesh(parts.spearShaftGeometry, parts.spearShaftMaterial);
+    shaft.castShadow = true;
+    spear.add(shaft);
+    const tip = new THREE.Mesh(parts.spearTipGeometry, parts.spearTipMaterial);
+    tip.position.y = w.spearLength / 2 + w.spearTipLength * 0.35;
+    spear.add(tip);
+    spear.position.set(w.handX, w.spearY, w.handZ);
+    spear.rotation.z = w.spearTilt;
+    spear.visible = false;
+    group.add(spear);
+
+    group.userData.tool = tool;
+    group.userData.spear = spear;
+    return group;
+  }
+
+  // Romans are low-poly and skip shadows so 300 of them stay cheap to draw.
+  _createRomanVisual(look) {
+    const visual = new THREE.Group();
+    const parts = this.romanParts;
+
+    const body = new THREE.Mesh(parts.bodyGeometry, parts.bodyMaterial);
+    body.position.y = look.bodyBaseY + look.bodyHeight / 2;
+    body.receiveShadow = true;
+    visual.add(body);
+
+    const head = new THREE.Mesh(parts.headGeometry, parts.headMaterial);
+    head.position.y = look.headY;
+    visual.add(head);
+
+    const helmet = new THREE.Mesh(parts.helmetGeometry, parts.helmetMaterial);
+    helmet.position.y = look.helmetY;
+    visual.add(helmet);
+
+    const shield = new THREE.Mesh(parts.shieldGeometry, parts.shieldMaterial);
+    shield.position.set(look.shieldX, look.shieldY, look.shieldZ);
+    shield.rotation.y = look.shieldTilt;
+    visual.add(shield);
+
+    const spear = new THREE.Mesh(parts.spearGeometry, parts.spearMaterial);
+    spear.position.set(0.42, 0.98, 0.06);
+    spear.rotation.z = -0.2;
+    visual.add(spear);
+
+    visual.scale.setScalar(look.scale);
+    return visual;
   }
 
   _createPersonVisual(look) {
@@ -278,12 +458,18 @@ export class UnitSystem {
 
   setSelected(unit, selected) {
     unit.selected = selected;
-    unit.selectionRing.visible = selected;
+    if (unit.selectionRing) unit.selectionRing.visible = selected;
   }
 
   setFollowing(unit, following) {
     unit.following = Boolean(following);
     if (unit.followerRing) unit.followerRing.visible = unit.following;
+  }
+
+  setWeapon(unit, weapon) {
+    unit.weapon = weapon || null;
+    if (unit.toolMesh) unit.toolMesh.visible = unit.weapon === 'tools';
+    if (unit.spearMesh) unit.spearMesh.visible = unit.weapon === 'spears';
   }
 
   _syncTransform(unit) {
@@ -293,17 +479,24 @@ export class UnitSystem {
       unit.z,
     );
     unit.visual.rotation.y = unit.facing;
-    unit.visual.position.y = unit.bobOffset;
+    unit.visual.rotation.z = unit.wounded ? Math.PI / 2 : 0;
+    unit.visual.position.y = unit.bobOffset + (unit.wounded ? 0.18 : 0);
   }
 
   // Clamps to the map, pushes out of building rectangles and rejects very steep ground.
-  _constrain(x, z, radius, buildings) {
+  // Townsfolk pass through open gates; Romans are stopped by every building and defense.
+  _constrain(x, z, radius, buildings, team = 'town') {
     const limit = this.half - this.u.boundaryInset;
     x = Math.max(-limit, Math.min(limit, x));
     z = Math.max(-limit, Math.min(limit, z));
+    const defs = this.settings.buildings.types;
 
     for (let pass = 0; pass < 2; pass++) {
       for (const building of buildings) {
+        if (team === 'town') {
+          const def = defs[building.type];
+          if (def && def.opensForTownsfolk) continue;
+        }
         const minX = building.x - building.width / 2 - radius - this.u.buildingClearance;
         const maxX = building.x + building.width / 2 + radius + this.u.buildingClearance;
         const minZ = building.z - building.depth / 2 - radius - this.u.buildingClearance;
@@ -333,8 +526,9 @@ export class UnitSystem {
     if (dx === 0 && dz === 0) return;
     const startX = unit.x;
     const startZ = unit.z;
+    const team = unit.team || 'town';
 
-    const direct = this._constrain(startX + dx, startZ + dz, unit.radius, buildings);
+    const direct = this._constrain(startX + dx, startZ + dz, unit.radius, buildings, team);
     if (direct) {
       unit.x = direct.x;
       unit.z = direct.z;
@@ -342,12 +536,12 @@ export class UnitSystem {
     }
 
     // Slide along whatever blocked the full step.
-    const onX = this._constrain(startX + dx, startZ, unit.radius, buildings);
+    const onX = this._constrain(startX + dx, startZ, unit.radius, buildings, team);
     if (onX) {
       unit.x = onX.x;
       unit.z = onX.z;
     }
-    const onZ = this._constrain(unit.x, unit.z + dz, unit.radius, buildings);
+    const onZ = this._constrain(unit.x, unit.z + dz, unit.radius, buildings, team);
     if (onZ) {
       unit.x = onZ.x;
       unit.z = onZ.z;
@@ -554,25 +748,58 @@ export class UnitSystem {
     return { ok: moved > 0, moved };
   }
 
+  // Small spatial hash so steering, separation and combat stay fast with 300 units on screen.
+  _hashKey(ix, iz) {
+    return (ix + 512) * 1024 + (iz + 512);
+  }
+
+  _buildUnitHash(units) {
+    const map = new Map();
+    const cell = this._hashCell;
+    for (const unit of units) {
+      const key = this._hashKey(Math.floor(unit.x / cell), Math.floor(unit.z / cell));
+      let bucket = map.get(key);
+      if (!bucket) {
+        bucket = [];
+        map.set(key, bucket);
+      }
+      bucket.push(unit);
+    }
+    return map;
+  }
+
+  _forEachNeighbor(hash, x, z, fn) {
+    const cell = this._hashCell;
+    const ix = Math.floor(x / cell);
+    const iz = Math.floor(z / cell);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bucket = hash.get(this._hashKey(ix + dx, iz + dz));
+        if (!bucket) continue;
+        for (const other of bucket) fn(other);
+      }
+    }
+  }
+
   _resolveOverlaps(buildings) {
-    const units = this.units;
+    const active = this.units.filter((unit) => !unit.dead && !unit.wounded);
     for (let iteration = 0; iteration < this.u.separationIterations; iteration++) {
       let hadOverlap = false;
-      for (let i = 0; i < units.length; i++) {
-        const a = units[i];
-        for (let j = i + 1; j < units.length; j++) {
-          const b = units[j];
-          let dx = b.x - a.x;
-          let dz = b.z - a.z;
-          let dist = Math.hypot(dx, dz);
+      const hash = this._buildUnitHash(active);
+      for (const a of active) {
+        this._forEachNeighbor(hash, a.x, a.z, (b) => {
+          if (b.id <= a.id) return;
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const dist = Math.hypot(dx, dz);
           const minDist = a.radius + b.radius + this.u.separationGap;
-          if (dist >= minDist) continue;
+          if (dist >= minDist) return;
 
           hadOverlap = true;
           let nx;
           let nz;
           if (dist < 1e-6) {
-            const angle = (i * 2.4 + j * 1.7) % TWO_PI;
+            const angle = ((a.id + 1) * 2.4 + (b.id + 1) * 1.7) % TWO_PI;
             nx = Math.cos(angle);
             nz = Math.sin(angle);
           } else {
@@ -587,19 +814,20 @@ export class UnitSystem {
             const subject = a.isKing ? b : a;
             const sign = a.isKing ? 1 : -1;
             const moved = this._constrain(
-              subject.x + sign * nx * overlap, subject.z + sign * nz * overlap, subject.radius, buildings,
+              subject.x + sign * nx * overlap, subject.z + sign * nz * overlap,
+              subject.radius, buildings, subject.team,
             );
             if (moved) {
               subject.x = moved.x;
               subject.z = moved.z;
             }
-            continue;
+            return;
           }
 
           let needB = overlap;
 
           const aNew = this._constrain(
-            a.x - nx * overlap * 0.5, a.z - nz * overlap * 0.5, a.radius, buildings,
+            a.x - nx * overlap * 0.5, a.z - nz * overlap * 0.5, a.radius, buildings, a.team,
           );
           if (aNew) {
             a.x = aNew.x;
@@ -608,21 +836,21 @@ export class UnitSystem {
           }
 
           const bNew = this._constrain(
-            b.x + nx * needB, b.z + nz * needB, b.radius, buildings,
+            b.x + nx * needB, b.z + nz * needB, b.radius, buildings, b.team,
           );
           if (bNew) {
             b.x = bNew.x;
             b.z = bNew.z;
           } else if (aNew && needB < overlap) {
             const aMore = this._constrain(
-              a.x - nx * (overlap - needB), a.z - nz * (overlap - needB), a.radius, buildings,
+              a.x - nx * (overlap - needB), a.z - nz * (overlap - needB), a.radius, buildings, a.team,
             );
             if (aMore) {
               a.x = aMore.x;
               a.z = aMore.z;
             }
           }
-        }
+        });
       }
       if (!hadOverlap) break;
     }
@@ -630,14 +858,24 @@ export class UnitSystem {
 
   update(dt, buildings) {
     const u = this.u;
-
+    const active = [];
     for (const unit of this.units) {
       unit.prevX = unit.x;
       unit.prevZ = unit.z;
+      if (!unit.dead && !unit.wounded) active.push(unit);
+    }
+    const hash = this._buildUnitHash(active);
 
+    for (const unit of active) {
       let pathDx = 0;
       let pathDz = 0;
-      if (unit.path && unit.pathIndex < unit.path.length) {
+
+      if (unit.isRoman) {
+        if (unit.flowDir) {
+          pathDx = unit.flowDir.x * unit.speed * dt;
+          pathDz = unit.flowDir.z * unit.speed * dt;
+        }
+      } else if (unit.path && unit.pathIndex < unit.path.length) {
         const waypoint = unit.path[unit.pathIndex];
         const isLast = unit.pathIndex === unit.path.length - 1;
         const stopDistance = isLast ? u.arrivalRadius : u.waypointRadius;
@@ -664,8 +902,8 @@ export class UnitSystem {
       let sepX = 0;
       let sepZ = 0;
       if (!unit.isKing) {
-        for (const other of this.units) {
-          if (other === unit) continue;
+        this._forEachNeighbor(hash, unit.x, unit.z, (other) => {
+          if (other === unit) return;
           const dx = unit.x - other.x;
           const dz = unit.z - other.z;
           const d = Math.hypot(dx, dz);
@@ -676,7 +914,7 @@ export class UnitSystem {
             sepX += (dx / d) * push;
             sepZ += (dz / d) * push;
           }
-        }
+        });
       }
 
       if (pathDx !== 0 || pathDz !== 0) this._applyMove(unit, pathDx, pathDz, buildings);
@@ -687,6 +925,11 @@ export class UnitSystem {
     this._resolveOverlaps(buildings);
 
     for (const unit of this.units) {
+      if (unit.dead) continue;
+      if (unit.wounded) {
+        this._syncTransform(unit);
+        continue;
+      }
       const dx = unit.x - unit.prevX;
       const dz = unit.z - unit.prevZ;
       if (Math.hypot(dx, dz) > 0.002) {
@@ -695,7 +938,7 @@ export class UnitSystem {
         unit.facing += diff * Math.min(1, u.turnSpeed * dt);
       }
 
-      const walking = Boolean(unit.path) && unit.moving;
+      const walking = (Boolean(unit.path) && unit.moving) || Boolean(unit.flowDir);
       if (walking) unit.bobPhase += dt * u.bobRate;
       const targetBob = walking ? Math.abs(Math.sin(unit.bobPhase)) * u.bobHeight : 0;
       unit.bobOffset += (targetBob - unit.bobOffset) * Math.min(1, dt * 14);
@@ -717,7 +960,7 @@ export class UnitSystem {
         for (let dx = -ring; dx <= ring; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
           const candidate = this._constrain(
-            startX + dx * step, startZ + dz * step, unit.radius, buildings,
+            startX + dx * step, startZ + dz * step, unit.radius, buildings, unit.team,
           );
           if (!candidate) continue;
           const dist = dx * dx + dz * dz;
@@ -732,10 +975,11 @@ export class UnitSystem {
     return null;
   }
 
-  // Call after a building is placed: push units out and re-plan routes that it blocks.
+  // Call after a building is placed or removed: push units out and re-plan routes that it blocks.
   onBuildingsChanged(buildings, nav) {
     for (const unit of this.units) {
-      const resolved = this._constrain(unit.x, unit.z, unit.radius, buildings);
+      if (unit.dead) continue;
+      const resolved = this._constrain(unit.x, unit.z, unit.radius, buildings, unit.team);
       if (resolved) {
         unit.x = resolved.x;
         unit.z = resolved.z;
@@ -749,7 +993,8 @@ export class UnitSystem {
     }
 
     for (const unit of this.units) {
-      if (unit.goal) {
+      if (unit.dead) continue;
+      if (unit.team !== 'roman' && unit.goal) {
         const path = nav.findPath({ x: unit.x, z: unit.z }, unit.goal);
         if (path && path.length > 0) {
           unit.path = path;
@@ -764,5 +1009,17 @@ export class UnitSystem {
       }
       this._syncTransform(unit);
     }
+  }
+
+  // Removes a dead unit from the world and the active list.
+  removeUnit(unit) {
+    const index = this.units.indexOf(unit);
+    if (index >= 0) this.units.splice(index, 1);
+    if (unit.group && unit.group.parent) unit.group.parent.remove(unit.group);
+    unit.path = null;
+    unit.goal = null;
+    unit.flowDir = null;
+    unit.moving = false;
+    unit.dead = true;
   }
 }

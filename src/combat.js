@@ -1,0 +1,996 @@
+import { RomanFlowField } from './romanFlow.js';
+import { HealthBars } from './healthBars.js';
+
+const TWO_PI = Math.PI * 2;
+
+// Health, wounds, militia, Roman waves, defenses, repairers and game over.
+export class CombatSystem {
+  constructor(scene, terrain, settings, unitSystem, town, nav, callbacks = {}) {
+    this.scene = scene;
+    this.terrain = terrain;
+    this.settings = settings;
+    this.unitSystem = unitSystem;
+    this.town = town;
+    this.nav = nav;
+    this.cb = callbacks;
+    this.c = settings.combat;
+    this.dayLength = settings.town.dayLengthSeconds;
+
+    this.wave = 0;
+    this.firstAttackTime = (this.c.waves.firstAttackDay - 1) * this.dayLength;
+    this.nextWaveTime = this.firstAttackTime;
+    this.nextGapDays = null;
+    this.warningWasActive = false;
+    this.spawnSideIndex = -1;
+    this.spawnOffset = 0;
+
+    this.flows = new Map();
+    this.flowsSignature = '';
+    this.kingFallen = false;
+    this.hadCompletedHall = false;
+    this.hallLostAt = null;
+    this.prevHallExists = Boolean(this._hall());
+    this.gameOver = false;
+    this.gameOverReason = '';
+    this._romanMap = new Map();
+    this._resourceTargets = [];
+
+    this.healthBars = new HealthBars(scene, settings);
+  }
+
+  // ---------- Helpers ----------
+
+  _now() {
+    return this.town.time;
+  }
+
+  _king() {
+    return this.unitSystem.units.find((unit) => unit.isKing && !unit.dead) || null;
+  }
+
+  _hall() {
+    return this.town.buildings.find((building) => building.type === 'townHall') || null;
+  }
+
+  _buildingByUid(uid) {
+    if (!uid) return null;
+    return this.town.buildings.find((building) => building.uid === uid) || null;
+  }
+
+  _aliveRomans() {
+    return this.unitSystem.units.filter((unit) => unit.isRoman && !unit.dead && !unit.wounded);
+  }
+
+  careAvailable() {
+    return this.town.buildings.some((building) => building.type === 'healer' && building.completed);
+  }
+
+  // A wounded townsperson dies 50% of the time without care, 30% with a healer's hut.
+  deathChanceFor(unitOrTeam) {
+    const team = typeof unitOrTeam === 'string' ? unitOrTeam : unitOrTeam.team;
+    if (team === 'town' && this.careAvailable()) return this.c.wounds.deathChanceWithHealer;
+    return this.c.wounds.deathChanceNoCare;
+  }
+
+  rollWoundDeath(unitOrTeam) {
+    return Math.random() < this.deathChanceFor(unitOrTeam);
+  }
+
+  _buildingEdgeDistance(unit, building) {
+    const dx = Math.max(0, Math.abs(unit.x - building.x) - building.width / 2);
+    const dz = Math.max(0, Math.abs(unit.z - building.z) - building.depth / 2);
+    return Math.hypot(dx, dz);
+  }
+
+  // ---------- Waves and test spawns ----------
+
+  _waveCount(number) {
+    const w = this.c.waves;
+    return Math.min(w.countCap, w.baseCount + w.countGrowth * (number - 1));
+  }
+
+  _waveStrength(number) {
+    const r = this.c.romans;
+    return Math.min(r.maxStrength, 1 + (number - 1) * r.strengthPerWave);
+  }
+
+  _nextGapDays() {
+    const w = this.c.waves;
+    return w.gapDaysMin + Math.random() * (w.gapDaysMax - w.gapDaysMin);
+  }
+
+  _startWave(now) {
+    this.wave += 1;
+    const number = this.wave;
+    const strength = this._waveStrength(number);
+    const wanted = this._waveCount(number);
+    const alive = this._aliveRomans().length;
+    const count = Math.max(0, Math.min(wanted, this.c.waves.countCap - alive));
+    const spawned = this._spawnRomans(count, strength, { spreadAll: false });
+    const gapDays = this._nextGapDays();
+    this.nextWaveTime = now + gapDays * this.dayLength;
+    this.nextGapDays = gapDays;
+    this.warningWasActive = false;
+    return { wave: number, count: spawned, strength, gapDays, nextWaveTime: this.nextWaveTime };
+  }
+
+  _updateWaves(now) {
+    const lead = this.nextWaveTime - now;
+    const warning = lead > 0 && lead <= this.c.waves.warningSeconds;
+    if (warning && !this.warningWasActive) {
+      this.warningWasActive = true;
+      this.cb.notify?.(`Romans are coming! Attack in ${Math.ceil(lead)} seconds.`, 'error');
+    } else if (!warning && lead > this.c.waves.warningSeconds) {
+      this.warningWasActive = false;
+    }
+    if (now >= this.nextWaveTime) {
+      const result = this._startWave(now);
+      if (result.count > 0) {
+        this.cb.notify?.(`Roman attack! ${result.count} soldiers are coming.`, 'error');
+      } else {
+        this.cb.notify?.('Roman attack! More soldiers are gathering.', 'error');
+      }
+    }
+  }
+
+  startAttackNow() {
+    if (this.gameOver) return { ok: false, reason: 'The game is over.' };
+    const now = this._now();
+    const result = this._startWave(now);
+    this.cb.notify?.(`Test attack: ${result.count} Romans are attacking.`, 'error');
+    return { ok: true, ...result };
+  }
+
+  spawnStressTest() {
+    if (this.gameOver) return { ok: false, reason: 'The game is over.' };
+    const count = this._spawnRomans(this.c.stressTest.count, 1, { spreadAll: true });
+    this.cb.notify?.(`Test: ${count} Roman units spawned.`, 'info');
+    return { ok: true, count };
+  }
+
+  _spawnSideOf(ix, iz, cols) {
+    const dl = ix;
+    const dr = cols - 1 - ix;
+    const dt = iz;
+    const db = cols - 1 - iz;
+    const m = Math.min(dl, dr, dt, db);
+    if (m === dr) return 'east';
+    if (m === db) return 'south';
+    if (m === dl) return 'west';
+    return 'north';
+  }
+
+  _spawnCandidates(sideFilter) {
+    const nav = this.nav;
+    const cols = nav.cols;
+    const margin = this.c.romans.spawnMargin;
+    const band = this.c.romans.spawnBandWidth;
+    const minDist = this.c.romans.minSpawnDistance;
+    const center = this._hall() || { x: 0, z: 4 };
+    const list = [];
+    for (let iz = 0; iz < cols; iz++) {
+      for (let ix = 0; ix < cols; ix++) {
+        const edgeDist = Math.min(ix, cols - 1 - ix, iz, cols - 1 - iz);
+        if (edgeDist < margin || edgeDist > margin + band) continue;
+        const index = iz * cols + ix;
+        if (nav.romanWalkable[index] !== 1) continue;
+        const x = nav.cellCenterX(ix);
+        const z = nav.cellCenterZ(iz);
+        if (Math.hypot(x - center.x, z - center.z) < minDist) continue;
+        const side = this._spawnSideOf(ix, iz, cols);
+        if (sideFilter && side !== sideFilter) continue;
+        list.push({ x, z, ix, iz, side });
+      }
+    }
+    return list;
+  }
+
+  _spawnPositions(count, spreadAll) {
+    let list;
+    if (!spreadAll) {
+      this.spawnSideIndex = (this.spawnSideIndex + 1) % 4;
+      const side = ['east', 'south', 'west', 'north'][this.spawnSideIndex];
+      list = this._spawnCandidates(side);
+      if (list.length < count) list = this._spawnCandidates(null);
+    } else {
+      list = this._spawnCandidates(null);
+    }
+    if (list.length < count) {
+      const nav = this.nav;
+      const center = this._hall() || { x: 0, z: 4 };
+      const seen = new Set(list.map((c) => `${c.ix},${c.iz}`));
+      for (let iz = 0; iz < nav.cols; iz++) {
+        for (let ix = 0; ix < nav.cols; ix++) {
+          const key = `${ix},${iz}`;
+          if (seen.has(key)) continue;
+          const index = iz * nav.cols + ix;
+          if (nav.romanWalkable[index] !== 1) continue;
+          const x = nav.cellCenterX(ix);
+          const z = nav.cellCenterZ(iz);
+          if (Math.hypot(x - center.x, z - center.z) < this.c.romans.minSpawnDistance * 0.7) continue;
+          list.push({ x, z, ix, iz });
+        }
+      }
+      list.sort((a, b) => Math.hypot(b.x - center.x, b.z - center.z) - Math.hypot(a.x - center.x, a.z - center.z));
+    }
+    if (list.length === 0) return [];
+    list.sort((a, b) => Math.atan2(a.z - 4, a.x) - Math.atan2(b.z - 4, b.x));
+    const n = list.length;
+    const start = spreadAll ? 0 : ((this.spawnOffset += 17) % n);
+    const positions = [];
+    for (let i = 0; i < count; i++) {
+      const entry = list[(start + Math.floor((i * n) / Math.max(1, count))) % n];
+      positions.push({ x: entry.x, z: entry.z });
+    }
+    return positions;
+  }
+
+  _assignInitialTarget(unit, index) {
+    const hall = this._hall();
+    const king = this._king();
+    const resources = this._resourceTargets;
+    const kinds = [];
+    if (hall) kinds.push('hall');
+    if (king && !king.wounded) kinds.push('king');
+    if (resources.length > 0) kinds.push('resources');
+    if (kinds.length === 0) {
+      unit.targetKind = null;
+      unit.targetUid = 0;
+      return;
+    }
+
+    let kind;
+    if (index < kinds.length) {
+      kind = kinds[index];
+    } else {
+      const weightOf = (k) => (k === 'building' ? 0.25 : (this.c.romans.targetShares[k] ?? 0.2));
+      let total = 0;
+      for (const k of kinds) total += weightOf(k);
+      let roll = Math.random() * total;
+      kind = kinds[kinds.length - 1];
+      for (const k of kinds) {
+        roll -= weightOf(k);
+        if (roll <= 0) {
+          kind = k;
+          break;
+        }
+      }
+    }
+
+    if (kind === 'king' && king && !king.wounded) {
+      unit.targetKind = 'king';
+      unit.targetUid = 0;
+      return;
+    }
+    if (kind === 'hall' && hall) {
+      unit.targetKind = 'hall';
+      unit.targetUid = hall.uid;
+      return;
+    }
+    if (kind === 'resources' && resources.length > 0) {
+      const res = resources[Math.floor(Math.random() * resources.length)];
+      unit.targetKind = 'resources';
+      unit.targetUid = res.uid;
+      return;
+    }
+    const any = this.town.buildings.filter((b) => b.health > 0 && (b.completed || b.type === 'townHall'));
+    if (any.length > 0) {
+      const b = any[index % any.length];
+      unit.targetKind = b.type === 'townHall' ? 'hall' : 'resources';
+      unit.targetUid = b.uid;
+      return;
+    }
+    unit.targetKind = null;
+    unit.targetUid = 0;
+  }
+
+  _spawnRomans(count, strength, options = {}) {
+    if (count <= 0) return 0;
+    const positions = this._spawnPositions(count, Boolean(options.spreadAll));
+    const center = this._hall() || { x: 0, z: 4 };
+    let spawned = 0;
+    for (let i = 0; i < positions.length && spawned < count; i++) {
+      const pos = positions[i];
+      const unit = this.unitSystem.addRoman(pos.x, pos.z);
+      unit.maxHealth = this.c.health.roman * strength;
+      unit.health = unit.maxHealth;
+      unit.damage = this.c.romans.damage * strength;
+      unit.speed = this.c.romans.speed;
+      unit.facing = Math.atan2(center.x - pos.x, center.z - pos.z);
+      unit.attackTimer = Math.random() * this.c.romans.attackInterval;
+      unit.thinkTimer = Math.random() * this.c.romans.thinkInterval;
+      this._assignInitialTarget(unit, i);
+      spawned += 1;
+    }
+    if (spawned > 0) {
+      // Resource targets may have changed after this batch started.
+      this._resourceTargets = this.town.buildings.filter(
+        (b) => b.completed && b.health > 0 && this.c.resourceTypes[b.type],
+      );
+    }
+    return spawned;
+  }
+
+  // ---------- Targets and flow fields ----------
+
+  _refreshFlowSignature() {
+    const sig = this.town.buildings.map((b) => `${b.uid}:${b.type}`).join(',');
+    if (sig !== this.flowsSignature) {
+      this.flows.clear();
+      this.flowsSignature = sig;
+    }
+  }
+
+  _resolveTarget(unit, allowRetarget) {
+    if (unit.targetKind === 'king') {
+      const king = this._king();
+      if (king && !king.wounded) return { kind: 'king', ref: king };
+      if (!allowRetarget) return null;
+      unit.targetKind = null;
+      unit.targetUid = 0;
+    } else if (unit.targetKind === 'hall') {
+      const hall = this._hall();
+      if (hall && hall.health > 0) return { kind: 'building', ref: hall };
+      if (!allowRetarget) return null;
+      unit.targetKind = null;
+      unit.targetUid = 0;
+    } else if (unit.targetKind === 'resources') {
+      let b = this._buildingByUid(unit.targetUid);
+      if (b && b.health > 0) return { kind: 'building', ref: b };
+      const resources = this._resourceTargets;
+      if (allowRetarget && resources.length > 0) {
+        b = resources[(unit.id + this.wave) % resources.length];
+        unit.targetUid = b.uid;
+        return { kind: 'building', ref: b };
+      }
+      if (!allowRetarget) return null;
+      unit.targetKind = null;
+      unit.targetUid = 0;
+    } else if (unit.targetKind === 'building') {
+      const b = this._buildingByUid(unit.targetUid);
+      if (b && b.health > 0) return { kind: 'building', ref: b };
+      if (!allowRetarget) return null;
+      unit.targetKind = null;
+      unit.targetUid = 0;
+    } else if (!allowRetarget) {
+      return null;
+    }
+    return allowRetarget ? this._pickNewTarget(unit) : null;
+  }
+
+  _pickNewTarget(unit) {
+    const hall = this._hall();
+    const king = this._king();
+    const resources = this._resourceTargets;
+    if (hall) {
+      unit.targetKind = 'hall';
+      unit.targetUid = hall.uid;
+      return { kind: 'building', ref: hall };
+    }
+    if (king && !king.wounded) {
+      unit.targetKind = 'king';
+      unit.targetUid = 0;
+      return { kind: 'king', ref: king };
+    }
+    if (resources.length > 0) {
+      const b = resources[(unit.id + this.wave) % resources.length];
+      unit.targetKind = 'resources';
+      unit.targetUid = b.uid;
+      return { kind: 'building', ref: b };
+    }
+    const any = this.town.buildings.filter((b) => b.health > 0 && (b.completed || b.type === 'townHall'));
+    if (any.length > 0) {
+      const b = any[unit.id % any.length];
+      unit.targetKind = b.type === 'townHall' ? 'hall' : 'building';
+      unit.targetUid = b.uid;
+      return { kind: 'building', ref: b };
+    }
+    return null;
+  }
+
+  _buildingSeeds(building) {
+    const nav = this.nav;
+    const cols = nav.cols;
+    const half = this.terrain.half;
+    const cell = nav.cell;
+    const radius = this.c.romans.flowSeedRadius;
+    const left = building.x - building.width / 2 - radius;
+    const right = building.x + building.width / 2 + radius;
+    const top = building.z - building.depth / 2 - radius;
+    const bottom = building.z + building.depth / 2 + radius;
+    const i0 = Math.max(0, Math.floor((left + half) / cell));
+    const i1 = Math.min(cols - 1, Math.floor((right + half) / cell));
+    const j0 = Math.max(0, Math.floor((top + half) / cell));
+    const j1 = Math.min(cols - 1, Math.floor((bottom + half) / cell));
+    const openSeeds = [];
+    const defenseSeeds = [];
+    for (let iz = j0; iz <= j1; iz++) {
+      for (let ix = i0; ix <= i1; ix++) {
+        const x = nav.cellCenterX(ix);
+        const z = nav.cellCenterZ(iz);
+        const dx = Math.max(0, Math.abs(x - building.x) - building.width / 2);
+        const dz = Math.max(0, Math.abs(z - building.z) - building.depth / 2);
+        if (Math.hypot(dx, dz) > radius) continue;
+        const index = iz * cols + ix;
+        if (nav.romanWalkable[index] === 1) openSeeds.push(index);
+        else if (nav.defenseGrid[index] === 1) defenseSeeds.push(index);
+      }
+    }
+    // Prefer open ground near the target. Only when walls leave no open cell in reach
+    // (a tight ring around the target) do the wall cells around it become the seeds.
+    const seeds = openSeeds.length > 0 ? openSeeds : defenseSeeds;
+    if (seeds.length === 0) {
+      const centerCell = nav.cellAt(building.x, building.z);
+      if (centerCell >= 0) {
+        for (const cell of this._nearbyAllowedCells(centerCell, 8)) seeds.push(cell);
+      }
+    }
+    return seeds;
+  }
+
+  _nearbyAllowedCells(cell, rings) {
+    const nav = this.nav;
+    const cols = nav.cols;
+    if (cell < 0 || cell >= nav.cols * nav.cols) return [];
+    const cx = cell % cols;
+    const cz = (cell / cols) | 0;
+    const allowed = (index) => nav.romanWalkable[index] === 1 || nav.defenseGrid[index] === 1;
+    for (let ring = 0; ring <= rings; ring++) {
+      const found = [];
+      for (let dz = -ring; dz <= ring; dz++) {
+        for (let dx = -ring; dx <= ring; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+          const ix = cx + dx;
+          const iz = cz + dz;
+          if (ix < 0 || iz < 0 || ix >= cols || iz >= cols) continue;
+          const index = iz * cols + ix;
+          if (allowed(index)) found.push(index);
+        }
+      }
+      if (found.length > 0) return found;
+    }
+    return [];
+  }
+
+  _kingSeeds(king) {
+    const nav = this.nav;
+    const cell = nav.cellAt(king.x, king.z);
+    const allowed = (index) => nav.romanWalkable[index] === 1 || nav.defenseGrid[index] === 1;
+    if (cell >= 0 && allowed(cell)) return [cell];
+    return this._nearbyAllowedCells(cell, 6);
+  }
+
+  _getFlow(target, now) {
+    let flow = null;
+    if (target.kind === 'king') {
+      const king = target.ref;
+      const cell = this.nav.cellAt(king.x, king.z);
+      flow = this.flows.get('king');
+      if (!flow) {
+        flow = new RomanFlowField(this.nav, this.c.romans.flowDefenseCost, this.c.romans.flowGateCost);
+        flow.kingCell = cell;
+        flow.build(this._kingSeeds(king));
+        flow.builtAt = now;
+        this.flows.set('king', flow);
+      } else if (flow.kingCell !== cell && now - flow.builtAt >= 0.6) {
+        flow.kingCell = cell;
+        flow.build(this._kingSeeds(king));
+        flow.builtAt = now;
+      }
+      flow.goalX = king.x;
+      flow.goalZ = king.z;
+      return flow;
+    }
+
+    const building = target.ref;
+    const key = `b:${building.uid}`;
+    flow = this.flows.get(key);
+    if (!flow) {
+      flow = new RomanFlowField(this.nav, this.c.romans.flowDefenseCost, this.c.romans.flowGateCost);
+      flow.goalX = building.x;
+      flow.goalZ = building.z;
+      flow.build(this._buildingSeeds(building));
+      flow.builtAt = now;
+      this.flows.set(key, flow);
+    }
+    return flow;
+  }
+
+  _dirTowardRect(unit, building) {
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const cx = clamp(unit.x, building.x - building.width / 2, building.x + building.width / 2);
+    const cz = clamp(unit.z, building.z - building.depth / 2, building.z + building.depth / 2);
+    let dx = cx - unit.x;
+    let dz = cz - unit.z;
+    let len = Math.hypot(dx, dz);
+    if (len > 1e-6) return { x: dx / len, z: dz / len };
+    dx = building.x - unit.x;
+    dz = building.z - unit.z;
+    len = Math.hypot(dx, dz) || 1;
+    return { x: dx / len, z: dz / len };
+  }
+
+  _nearestDefense(unit) {
+    let best = null;
+    let bestDist = 40;
+    for (const b of this.town.buildings) {
+      const def = this.settings.buildings.types[b.type];
+      if (!def || !def.defense || b.health <= 0) continue;
+      const d = this._buildingEdgeDistance(unit, b);
+      if (d < bestDist) {
+        bestDist = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  // ---------- Roman AI ----------
+
+  _romanInRange(unit, target) {
+    const r = this.c.romans;
+    if (target.kind === 'king') {
+      return Math.hypot(target.ref.x - unit.x, target.ref.z - unit.z) <= r.attackRange + 0.35;
+    }
+    return this._buildingEdgeDistance(unit, target.ref) <= r.attackRange;
+  }
+
+  _targetPosition(target) {
+    return target.ref;
+  }
+
+  _romanThink(unit, now) {
+    const r = this.c.romans;
+    const target = this._resolveTarget(unit, true);
+    if (!target) {
+      unit.flowDir = null;
+      unit.breachUid = 0;
+      return;
+    }
+
+    if (this._romanInRange(unit, target)) {
+      unit.flowDir = null;
+      unit.breachUid = 0;
+      return;
+    }
+
+    const flow = this._getFlow(target, now);
+    const step = flow.query(unit.x, unit.z);
+    if (step && step.defenseUid) {
+      const defense = this._buildingByUid(step.defenseUid);
+      if (defense && defense.health > 0) {
+        unit.breachUid = defense.uid;
+        if (this._buildingEdgeDistance(unit, defense) <= r.attackRange + r.breachReach) {
+          unit.flowDir = null;
+        } else {
+          unit.flowDir = this._dirTowardRect(unit, defense);
+        }
+        return;
+      }
+    }
+
+    unit.breachUid = 0;
+    if (step) {
+      unit.flowDir = { x: step.x, z: step.z };
+      return;
+    }
+
+    // No full route: break a nearby defense, or walk straight at the target.
+    const defense = this._nearestDefense(unit);
+    if (defense) {
+      unit.breachUid = defense.uid;
+      if (this._buildingEdgeDistance(unit, defense) <= r.attackRange + r.breachReach) {
+        unit.flowDir = null;
+      } else {
+        unit.flowDir = this._dirTowardRect(unit, defense);
+      }
+      return;
+    }
+    const pos = this._targetPosition(target);
+    const dx = pos.x - unit.x;
+    const dz = pos.z - unit.z;
+    const len = Math.hypot(dx, dz) || 1;
+    unit.flowDir = { x: dx / len, z: dz / len };
+  }
+
+  _romanTryAttack(unit) {
+    const r = this.c.romans;
+    if (unit.breachUid) {
+      const breach = this._buildingByUid(unit.breachUid);
+      if (breach && breach.health > 0) {
+        if (this._buildingEdgeDistance(unit, breach) <= r.attackRange + r.breachReach) {
+          unit.flowDir = null;
+          unit.facing = Math.atan2(breach.x - unit.x, breach.z - unit.z);
+          this._attackBuilding(unit, breach);
+        }
+        return;
+      }
+      unit.breachUid = 0;
+    }
+
+    const target = this._resolveTarget(unit, false);
+    if (!target) return;
+    if (!this._romanInRange(unit, target)) return;
+
+    unit.flowDir = null;
+    const pos = target.ref;
+    unit.facing = Math.atan2(pos.x - unit.x, pos.z - unit.z);
+    if (target.kind === 'king') {
+      if (unit.attackTimer > 0) return;
+      unit.attackTimer = r.attackInterval * (0.85 + Math.random() * 0.3);
+      this.damageUnit(target.ref, unit.damage, unit);
+    } else {
+      this._attackBuilding(unit, target.ref);
+    }
+  }
+
+  _attackBuilding(unit, building) {
+    if (unit.attackTimer > 0) return;
+    const r = this.c.romans;
+    unit.attackTimer = r.attackInterval * (0.85 + Math.random() * 0.3);
+    this.damageBuilding(building, unit.damage, unit);
+  }
+
+  _updateRomans(now, dt) {
+    for (const unit of this.unitSystem.units) {
+      if (!unit.isRoman || unit.dead || unit.wounded) continue;
+      if (unit.attackTimer > 0) unit.attackTimer = Math.max(0, unit.attackTimer - dt);
+      unit.thinkTimer -= dt;
+      if (unit.thinkTimer <= 0) {
+        unit.thinkTimer = this.c.romans.thinkInterval * (0.75 + Math.random() * 0.5);
+        this._romanThink(unit, now);
+      }
+      this._romanTryAttack(unit);
+    }
+  }
+
+  // ---------- Militia AI ----------
+
+  _nearestMilitiaTarget(unit) {
+    const m = this.c.militia;
+    const king = unit.following ? this._king() : null;
+    const hall = unit.following ? null : this._hall();
+    let best = null;
+    let bestDist = Infinity;
+    for (const roman of this._romanMap.values()) {
+      if (roman.dead || roman.wounded) continue;
+      const d = Math.hypot(roman.x - unit.x, roman.z - unit.z);
+      let relevant;
+      if (unit.following) {
+        if (!king) continue;
+        relevant = Math.hypot(roman.x - king.x, roman.z - king.z) <= m.followEngageRadius;
+      } else {
+        relevant = d <= m.defendRadius || (
+          hall && Math.hypot(roman.x - hall.x, roman.z - hall.z) <= m.hallDefendRadius
+        );
+      }
+      if (!relevant) continue;
+      if (d < bestDist) {
+        bestDist = d;
+        best = roman;
+      }
+    }
+    return best;
+  }
+
+  _militiaThink(unit) {
+    const m = this.c.militia;
+    const target = this._nearestMilitiaTarget(unit);
+    if (!target) {
+      if (unit.militiaChaseKey) this.unitSystem.stopUnit(unit);
+      unit.militiaTargetId = null;
+      unit.militiaChaseKey = null;
+      unit.chaseGoal = null;
+      return;
+    }
+    unit.militiaTargetId = target.id;
+    const d = Math.hypot(target.x - unit.x, target.z - unit.z);
+    if (d <= m.attackRange) {
+      if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+      unit.militiaChaseKey = null;
+      unit.chaseGoal = null;
+      return;
+    }
+
+    // Followers stay under the player's move order until they arrive near the King.
+    if (unit.following) {
+      const king = this._king();
+      if (!king || unit.goal) return;
+      if (Math.hypot(target.x - king.x, target.z - king.z) > m.followEngageRadius) return;
+    }
+
+    const goalKey = `${target.id}:${Math.floor(target.x * 2)}:${Math.floor(target.z * 2)}`;
+    const moved = !unit.chaseGoal ||
+      Math.hypot(unit.chaseGoal.x - target.x, unit.chaseGoal.z - target.z) > m.chaseRepathDistance;
+    if (unit.militiaChaseKey === goalKey && unit.goal && !moved) return;
+
+    let gx = target.x;
+    let gz = target.z;
+    if (!this.nav.isWalkableWorld(gx, gz, 'town')) {
+      const dx = target.x - unit.x;
+      const dz = target.z - unit.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const back = Math.max(0.1, len - 1.1);
+      gx = unit.x + (dx / len) * back;
+      gz = unit.z + (dz / len) * back;
+      if (!this.nav.isWalkableWorld(gx, gz, 'town')) {
+        unit.militiaChaseKey = null;
+        unit.chaseGoal = null;
+        return;
+      }
+    }
+    if (this.unitSystem.moveToPoint(unit, gx, gz, this.nav)) {
+      unit.militiaChaseKey = goalKey;
+      unit.chaseGoal = { x: target.x, z: target.z };
+    } else {
+      unit.militiaChaseKey = null;
+      unit.chaseGoal = null;
+    }
+  }
+
+  _updateMilitia(now, dt) {
+    const m = this.c.militia;
+    for (const unit of this.town.civilians()) {
+      if (!unit.militia || unit.wounded) continue;
+      if (unit.attackTimer > 0) unit.attackTimer = Math.max(0, unit.attackTimer - dt);
+      unit.thinkTimer -= dt;
+      if (unit.thinkTimer <= 0) {
+        unit.thinkTimer = m.thinkInterval * (0.8 + Math.random() * 0.4);
+        this._militiaThink(unit);
+      }
+      const target = unit.militiaTargetId !== null ? this._romanMap.get(unit.militiaTargetId) : null;
+      if (!target || target.dead || target.wounded) {
+        if (unit.militiaTargetId !== null) {
+          unit.militiaTargetId = null;
+          unit.militiaChaseKey = null;
+          unit.chaseGoal = null;
+        }
+        continue;
+      }
+      const d = Math.hypot(target.x - unit.x, target.z - unit.z);
+      if (d > m.attackRange) continue;
+      if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+      unit.militiaChaseKey = null;
+      unit.chaseGoal = null;
+      unit.facing = Math.atan2(target.x - unit.x, target.z - unit.z);
+      if (unit.attackTimer > 0) continue;
+      unit.attackTimer = m.attackInterval * (0.85 + Math.random() * 0.3);
+      const damage = unit.weapon === 'spears' ? m.spearDamage : m.toolDamage;
+      this.damageUnit(target, damage, unit);
+      if (target.dead || target.wounded) {
+        unit.militiaTargetId = null;
+      }
+    }
+  }
+
+  // ---------- Damage, wounds and death ----------
+
+  damageUnit(unit, amount, source = null) {
+    if (!unit || unit.dead || unit.wounded || amount <= 0) return;
+    unit.health = Math.max(0, unit.health - amount);
+    unit.lastDamagedAt = this._now();
+    if (unit.health <= 0) this._defeatUnit(unit);
+  }
+
+  _defeatUnit(unit) {
+    if (!unit || unit.dead) return;
+    if (this.rollWoundDeath(unit)) this._killUnit(unit);
+    else this._woundUnit(unit);
+  }
+
+  _woundUnit(unit) {
+    const w = this.c.wounds;
+    unit.wounded = true;
+    unit.health = Math.max(1, Math.round(unit.maxHealth * w.woundedHealthFraction));
+    const care = unit.team === 'town' && this.careAvailable();
+    unit.recoverAt = this._now() + (care ? w.healerRecoverSeconds : w.recoverSeconds);
+    unit.path = null;
+    unit.pathIndex = 0;
+    unit.goal = null;
+    unit.moving = false;
+    unit.flowDir = null;
+    unit.breachUid = 0;
+    unit.attackTimer = 0;
+    unit.militiaTargetId = null;
+    unit.militiaChaseKey = null;
+    unit.chaseGoal = null;
+    unit.thinkTimer = 0;
+    this.unitSystem.setSelected(unit, false);
+    if (unit.isKing) this.cb.notify?.('The King is wounded!', 'error');
+    else if (unit.team === 'town') {
+      this.cb.notify?.(unit.militia ? 'A militia fighter was wounded.' : 'A civilian was wounded.', 'info');
+    }
+  }
+
+  _killUnit(unit) {
+    if (unit.dead) return;
+    unit.dead = true;
+    if (unit.team === 'town') {
+      this.town.onUnitDied(unit);
+      if (unit.isKing) {
+        this.kingFallen = true;
+        this.cb.notify?.('The King has fallen!', 'error');
+      } else {
+        this.cb.notify?.(unit.militia ? 'A militia fighter has died.' : 'A civilian has died.', 'error');
+      }
+    }
+    this.cb.onUnitRemoved?.(unit);
+    this.unitSystem.removeUnit(unit);
+  }
+
+  _updateWounded(now) {
+    for (const unit of this.unitSystem.units) {
+      if (!unit.wounded || unit.dead) continue;
+      if (now < unit.recoverAt) continue;
+      const w = this.c.wounds;
+      unit.wounded = false;
+      unit.health = Math.max(1, Math.round(unit.maxHealth * w.recoveredHealthFraction));
+      unit.recoverAt = 0;
+      unit.flowDir = null;
+      unit.breachUid = 0;
+      unit.thinkTimer = 0;
+      if (unit.isRoman) {
+        unit.targetKind = null;
+        unit.targetUid = 0;
+      } else {
+        unit.militiaTargetId = null;
+        unit.militiaChaseKey = null;
+        unit.chaseGoal = null;
+        unit.wanderPause = null;
+      }
+      if (unit.isKing) this.cb.notify?.('The King has recovered.', 'info');
+      else if (unit.team === 'town') this.cb.notify?.('A wounded civilian has recovered.', 'info');
+    }
+  }
+
+  _lootBuilding(building) {
+    const loot = this.c.resourceTypes[building.type];
+    if (!loot) return;
+    for (const [resource, amount] of Object.entries(loot)) {
+      this.town.resources[resource] = Math.max(0, this.town.resources[resource] - amount);
+    }
+  }
+
+  damageBuilding(building, amount, source = null) {
+    if (!building || building.destroyed || building.health <= 0 || amount <= 0) return;
+    building.health = Math.max(0, building.health - amount);
+    building.lastDamagedAt = this._now();
+    this._lootBuilding(building);
+    if (building.health > 0) return;
+
+    building.destroyed = true;
+    const wasCompletedHall = building.type === 'townHall' && building.completed;
+    const label = building.label.toLowerCase();
+    this.cb.removeBuilding?.(building);
+    this.cb.notify?.(`The Romans destroyed the ${label}.`, 'error');
+    if (wasCompletedHall) {
+      this.hadCompletedHall = true;
+      if (this.hallLostAt === null) this.hallLostAt = this._now();
+    }
+    this._refreshFlowSignature();
+  }
+
+  // ---------- Game over ----------
+
+  _endGame(reason) {
+    if (this.gameOver) return;
+    this.gameOver = true;
+    this.gameOverReason = reason;
+    for (const unit of this.unitSystem.units) {
+      unit.flowDir = null;
+      if (unit.isRoman) unit.breachUid = 0;
+      unit.militiaTargetId = null;
+      unit.militiaChaseKey = null;
+    }
+    this.cb.onGameOver?.(reason);
+  }
+
+  _updateGameState(now) {
+    if (this.gameOver) return;
+    const hall = this._hall();
+    const hallExists = Boolean(hall);
+    if (hall && hall.completed) this.hadCompletedHall = true;
+
+    if (this.prevHallExists && !hallExists) {
+      if (this.hadCompletedHall && this.hallLostAt === null) {
+        this.hallLostAt = now;
+        this.cb.notify?.('The town hall has fallen! Start a new hall within 5 days.', 'error');
+      } else if (this.hallLostAt !== null) {
+        // A new hall site was lost before it finished: the 5-day count starts again.
+        this.hallLostAt = now;
+      }
+    }
+    if (hallExists && this.hallLostAt !== null) this.hallLostAt = null;
+
+    const king = this._king();
+    const kingFallen = this.kingFallen || !king || king.dead;
+    const completedHall = Boolean(hall && hall.completed);
+    if (kingFallen && !completedHall) {
+      let reason;
+      if (hall) reason = 'The King has fallen. No finished town hall stands.';
+      else if (this.hadCompletedHall) reason = 'The King and the town hall have both fallen.';
+      else reason = 'The King has fallen and no town hall stands.';
+      this.prevHallExists = hallExists;
+      this._endGame(reason);
+      return;
+    }
+
+    if (!hallExists && this.hallLostAt !== null) {
+      const limit = this.c.gameOver.hallRebuildDays * this.dayLength;
+      if (now - this.hallLostAt >= limit) {
+        this.prevHallExists = hallExists;
+        this._endGame('No new town hall was started within 5 days of losing it.');
+        return;
+      }
+    }
+    this.prevHallExists = hallExists;
+  }
+
+  // ---------- Frame update and HUD ----------
+
+  update(dt) {
+    if (this.gameOver) return;
+    const now = this._now();
+
+    this._romanMap.clear();
+    for (const unit of this.unitSystem.units) {
+      if (unit.isRoman && !unit.dead) this._romanMap.set(unit.id, unit);
+    }
+    this._resourceTargets = this.town.buildings.filter(
+      (b) => b.completed && b.health > 0 && this.c.resourceTypes[b.type],
+    );
+    this._refreshFlowSignature();
+
+    this._updateWaves(now);
+    this._updateWounded(now);
+    this._updateMilitia(now, dt);
+    this._updateRomans(now, dt);
+    this.town.setRaidActive?.(this._aliveRomans().length > 0);
+    this._updateGameState(now);
+  }
+
+  updateHealthBars(camera) {
+    this.healthBars.update(camera, this.unitSystem.units, this.town.buildings, this.terrain);
+  }
+
+  getStatus() {
+    const now = this._now();
+    const lead = this.nextWaveTime - now;
+    const warning = !this.gameOver && lead > 0 && lead <= this.c.waves.warningSeconds;
+    const romansAlive = this._aliveRomans().length;
+    const hallDeadline = this.hallLostAt !== null
+      ? Math.max(0, Math.ceil(this.hallLostAt + this.c.gameOver.hallRebuildDays * this.dayLength - now))
+      : null;
+
+    let warningText = null;
+    let warningTone = 'warning';
+    if (!this.gameOver) {
+      if (warning) {
+        warningText = `Romans are coming! Attack in ${Math.max(1, Math.ceil(lead))}s.`;
+        warningTone = 'warning';
+      } else if (romansAlive > 0) {
+        warningText = `Romans attack! ${romansAlive} in town.`;
+        warningTone = 'attack';
+      } else if (hallDeadline !== null) {
+        const days = Math.max(1, Math.ceil(hallDeadline / this.dayLength));
+        warningText = `Town hall lost! Start a new hall within ${days} ${days === 1 ? 'day' : 'days'}.`;
+        warningTone = 'warning';
+      }
+    }
+
+    return {
+      wave: this.wave,
+      firstAttackDay: this.c.waves.firstAttackDay,
+      nextWaveDay: 1 + Math.floor(this.nextWaveTime / this.dayLength),
+      secondsToNext: Math.max(0, Math.ceil(lead)),
+      romansAlive,
+      warningActive: Boolean(warningText),
+      warningText,
+      warningTone,
+      hallDeadlineSeconds: hallDeadline,
+      gameOver: this.gameOver,
+      gameOverReason: this.gameOverReason,
+      totalUnits: this.unitSystem.units.length,
+    };
+  }
+}

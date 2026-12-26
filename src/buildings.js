@@ -81,15 +81,16 @@ function buildModelGroup(typeId, settings, materials) {
 
 function createFoundation(def, settings, materials) {
   const b = settings.buildings;
-  const inset = b.foundationInset;
+  const inset = def.foundationInset ?? b.foundationInset;
+  const depth = def.foundationDepth ?? b.foundationDepth;
   const cell = b.grid.cellSize;
   const foundation = new THREE.Mesh(
     new THREE.BoxGeometry(
-      def.footprint.w * cell - inset * 2, b.foundationDepth, def.footprint.d * cell - inset * 2,
+      def.footprint.w * cell - inset * 2, depth, def.footprint.d * cell - inset * 2,
     ),
     materials.forColor(b.foundationColor),
   );
-  foundation.position.y = -b.foundationDepth / 2 + 0.02;
+  foundation.position.y = -depth / 2 + 0.02;
   foundation.castShadow = true;
   foundation.receiveShadow = true;
   return foundation;
@@ -111,7 +112,7 @@ function createScaffold(def, settings) {
   const cell = settings.buildings.grid.cellSize;
   const halfW = (def.footprint.w * cell) / 2 - inset;
   const halfD = (def.footprint.d * cell) / 2 - inset;
-  const top = Math.max(1.4, modelTopHeight(def) * c.scaffoldHeightFactor);
+  const top = def.scaffoldHeight ?? Math.max(1.4, modelTopHeight(def) * c.scaffoldHeightFactor);
   const corners = [
     [-halfW, -halfD], [halfW, -halfD], [halfW, halfD], [-halfW, halfD],
   ];
