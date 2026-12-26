@@ -867,7 +867,12 @@ export class Town {
         }
       }
     }
-    const inRange = spots.filter((spot) => this._repairEdgeDistance(spot, building) <= r.range - 0.01);
+    // Leave room for the arrival radius and a little jostling, so a repairer who stops at
+    // the spot is still inside repair range instead of hovering a few centimetres too far.
+    const strict = spots.filter((spot) => this._repairEdgeDistance(spot, building) <= r.range - r.spotMargin);
+    const inRange = strict.length > 0
+      ? strict
+      : spots.filter((spot) => this._repairEdgeDistance(spot, building) <= r.range - 0.01);
     inRange.sort((a, b) =>
       Math.hypot(a.x - unit.x, a.z - unit.z) - Math.hypot(b.x - unit.x, b.z - unit.z));
     for (const spot of inRange) {

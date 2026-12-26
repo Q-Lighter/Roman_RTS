@@ -726,6 +726,7 @@ export const SETTINGS = {
       range: 1.6,
       spotPadFactor: 0.6,
       spotPadStep: 0.1,
+      spotMargin: 0.42,
       spotPadTries: 5,
     },
     gameOver: {
