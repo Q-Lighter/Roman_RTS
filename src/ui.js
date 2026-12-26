@@ -44,6 +44,11 @@ export class UI {
     this.gameOverEl = document.getElementById('game-over');
     this.gameOverReason = document.getElementById('game-over-reason');
     this.restartBtn = document.getElementById('restart-btn');
+    this.gameOverMenuBtn = document.getElementById('game-over-menu-btn');
+    this.timeState = document.getElementById('time-state');
+    this.pauseBtn = document.getElementById('pause-btn');
+    this.menuOpenBtn = document.getElementById('menu-open-btn');
+    this.speedBtns = Array.from(document.querySelectorAll('.time-btn[data-speed]'));
     this.testButtons = Array.from(document.querySelectorAll('.test-btn'));
     this.testFps = document.getElementById('hud-fps');
     this.testUnits = document.getElementById('hud-units');
@@ -55,6 +60,7 @@ export class UI {
 
     this.hud = {
       day: document.getElementById('hud-day'),
+      phase: document.getElementById('hud-phase'),
       wood: document.getElementById('hud-wood'),
       woodCap: document.getElementById('hud-wood-cap'),
       woodUse: document.getElementById('hud-wood-use'),
@@ -123,12 +129,41 @@ export class UI {
         this.cb.onRestart?.();
       });
     }
+
+    if (this.gameOverMenuBtn) {
+      this.gameOverMenuBtn.addEventListener('click', () => {
+        this.gameOverMenuBtn.blur();
+        this.cb.onOpenMenu?.();
+      });
+    }
+
+    if (this.pauseBtn) {
+      this.pauseBtn.addEventListener('click', () => {
+        this.pauseBtn.blur();
+        this.cb.onTogglePause?.();
+      });
+    }
+
+    for (const button of this.speedBtns) {
+      button.addEventListener('click', () => {
+        button.blur();
+        this.cb.onSetSpeed?.(Number(button.dataset.speed));
+      });
+    }
+
+    if (this.menuOpenBtn) {
+      this.menuOpenBtn.addEventListener('click', () => {
+        this.menuOpenBtn.blur();
+        this.cb.onOpenMenu?.();
+      });
+    }
   }
 
   // ---------- Town stores, people and day ----------
 
   updateTown(info) {
     setText(this.hud.day, String(info.day));
+    if (info.phase) setText(this.hud.phase, info.phase);
     for (const resource of ['wood', 'food', 'water']) {
       setText(this.hud[resource], floorAmount(info.resources[resource]));
       setText(this.hud[`${resource}Cap`], `/ ${floorAmount(info.caps[resource])}`);
@@ -163,12 +198,31 @@ export class UI {
     setText(this.testUnits, String(units));
   }
 
+  updateTime({ paused = false, speed = 1 } = {}) {
+    if (this.pauseBtn) {
+      setText(this.pauseBtn, paused ? 'Resume' : 'Pause');
+      this.pauseBtn.classList.toggle('is-paused', paused);
+      this.pauseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+    }
+    for (const button of this.speedBtns) {
+      const value = Number(button.dataset.speed);
+      const active = value === speed && !paused;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', value === speed ? 'true' : 'false');
+    }
+    setText(this.timeState, paused ? `Paused · ${speed}x` : `${speed}x speed`);
+  }
+
   showGameOver(reason) {
     if (this.attackWarning) this.attackWarning.hidden = true;
     if (!this.gameOverEl) return;
     setText(this.gameOverReason, reason || 'The town has fallen.');
     this.gameOverEl.hidden = false;
     if (this.restartBtn) this.restartBtn.focus();
+  }
+
+  hideGameOver() {
+    if (this.gameOverEl) this.gameOverEl.hidden = true;
   }
 
   // ---------- Build menu ----------

@@ -18,10 +18,10 @@
         <section class="brand panel" aria-label="About and controls">
           <div class="brand-kicker">
             <span class="kicker">South West Devon</span>
-            <span class="tag">Update 3</span>
+            <span class="tag">Update 4</span>
           </div>
           <h1>First Romans</h1>
-          <p class="brand-copy">Gather, build and grow the town. Call civilians to arms, fence the land and hold off the Romans.</p>
+          <p class="brand-copy">Gather, build and grow the town through day and night. Call civilians to arms, fence the land and hold off the Romans.</p>
           <div class="rule" aria-hidden="true"></div>
           <dl class="controls">
             <div class="control-row">
@@ -56,6 +56,10 @@
               <dt><kbd>1</kbd>–<kbd>0</kbd><kbd>R</kbd><kbd>Esc</kbd></dt>
               <dd>Build <span class="or">/</span> rotate <span class="or">/</span> cancel</dd>
             </div>
+            <div class="control-row">
+              <dt><kbd>Space</kbd></dt>
+              <dd>Pause <span class="or">/</span> resume</dd>
+            </div>
           </dl>
         </section>
         <section class="test-panel panel" aria-label="Test controls">
@@ -68,13 +72,26 @@
             <button type="button" class="test-btn" data-test="spawn300" title="Spawn 300 Roman units for the stress test">Spawn 300 units</button>
           </div>
         </section>
+        <section class="time-panel panel" aria-label="Time controls">
+          <div class="time-head">
+            <span class="time-title">Time</span>
+            <span class="time-state" id="time-state" aria-live="polite">1x speed</span>
+          </div>
+          <div class="time-actions" role="group" aria-label="Pause and game speed">
+            <button type="button" class="time-btn time-pause" id="pause-btn" data-time-action="pause" aria-pressed="false" title="Pause or resume (Space)">Pause</button>
+            <button type="button" class="time-btn is-active" data-speed="1" aria-pressed="true" title="Normal speed">1x</button>
+            <button type="button" class="time-btn" data-speed="2" aria-pressed="false" title="Double speed">2x</button>
+            <button type="button" class="time-btn" data-speed="3" aria-pressed="false" title="Triple speed">3x</button>
+            <button type="button" class="time-btn time-menu" id="menu-open-btn" data-time-action="menu" title="Open the main menu">Menu</button>
+          </div>
+        </section>
         </div>
 
         <aside class="right-stack">
           <section class="ledger panel town-panel" aria-label="Town stores and people">
             <div class="town-head">
               <h2>Town</h2>
-              <span class="day-badge" title="One day lasts 5 minutes">Day <b id="hud-day">1</b></span>
+              <span class="day-badge" title="One day lasts 5 minutes, with a full day and night cycle">Day <b id="hud-day">1</b> · <span id="hud-phase">Dawn</span></span>
             </div>
             <ul class="resources">
               <li class="resource-row">
@@ -341,12 +358,46 @@
         <div id="selection-box" class="selection-box" hidden></div>
       </div>
 
+      <div id="main-menu" class="main-menu" role="dialog" aria-modal="true" aria-labelledby="menu-title" hidden>
+        <div class="menu-card panel">
+          <div class="menu-head">
+            <span class="kicker">South West Devon</span>
+            <h2 id="menu-title">Roman Invasion</h2>
+            <p class="menu-sub">Choose a saved game or start a new tribe.</p>
+          </div>
+          <div id="menu-slots" class="menu-slots" role="listbox" aria-label="Save slots"></div>
+          <p id="menu-message" class="menu-message" role="status" aria-live="polite" hidden></p>
+          <div class="menu-actions">
+            <button id="menu-new" class="menu-btn menu-primary" type="button">New game</button>
+            <button id="menu-continue" class="menu-btn menu-primary" type="button">Continue</button>
+            <button id="menu-load" class="menu-btn" type="button">Load</button>
+            <button id="menu-delete" class="menu-btn menu-danger" type="button">Delete</button>
+            <button id="menu-export" class="menu-btn" type="button">Export save</button>
+            <button id="menu-import" class="menu-btn" type="button">Import save</button>
+            <button id="menu-resume" class="menu-btn" type="button" hidden>Resume game</button>
+          </div>
+          <input id="import-file" type="file" accept=".json,application/json,text/plain" hidden>
+          <div id="menu-confirm" class="menu-confirm" hidden>
+            <p id="menu-confirm-text"></p>
+            <div class="menu-confirm-actions">
+              <button id="menu-confirm-yes" class="menu-btn menu-danger" type="button">Yes, continue</button>
+              <button id="menu-confirm-no" class="menu-btn" type="button">Cancel</button>
+            </div>
+          </div>
+          <p class="menu-note">Saves stay in this browser. Autosave runs each day and after major events, with a hidden backup used if a save is damaged. Game over deletes that game's saves.</p>
+        </div>
+      </div>
+
       <div id="game-over" class="game-over" role="dialog" aria-modal="true" aria-labelledby="game-over-title" hidden>
         <div class="game-over-card panel">
           <span class="kicker">South West Devon</span>
           <h2 id="game-over-title">The town has fallen.</h2>
           <p id="game-over-reason"></p>
-          <button type="button" id="restart-btn" class="restart-btn">Restart</button>
+          <p id="game-over-save-note" class="game-over-save-note">Saves for this game were deleted.</p>
+          <div class="game-over-actions">
+            <button type="button" id="restart-btn" class="restart-btn">Restart</button>
+            <button type="button" id="game-over-menu-btn" class="restart-btn restart-secondary">Main menu</button>
+          </div>
         </div>
       </div>
 

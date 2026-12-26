@@ -43,6 +43,39 @@ export const SETTINGS = {
     shadowFar: 260,
     shadowBias: -0.0004,
     shadowNormalBias: 0.05,
+    // One full day and night cycle per game day (5 minutes). Time 0 is dawn, the start
+    // of Day 1. Keyframes are blended with an ease; night stays bright enough to play.
+    cycle: [
+      { time: 0.0, hemisphereSky: 0xf1c7a6, hemisphereGround: 0x2b2c33, hemisphereIntensity: 0.44, sunColor: 0xffc28c, sunIntensity: 2.1, background: 0x2c2a31, sunPosition: [-62, 16, 30] },
+      { time: 0.1, hemisphereSky: 0xe8efff, hemisphereGround: 0x23272d, hemisphereIntensity: 0.34, sunColor: 0xfff3dc, sunIntensity: 3.5, background: 0x1c1f23, sunPosition: [-48, 38, 30] },
+      { time: 0.3, hemisphereSky: 0xe8efff, hemisphereGround: 0x23272d, hemisphereIntensity: 0.32, sunColor: 0xffffff, sunIntensity: 3.8, background: 0x1c1f23, sunPosition: [-8, 60, 22] },
+      { time: 0.5, hemisphereSky: 0xe8efff, hemisphereGround: 0x23272d, hemisphereIntensity: 0.34, sunColor: 0xfff4e0, sunIntensity: 3.5, background: 0x1c1f23, sunPosition: [48, 40, 28] },
+      { time: 0.64, hemisphereSky: 0xf3c59b, hemisphereGround: 0x2b2a30, hemisphereIntensity: 0.42, sunColor: 0xffb377, sunIntensity: 2.7, background: 0x2a272c, sunPosition: [62, 20, 26] },
+      { time: 0.72, hemisphereSky: 0xe89a78, hemisphereGround: 0x292632, hemisphereIntensity: 0.46, sunColor: 0xff9366, sunIntensity: 2.0, background: 0x2b2329, sunPosition: [58, 10, 22] },
+      { time: 0.8, hemisphereSky: 0x91a6d4, hemisphereGround: 0x2e3646, hemisphereIntensity: 0.68, sunColor: 0xafc1ee, sunIntensity: 1.75, background: 0x151c2b, sunPosition: [30, 42, -26] },
+      { time: 0.9, hemisphereSky: 0x8ba0cf, hemisphereGround: 0x2c3444, hemisphereIntensity: 0.64, sunColor: 0xa9bbeb, sunIntensity: 1.65, background: 0x121826, sunPosition: [-10, 52, -28] },
+      { time: 1.0, hemisphereSky: 0xf1c7a6, hemisphereGround: 0x2b2c33, hemisphereIntensity: 0.44, sunColor: 0xffc28c, sunIntensity: 2.1, background: 0x2c2a31, sunPosition: [-62, 16, 30] },
+    ],
+    phases: [
+      { until: 0.08, label: 'Dawn' },
+      { until: 0.62, label: 'Day' },
+      { until: 0.76, label: 'Dusk' },
+      { until: 1.0, label: 'Night' },
+    ],
+  },
+
+  time: {
+    speeds: [1, 2, 3],
+    defaultSpeed: 1,
+  },
+
+  saves: {
+    slotCount: 4,
+    storageKey: 'romanRTS.save.v1',
+    format: 'roman-rts-save',
+    version: 1,
+    maxImportChars: 4000000,
+    deathAutosaveGapMs: 400,
   },
 
   rendering: {
@@ -102,6 +135,7 @@ export const SETTINGS = {
     rotateKey: 'KeyR',
     followKey: 'KeyF',
     dismissKey: 'KeyG',
+    pauseKey: 'Space',
   },
 
   navigation: {

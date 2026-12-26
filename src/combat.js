@@ -34,6 +34,7 @@ export class CombatSystem {
     this.gameOverReason = '';
     this._romanMap = new Map();
     this._resourceTargets = [];
+    this.raidWasActive = false;
 
     this.healthBars = new HealthBars(scene, settings);
   }
@@ -816,6 +817,7 @@ export class CombatSystem {
     }
     this.cb.onUnitRemoved?.(unit);
     this.unitSystem.removeUnit(unit);
+    this.cb.onMajorEvent?.('death', unit);
   }
 
   _updateWounded(now) {
@@ -945,7 +947,10 @@ export class CombatSystem {
     this._updateWounded(now);
     this._updateMilitia(now, dt);
     this._updateRomans(now, dt);
-    this.town.setRaidActive?.(this._aliveRomans().length > 0);
+    const raidNow = this._aliveRomans().length > 0;
+    this.town.setRaidActive?.(raidNow);
+    if (this.raidWasActive && !raidNow) this.cb.onMajorEvent?.('attackOver');
+    this.raidWasActive = raidNow;
     this._updateGameState(now);
   }
 

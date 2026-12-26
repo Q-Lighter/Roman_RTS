@@ -10,6 +10,13 @@ import { Town } from './town.js';
 import { CombatSystem } from './combat.js';
 import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
+import { DayNight } from './dayNight.js';
+import { SaveMenu } from './menu.js';
+import { captureSnapshot, applySnapshot } from './saveState.js';
+import {
+  slotIds, slotLabel, mainKey, backupKey, listSlots, readSlot, writeSlot, deleteSlot,
+  latestSlot, exportSlot, parseImport, makeRecord, buildSummary,
+} from './saves.js';
 
 function addLights(scene, l) {
   const hemisphere = new THREE.HemisphereLight(
@@ -33,7 +40,7 @@ function addLights(scene, l) {
   sun.shadow.normalBias = l.shadowNormalBias;
   scene.add(sun);
   scene.add(sun.target);
-  return sun;
+  return { hemisphere, sun, scene };
 }
 
 function startGame() {
@@ -51,7 +58,8 @@ function startGame() {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SETTINGS.rendering.background);
-  addLights(scene, SETTINGS.lighting);
+  const lights = addLights(scene, SETTINGS.lighting);
+  const dayNight = new DayNight(SETTINGS);
 
   const terrain = new Terrain(SETTINGS);
   scene.add(terrain.mesh);
@@ -81,11 +89,30 @@ function startGame() {
     gameOver: false,
   };
 
+  const bootKey = 'romanRTS.boot.v1';
+  let activeSlot = null;
+  let sessionStarted = false;
+  let gameOverSlot = null;
+  let menuOpen = true;
+  let timePaused = false;
+  let gameSpeed = SETTINGS.time.defaultSpeed;
+  let lastSpeed = gameSpeed;
+  let saveMenu = null;
+  let pendingSaveReasons = new Set();
+  let trailingSaveAt = null;
+  let lastAutosaveReal = -Infinity;
+  let lastSeenDay = 1;
+  let saveErrorShown = false;
+  let suppressCloseSave = false;
+  let dayNightInfo = null;
+  let wasDirectControl = true;
+
   let town;
   let ui;
   let combat;
   town = new Town(SETTINGS, terrain, unitSystem, nav, state.buildings, {
     notify: (message, tone) => ui.notify(message, tone),
+    onMajorEvent: (kind) => handleMajorEvent(kind),
   });
   combat = new CombatSystem(scene, terrain, SETTINGS, unitSystem, town, nav, {
     removeBuilding: (building) => removeBuilding(building),
@@ -95,7 +122,9 @@ function startGame() {
       unitSystem.setSelected(unit, false);
     },
     onGameOver: (reason) => handleGameOver(reason),
+    onMajorEvent: (kind, unit) => handleMajorEvent(kind, unit),
   });
+  wasDirectControl = town.directControl;
   ui = new UI(SETTINGS, {
     onBuildSelect: (type) => toggleBuildMode(type),
     onAssignWorker: () => {
@@ -170,7 +199,10 @@ function startGame() {
       const result = combat.spawnStressTest();
       if (!result.ok) ui.notify(result.reason, 'info');
     },
-    onRestart: () => window.location.reload(),
+    onRestart: () => handleRestart(),
+    onTogglePause: () => setPaused(!timePaused),
+    onSetSpeed: (speed) => setGameSpeed(speed),
+    onOpenMenu: () => handleOpenMenu(),
   });
 
   const input = new Input(canvas, SETTINGS, {
@@ -180,6 +212,16 @@ function startGame() {
     onPointerUp: handlePointerUp,
     onPointerCancel: handlePointerCancel,
     onBlur: handleWindowBlur,
+  });
+
+  saveMenu = new SaveMenu(SETTINGS, {
+    onNew: (slotId) => handleMenuNew(slotId),
+    onContinue: () => handleMenuContinue(),
+    onLoad: (slotId) => handleMenuLoad(slotId),
+    onDelete: (slotId) => handleMenuDelete(slotId),
+    onExport: (slotId) => handleMenuExport(slotId),
+    onImport: (text, slotId) => handleMenuImport(text, slotId),
+    onResume: () => resumeGame(),
   });
 
   const raycaster = new THREE.Raycaster();
@@ -316,6 +358,14 @@ function startGame() {
     state.selection.clear();
     state.selectedBuilding = null;
     syncSelection();
+    pendingSaveReasons.clear();
+    trailingSaveAt = null;
+    // No rewinding: a finished game loses its saves and its hidden backup.
+    const lostSlot = activeSlot;
+    activeSlot = null;
+    sessionStarted = false;
+    gameOverSlot = lostSlot;
+    if (lostSlot) deleteSlot(SETTINGS, lostSlot);
     ui.showGameOver(reason);
   }
 
@@ -588,7 +638,23 @@ function startGame() {
   // ---------- Input callbacks ----------
 
   function handleKeyDown(event) {
+    if (menuOpen) {
+      if (
+        event.code === SETTINGS.controls.cancelKey &&
+        sessionStarted &&
+        !state.gameOver &&
+        saveMenu.pendingConfirm === null
+      ) {
+        resumeGame();
+      }
+      return;
+    }
     if (state.gameOver) return;
+    if (event.code === SETTINGS.controls.pauseKey) {
+      event.preventDefault();
+      if (!event.repeat) setPaused(!timePaused);
+      return;
+    }
     if (event.code === SETTINGS.controls.cancelKey) {
       if (state.drag) {
         cancelDrag();
@@ -703,6 +769,394 @@ function startGame() {
     cancelDrag();
   }
 
+  // ---------- Time controls ----------
+
+  function updateTimeUi() {
+    ui.updateTime({ paused: timePaused, speed: gameSpeed });
+  }
+
+  function setPaused(value) {
+    if (state.gameOver || menuOpen) return;
+    timePaused = Boolean(value);
+    if (!timePaused) gameSpeed = lastSpeed || 1;
+    updateTimeUi();
+  }
+
+  function setGameSpeed(speed) {
+    if (state.gameOver || menuOpen) return;
+    if (!SETTINGS.time.speeds.includes(speed)) return;
+    gameSpeed = speed;
+    lastSpeed = speed;
+    timePaused = false;
+    updateTimeUi();
+  }
+
+  // ---------- Saving and loading ----------
+
+  function slotExists(slotId) {
+    return slotIds(SETTINGS).includes(slotId);
+  }
+
+  function currentDay() {
+    return 1 + Math.floor(town.time / SETTINGS.town.dayLengthSeconds);
+  }
+
+  function handleMajorEvent(kind) {
+    if (!sessionStarted || state.gameOver || combat.gameOver) return;
+    queueAutosave(kind);
+  }
+
+  function queueAutosave(reason) {
+    pendingSaveReasons.add(reason);
+  }
+
+  function saveNow(reason = 'manual') {
+    if (!sessionStarted || !activeSlot || state.gameOver || combat.gameOver) {
+      pendingSaveReasons.clear();
+      trailingSaveAt = null;
+      return { ok: false, reason: 'no game' };
+    }
+    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS });
+    const summary = buildSummary(SETTINGS, snapshot);
+    const record = makeRecord(SETTINGS, activeSlot, summary, snapshot);
+    const result = writeSlot(SETTINGS, activeSlot, record);
+    pendingSaveReasons.clear();
+    trailingSaveAt = null;
+    lastAutosaveReal = performance.now();
+    if (!result.ok) {
+      if (!saveErrorShown) {
+        saveErrorShown = true;
+        ui.notify('Could not save the game. The browser store may be full.', 'error');
+      }
+      return { ok: false, error: result.error };
+    }
+    saveErrorShown = false;
+    return { ok: true, reason };
+  }
+
+  function processAutosave(nowReal) {
+    if (!sessionStarted || state.gameOver || combat.gameOver) {
+      pendingSaveReasons.clear();
+      trailingSaveAt = null;
+      return;
+    }
+    if (pendingSaveReasons.size > 0) {
+      const urgent = [...pendingSaveReasons].some((reason) => reason !== 'death');
+      const gap = SETTINGS.saves.deathAutosaveGapMs;
+      if (urgent || nowReal - lastAutosaveReal >= gap) {
+        saveNow([...pendingSaveReasons].join(','));
+        return;
+      }
+      if (trailingSaveAt === null) trailingSaveAt = lastAutosaveReal + gap;
+    }
+    if (trailingSaveAt !== null && nowReal >= trailingSaveAt) {
+      saveNow('death');
+    }
+  }
+
+  function saveOnClose() {
+    if (suppressCloseSave || !sessionStarted || state.gameOver || combat.gameOver || menuOpen) return;
+    saveNow('close');
+  }
+  window.addEventListener('pagehide', saveOnClose);
+  window.addEventListener('beforeunload', saveOnClose);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveOnClose();
+  });
+
+  function setBootRequest(request) {
+    try {
+      window.sessionStorage.setItem(bootKey, JSON.stringify(request));
+    } catch {
+      // Without session storage the reload opens the main menu.
+    }
+  }
+
+  function clearBootRequest() {
+    try {
+      window.sessionStorage.removeItem(bootKey);
+    } catch {
+      // Ignore unavailable storage.
+    }
+  }
+
+  function takeBootRequest() {
+    try {
+      const raw = window.sessionStorage.getItem(bootKey);
+      if (raw === null) return null;
+      window.sessionStorage.removeItem(bootKey);
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  function reloadBoot(request) {
+    suppressCloseSave = true;
+    setBootRequest(request);
+    window.location.reload();
+  }
+
+  function menuData(selectedSlot = null, message = null, messageTone = 'info') {
+    const slots = listSlots(SETTINGS).map((slot) => ({
+      ...slot,
+      label: slotLabel(SETTINGS, slot.slot),
+    }));
+    const canResume = menuOpen && sessionStarted && !state.gameOver;
+    saveMenu.show({
+      slots,
+      selectedSlot: selectedSlot || activeSlot,
+      canResume,
+      message,
+      messageTone,
+    });
+  }
+
+  function finishStart(slotId) {
+    activeSlot = slotId;
+    sessionStarted = true;
+    menuOpen = false;
+    gameOverSlot = null;
+    pendingSaveReasons.clear();
+    trailingSaveAt = null;
+    lastSeenDay = currentDay();
+    wasDirectControl = town.directControl;
+    saveMenu.hide();
+    ui.updateCounts(state.counts);
+    ui.setBuildMode(null);
+    syncSelection();
+    updateTimeUi();
+    updateCursor();
+    dayNightInfo = dayNight.apply(lights, town.time);
+    ui.updateTown({ ...town.getSummary(), phase: dayNightInfo.phase });
+    ui.updateCombat(combat.getStatus());
+    refreshPanel();
+  }
+
+  function applyLoadedRecord(record, slotId) {
+    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS });
+    finishStart(slotId);
+  }
+
+  function startFreshGame(slotId) {
+    finishStart(slotId);
+    saveNow('newGame');
+  }
+
+  function loadSlot(slotId) {
+    const slot = readSlot(SETTINGS, slotId);
+    if (slot.status !== 'ok') {
+      menuData(slotId, slot.status === 'damaged'
+        ? 'That save is damaged and its hidden backup is missing.'
+        : 'That slot is empty.', 'error');
+      return false;
+    }
+    if (!sessionStarted) {
+      try {
+        applyLoadedRecord(slot.record, slotId);
+        return true;
+      } catch (error) {
+        console.error(error);
+        clearBootRequest();
+        window.location.reload();
+        return false;
+      }
+    }
+    reloadBoot({ action: 'load', slot: slotId });
+    return true;
+  }
+
+  function showBootMenu(message = null, messageTone = 'info') {
+    menuOpen = true;
+    sessionStarted = false;
+    activeSlot = null;
+    menuData(null, message, messageTone);
+  }
+
+  function boot() {
+    const request = takeBootRequest();
+    if (request && request.action === 'new' && slotExists(request.slot)) {
+      startFreshGame(request.slot);
+      return;
+    }
+    if (request && request.action === 'load' && slotExists(request.slot)) {
+      const slot = readSlot(SETTINGS, request.slot);
+      if (slot.status === 'ok') {
+        try {
+          applyLoadedRecord(slot.record, request.slot);
+          return;
+        } catch (error) {
+          console.error(error);
+        }
+      }
+      showBootMenu(slot.status === 'damaged'
+        ? 'That save is damaged and its hidden backup is missing.'
+        : 'That save could not be loaded.', 'error');
+      return;
+    }
+    showBootMenu();
+  }
+
+  function resumeGame() {
+    if (!sessionStarted || state.gameOver) return;
+    menuOpen = false;
+    saveMenu.hide();
+    updateTimeUi();
+    syncSelection();
+  }
+
+  function handleOpenMenu() {
+    if (state.gameOver) {
+      showMenuAfterGameOver();
+      return;
+    }
+    if (!sessionStarted) return;
+    if (!menuOpen) saveNow('menu');
+    menuOpen = true;
+    cancelDrag();
+    if (state.buildMode) cancelBuildMode();
+    menuData(activeSlot);
+  }
+
+  function showMenuAfterGameOver() {
+    sessionStarted = false;
+    menuOpen = true;
+    ui.hideGameOver();
+    menuData(null, 'That game is over. Its saves were deleted.', 'info');
+  }
+
+  function handleMenuNew(slotId) {
+    if (!slotExists(slotId)) return;
+    if (!sessionStarted) {
+      startFreshGame(slotId);
+      return;
+    }
+    reloadBoot({ action: 'new', slot: slotId });
+  }
+
+  function handleMenuContinue() {
+    const slot = latestSlot(SETTINGS);
+    if (!slot) {
+      menuData(null, 'No saved game to continue.', 'error');
+      return;
+    }
+    loadSlot(slot.slot);
+  }
+
+  function handleMenuLoad(slotId) {
+    if (!slotExists(slotId)) return;
+    loadSlot(slotId);
+  }
+
+  function handleMenuDelete(slotId) {
+    if (!slotExists(slotId)) return;
+    const wasActive = slotId === activeSlot;
+    deleteSlot(SETTINGS, slotId);
+    if (wasActive) {
+      activeSlot = null;
+      sessionStarted = false;
+      clearBootRequest();
+      suppressCloseSave = true;
+      window.location.reload();
+      return;
+    }
+    menuData(slotId, `${slotLabel(SETTINGS, slotId)} deleted.`);
+  }
+
+  function handleMenuExport(slotId) {
+    const result = exportSlot(SETTINGS, slotId);
+    if (!result.ok) {
+      menuData(slotId, result.error, 'error');
+      return;
+    }
+    const blob = new Blob([result.text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    anchor.href = url;
+    anchor.download = `roman-rts-${slotId}-${stamp}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    menuData(slotId, `${slotLabel(SETTINGS, slotId)} exported as a save file.`);
+  }
+
+  function restoreRaw(key, value) {
+    try {
+      if (value === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, value);
+    } catch {
+      // Ignore rollback errors.
+    }
+  }
+
+  function readRaw(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  function handleMenuImport(text, targetSlot) {
+    const slotId = targetSlot && slotExists(targetSlot) ? targetSlot : slotIds(SETTINGS)[0];
+    const parsed = parseImport(SETTINGS, text, slotId);
+    if (!parsed.ok) {
+      saveMenu.showMessage(`${parsed.error} Nothing was changed.`, 'error');
+      return;
+    }
+    const slot = readSlot(SETTINGS, slotId);
+    const previous = {
+      main: slot.status !== 'empty' ? readRaw(mainKey(SETTINGS, slotId)) : null,
+      backup: slot.status !== 'empty' ? readRaw(backupKey(SETTINGS, slotId)) : null,
+    };
+    const finishImport = () => {
+      const result = writeSlot(SETTINGS, slotId, parsed.record);
+      if (!result.ok) {
+        restoreRaw(mainKey(SETTINGS, slotId), previous.main);
+        restoreRaw(backupKey(SETTINGS, slotId), previous.backup);
+        saveMenu.showMessage('Could not store the imported save. Nothing was changed.', 'error');
+        return;
+      }
+      if (!sessionStarted) {
+        try {
+          applyLoadedRecord(parsed.record, slotId);
+        } catch (error) {
+          console.error(error);
+          restoreRaw(mainKey(SETTINGS, slotId), previous.main);
+          restoreRaw(backupKey(SETTINGS, slotId), previous.backup);
+          clearBootRequest();
+          suppressCloseSave = true;
+          window.location.reload();
+        }
+        return;
+      }
+      reloadBoot({ action: 'load', slot: slotId });
+    };
+    if (slot.status !== 'empty') {
+      saveMenu.askConfirm(
+        `Import this save into ${slotLabel(SETTINGS, slotId)}? The saved game there will be overwritten.`,
+        finishImport,
+      );
+    } else {
+      finishImport();
+    }
+  }
+
+  function handleRestart() {
+    const slots = listSlots(SETTINGS);
+    const preferred = gameOverSlot && slots.find((slot) => slot.slot === gameOverSlot && slot.status === 'empty');
+    const target = preferred || slots.find((slot) => slot.status === 'empty') || slots[0];
+    if (!target) {
+      suppressCloseSave = true;
+      clearBootRequest();
+      window.location.reload();
+      return;
+    }
+    reloadBoot({ action: 'new', slot: target.slot });
+  }
+
   // ---------- Resize and frame loop ----------
 
   function onResize() {
@@ -716,9 +1170,10 @@ function startGame() {
 
   ui.updateCounts(state.counts);
   ui.setBuildMode(null);
-  ui.updateTown(town.getSummary());
+  ui.updateTown({ ...town.getSummary(), phase: dayNight.phaseLabel(town.time) });
   ui.updateCombat(combat.getStatus());
   ui.updateTestInfo({ fps: 0, units: unitSystem.units.length });
+  ui.updateTime({ paused: timePaused, speed: gameSpeed });
   syncSelection();
   updateCursor();
 
@@ -726,7 +1181,9 @@ function startGame() {
   let fps = 0;
   let fpsFrames = 0;
   let fpsTime = 0;
-  let wasDirectControl = town.directControl;
+
+  boot();
+
   function frame(now) {
     const rawDt = Math.max(0, (now - lastTime) / 1000);
     const dt = Math.min(SETTINGS.rendering.maxDeltaSeconds, rawDt);
@@ -740,19 +1197,30 @@ function startGame() {
       fpsTime = 0;
     }
 
-    cameraRig.update(dt, input.getPanVector());
-    if (!state.gameOver) {
-      town.update(dt);
-      combat.update(dt);
-      if (wasDirectControl && !town.directControl) {
-        wasDirectControl = false;
-        handleDirectControlLost();
+    // The camera always uses real time, so you can look around while paused.
+    if (!menuOpen) cameraRig.update(dt, input.getPanVector());
+    if (!menuOpen && !state.gameOver) {
+      const gameDt = timePaused ? 0 : dt * gameSpeed;
+      if (gameDt > 0) {
+        town.update(gameDt);
+        combat.update(gameDt);
+        if (wasDirectControl && !town.directControl) {
+          wasDirectControl = false;
+          handleDirectControlLost();
+        }
+        unitSystem.update(gameDt, state.buildings);
       }
-      unitSystem.update(dt, state.buildings);
+      const day = currentDay();
+      if (day !== lastSeenDay) {
+        lastSeenDay = day;
+        if (sessionStarted && !state.gameOver) queueAutosave('day');
+      }
+      processAutosave(now);
     }
     if (state.buildMode) refreshPreview();
 
-    ui.updateTown(town.getSummary());
+    dayNightInfo = dayNight.apply(lights, town.time);
+    ui.updateTown({ ...town.getSummary(), phase: dayNightInfo.phase });
     ui.updateCombat(combat.getStatus());
     ui.updateTestInfo({ fps, units: unitSystem.units.length });
     refreshPanel();
@@ -769,6 +1237,16 @@ function startGame() {
       state, unitSystem, town, combat, nav, terrain, cameraRig, preview, buildGrid, input,
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
       getFps: () => fps,
+      dayNight, lights, saveMenu, saveNow,
+      getTime: () => ({
+        paused: timePaused, speed: gameSpeed, menuOpen, activeSlot, sessionStarted, gameOverSlot,
+      }),
+      getLighting: () => dayNightInfo,
+      getSlots: () => listSlots(SETTINGS),
+      openMenu: () => handleOpenMenu(),
+      loadSlot: (slotId) => loadSlot(slotId),
+      currentDay: () => currentDay(),
+      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS }),
     };
   }
 }

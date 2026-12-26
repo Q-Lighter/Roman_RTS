@@ -301,6 +301,7 @@ export class Town {
       updateConstructionVisual(site, this.settings);
       if (site.type === 'townHall') this._lockDirectControl();
       this.callbacks.notify?.(`${def.label} finished.`, 'info');
+      this.callbacks.onMajorEvent?.('buildingFinished', site);
     }
   }
 
