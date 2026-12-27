@@ -115,6 +115,8 @@ export class FogOfWar {
     scene.add(this.mesh);
 
     this.night = false;
+    // Update 8: fog weather shortens sight, including watchtowers. Set by main each frame.
+    this.sightMult = 1;
     this.timeSince = 0;
     this.dirty = true;
     this.testReveal = false;
@@ -252,7 +254,7 @@ export class FogOfWar {
   _reveal(town, unitSystem, time) {
     this.visible.fill(0);
     const sources = this._sources(town, unitSystem);
-    for (const source of sources) this._stamp(source.x, source.z, source.r);
+    for (const source of sources) this._stamp(source.x, source.z, source.r * this.sightMult);
 
     const { cols, count, visible, explored, state, data } = this;
     const ue = this.cfg.unexploredColor;

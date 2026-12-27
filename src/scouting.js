@@ -21,6 +21,8 @@ export class ScoutingSystem {
     this.rs = this.sc.romanScout;
     this.soldierCfg = this.sc.romanSoldier;
     this.night = false;
+    // Update 8: weather sight changes, set by main once the weather exists.
+    this.weather = null;
 
     this.roman = {
       knownBuildings: new Map(),
@@ -177,9 +179,17 @@ export class ScoutingSystem {
   }
 
   // A Roman soldier walking in town learns a building or the King by seeing it.
+  _sightMult() {
+    return this.weather ? this.weather.sightMult() : 1;
+  }
+
+  _detectMult() {
+    return this.weather ? this.weather.detectMult() : 1;
+  }
+
   soldierSight(unit, now) {
     let learned = false;
-    const base = this.night ? this.soldierCfg.sightNight : this.soldierCfg.sightDay;
+    const base = (this.night ? this.soldierCfg.sightNight : this.soldierCfg.sightDay) * this._sightMult();
     for (const b of this.town.buildings) {
       if (b.health <= 0) continue;
       const range = this._sightBonus(base, b);
@@ -212,7 +222,7 @@ export class ScoutingSystem {
   }
 
   _romanScoutLooks(scout, now) {
-    const base = this.night ? this.rs.sightNight : this.rs.sightDay;
+    const base = (this.night ? this.rs.sightNight : this.rs.sightDay) * this._sightMult();
     let found = false;
     for (const b of this.town.buildings) {
       if (b.health <= 0) continue;
@@ -503,7 +513,7 @@ export class ScoutingSystem {
       }
 
       // Report Roman army size when any Romans are in sight of the scout.
-      const sightRadius = this.night ? this.sc.sight.scoutNight : this.sc.sight.scoutDay;
+      const sightRadius = (this.night ? this.sc.sight.scoutNight : this.sc.sight.scoutDay) * this._sightMult();
       let soldiers = 0;
       let scouts = 0;
       for (const other of this.unitSystem.units) {
@@ -544,7 +554,8 @@ export class ScoutingSystem {
         let base;
         if (roman.kind === 'roman') base = this.night ? cfg.spotScoutRangeNight : cfg.spotScoutRangeDay;
         else base = (this.night ? rs.sightNight : rs.sightDay) * 0.7;
-        const range = base * factor;
+        // Fog hides scouts: Roman eyes are shorter in fog.
+        const range = base * factor * this._sightMult() * this._detectMult();
         const d = Math.hypot(roman.x - scout.x, roman.z - scout.z);
         if (d <= range && d < bestDist) {
           bestDist = d;

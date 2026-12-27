@@ -11,6 +11,8 @@ import { CombatSystem } from './combat.js';
 import { FogOfWar } from './fog.js';
 import { ScoutingSystem } from './scouting.js';
 import { CampSystem } from './camps.js';
+import { WeatherSystem } from './weather.js';
+import { ShortageSystem } from './shortages.js';
 import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
 import { DayNight } from './dayNight.js';
@@ -115,6 +117,8 @@ function startGame() {
   let combat;
   let scouting;
   let camps;
+  let weather;
+  let shortages;
   let intelTestOn = false;
   let showCampsOn = false;
   const fog = new FogOfWar(scene, terrain, nav, SETTINGS);
@@ -280,6 +284,8 @@ function startGame() {
       ui.updateCamps(camps.getSummary());
       if (showCampsOn) ui.updateCampsReadout(true, camps.readoutText());
     },
+    onNextSeason: () => handleNextSeason(),
+    onSetWeather: (type) => handleSetWeather(type),
     onGiveResources: () => {
       town.giveTestResources();
       ui.notify('Test resources added to the stores.', 'info');
@@ -315,6 +321,28 @@ function startGame() {
     onSetSpeed: (speed) => setGameSpeed(speed),
     onOpenMenu: () => handleOpenMenu(),
   });
+
+  // Update 8: seasons, weather, floods, wildfire, snow tracks and shortages.
+  weather = new WeatherSystem({
+    scene, terrain, nav, settings: SETTINGS,
+    notify: (message, tone) => ui.notify(message, tone),
+    onMajorEvent: (kind) => handleMajorEvent(kind),
+  });
+  shortages = new ShortageSystem({
+    settings: SETTINGS,
+    notify: (message, tone) => ui.notify(message, tone),
+    onMajorEvent: (kind) => handleMajorEvent(kind),
+  });
+  weather.attach({ town, combat, camps, scouting, unitSystem, lights, camera: cameraRig, fog });
+  shortages.attach({ town, combat, unitSystem, weather });
+  town.weather = weather;
+  town.shortages = shortages;
+  combat.weather = weather;
+  scouting.weather = weather;
+  camps.weather = weather;
+  unitSystem.speedMult = (unit) => weather.moveMult(unit);
+  weather.resetNewGame();
+  shortages.resetState();
 
   camps.resetNewGame();
 
@@ -839,6 +867,7 @@ function startGame() {
   function moveBlockedMessage(reason) {
     if (reason === 'outside') return 'That spot is outside the map.';
     if (reason === 'building') return 'A building is in the way.';
+    if (reason === 'flood') return 'That low ground is flooded. Wait for the water to drain.';
     if (reason === 'steep') return 'That ground is too steep to stand on.';
     return 'No way to reach that spot.';
   }
@@ -858,6 +887,25 @@ function startGame() {
     scouting.setTestReveal(intelTestOn);
     syncCampVisibility();
     ui.updateIntel({ active: intelTestOn, text: scouting.readoutText() });
+  }
+
+  // Update 8: season, weather, forecast warnings, spirit and shortage lines.
+  function weatherUiTick() {
+    if (!ui || !weather || !shortages) return;
+    ui.updateWeather(weather.getSummary(), shortages.getSummary());
+  }
+
+  function handleNextSeason() {
+    if (state.gameOver) return;
+    weather.nextSeason();
+    weatherUiTick();
+    ui.notify(`A new season begins: ${weather.seasonLabel()}, day 1.`, 'info');
+  }
+
+  function handleSetWeather(type) {
+    if (state.gameOver) return;
+    weather.setWeather(type);
+    weatherUiTick();
   }
 
   // Test button: show every Roman camp on the map and report what each one holds.
@@ -1180,7 +1228,7 @@ function startGame() {
       trailingSaveAt = null;
       return { ok: false, reason: 'no game' };
     }
-    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps });
+    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages });
     const summary = buildSummary(SETTINGS, snapshot);
     const record = makeRecord(SETTINGS, activeSlot, summary, snapshot);
     const result = writeSlot(SETTINGS, activeSlot, record);
@@ -1296,15 +1344,18 @@ function startGame() {
     updateTimeUi();
     updateCursor();
     dayNightInfo = dayNight.apply(lights, town.time);
+    fog.sightMult = weather.sightMult();
     fog.update(0, town.time, dayNightInfo.phase, town, unitSystem, true);
+    weather.applyVisuals(0, { lights, camera: cameraRig });
     ui.updateTown({ ...town.getSummary(), phase: dayNightInfo.phase });
     ui.updateResearch(town.getResearchInfo());
     ui.updateCombat(combat.getStatus());
+    weatherUiTick();
     refreshPanel();
   }
 
   function applyLoadedRecord(record, slotId) {
-    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps });
+    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps, weather, shortages });
     finishStart(slotId);
   }
 
@@ -1556,6 +1607,7 @@ function startGame() {
   ui.updateCombat(combat.getStatus());
   ui.updateTestInfo({ fps: 0, units: unitSystem.units.length });
   ui.updateCamps(camps.getSummary());
+  weatherUiTick();
   ui.updateTime({ paused: timePaused, speed: gameSpeed });
   syncSelection();
   updateCursor();
@@ -1586,6 +1638,7 @@ function startGame() {
       const gameDt = timePaused ? 0 : dt * gameSpeed;
       if (gameDt > 0) {
         town.update(gameDt);
+        weather.update(gameDt);
         combat.update(gameDt);
         scouting.update(gameDt, dayNight.phaseLabel(town.time));
         if (wasDirectControl && !town.directControl) {
@@ -1604,11 +1657,16 @@ function startGame() {
     if (state.buildMode) refreshPreview();
 
     dayNightInfo = dayNight.apply(lights, town.time);
+    fog.sightMult = weather.sightMult();
     if (!menuOpen && !state.gameOver && !timePaused) {
       fog.update(dt * gameSpeed, town.time, dayNightInfo.phase, town, unitSystem);
     } else {
       fog.update(0, town.time, dayNightInfo.phase, town, unitSystem);
     }
+    // Simple weather looks: sky, ground, trees, rain, snow, flood water, flames and tracks.
+    weather.applyVisuals(!menuOpen && !state.gameOver && !timePaused ? dt * gameSpeed : 0, {
+      lights, camera: cameraRig,
+    });
     syncCampVisibility();
     if (intelTestOn) ui.updateIntel({ active: true, text: scouting.readoutText() });
     if (showCampsOn) ui.updateCampsReadout(true, camps.readoutText());
@@ -1616,6 +1674,7 @@ function startGame() {
     ui.updateResearch(town.getResearchInfo());
     ui.updateCombat(combat.getStatus());
     ui.updateCamps(camps.getSummary());
+    weatherUiTick();
     ui.updateTestInfo({ fps, units: unitSystem.units.length });
     refreshPanel();
     combat.updateHealthBars(cameraRig.camera);
@@ -1630,7 +1689,9 @@ function startGame() {
     window.__rts = {
       state, unitSystem, town, combat, nav, terrain, cameraRig, preview, buildGrid, input,
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
-      fog, scouting, toggleIntelTest, camps, toggleCampsTest,
+      fog, scouting, toggleIntelTest, camps, toggleCampsTest, weather, shortages,
+      nextSeason: () => handleNextSeason(),
+      setWeather: (type) => handleSetWeather(type),
       openResearch: () => ui.openResearch(),
       closeResearch: () => ui.closeResearch(),
       orderScoutLook: (x, z) => scouting.orderLook(selectedScouts(), x, z),
@@ -1695,7 +1756,7 @@ function startGame() {
       advanceCampStage: () => camps.advanceAllStage(),
       provokeEarlyAttack: (reason) => combat.provokeEarlyAttack(reason),
       pickCampAt,
-      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps }),
+      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages }),
     };
   }
 }

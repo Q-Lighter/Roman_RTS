@@ -42,7 +42,7 @@ export function summarizeSnapshot(snapshot, settings) {
   };
 }
 
-export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps }) {
+export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps, weather, shortages }) {
   const liveUnitIds = new Set(unitSystem.units.map((unit) => unit.id));
   const liveBuildingIds = new Set(state.buildings.map((building) => building.uid));
   const units = unitSystem.units.map((unit) => ({
@@ -233,11 +233,14 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     },
     scouting: scouting ? scouting.captureState() : null,
     camps: camps ? camps.captureState() : null,
+    // Update 8: seasons, weather, fires, floods, tracks, shortage timers and spirit.
+    weather: weather ? weather.captureState() : null,
+    shortages: shortages ? shortages.captureState() : null,
     settingsDayLength: settings.town.dayLengthSeconds,
   };
 }
 
-export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps }) {
+export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages }) {
   // Empty the current world.
   for (const unit of unitSystem.units.slice()) unitSystem.removeUnit(unit);
   unitSystem.personIndex = 0;
@@ -510,6 +513,15 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     if (snapshot.camps) camps.applyState(snapshot.camps);
     else camps.restoreLegacy();
     if (camps.testReveal) camps.setTestReveal(true);
+  }
+  // Update 8: weather and shortages. Older saves start clear in the season that matches their day.
+  if (weather) {
+    if (snapshot.weather) weather.applyState(snapshot.weather);
+    else weather.restoreLegacy(town.time);
+  }
+  if (shortages) {
+    if (snapshot.shortages) shortages.applyState(snapshot.shortages);
+    else shortages.restoreLegacy();
   }
 
   return { ok: true };
@@ -828,6 +840,68 @@ function validateCampsState(camps, settings) {
   return null;
 }
 
+function validateWeatherState(w, settings) {
+  if (!plainObject(w)) return 'weather state is not valid';
+  const kinds = ['clear', 'rain', 'fog', 'snow', 'drought', 'flood', 'wildfire'];
+  if (!finite(w.clock) || w.clock < 0) return 'season clock is not valid';
+  if (!kinds.includes(w.current)) return 'weather is not valid';
+  if (!finite(w.currentUntil) || w.currentUntil < 0) return 'weather timer is not valid';
+  if (w.pending !== null && w.pending !== undefined) {
+    if (!plainObject(w.pending) || !kinds.includes(w.pending.type) || !finite(w.pending.at) || w.pending.at < 0) {
+      return 'weather warning is not valid';
+    }
+  }
+  for (const key of ['nextRollAt', 'rainDays', 'morningFogNextAt']) {
+    if (w[key] !== undefined && (!finite(w[key]) || w[key] < 0)) return 'weather timer is not valid';
+  }
+  if (w.windAngle !== undefined && !finite(w.windAngle)) return 'wind is not valid';
+  if (w.snowEndedAt !== undefined && w.snowEndedAt !== null && !finite(w.snowEndedAt)) return 'weather timer is not valid';
+  if (w.cells !== undefined) {
+    if (!Array.isArray(w.cells) || w.cells.length > 200) return 'wildfire state is not valid';
+    for (const c of w.cells) {
+      if (!plainObject(c) || !finite(c.x) || !finite(c.z) || !finite(c.heat)) return 'wildfire state is not valid';
+    }
+  }
+  if (w.burnedTrees !== undefined) {
+    if (!Array.isArray(w.burnedTrees) || w.burnedTrees.length > 4000) return 'burnt trees are not valid';
+    for (const i of w.burnedTrees) if (!integer(i) || i < 0) return 'burnt trees are not valid';
+  }
+  if (w.tracks !== undefined) {
+    if (!Array.isArray(w.tracks) || w.tracks.length > settings.weather.looks.maxTracks + 10) return 'snow tracks are not valid';
+    for (const t of w.tracks) {
+      if (!plainObject(t) || !finite(t.x) || !finite(t.z)) return 'snow tracks are not valid';
+    }
+  }
+  return null;
+}
+
+function validateShortagesState(s, settings) {
+  if (!plainObject(s)) return 'shortage state is not valid';
+  const cfg = settings.shortages;
+  if (!finite(s.spirit) || s.spirit < cfg.spiritMin || s.spirit > cfg.spiritMax) return 'spirit is not valid';
+  for (const key of ['foodDays', 'waterDays', 'coldDays', 'foodDeathTimer', 'waterDeathTimer']) {
+    if (s[key] !== undefined && (!finite(s[key]) || s[key] < 0)) return 'shortage timers are not valid';
+  }
+  for (const key of ['shortFood', 'shortWater', 'shortFirewood', 'crowded', 'foodSlowed', 'waterSlowed']) {
+    if (s[key] !== undefined && typeof s[key] !== 'boolean') return 'shortage flags are not valid';
+  }
+  if (s.warned !== undefined) {
+    if (!plainObject(s.warned)) return 'shortage warnings are not valid';
+    for (const value of Object.values(s.warned)) if (typeof value !== 'boolean') return 'shortage warnings are not valid';
+  }
+  if (s.ill !== undefined) {
+    if (!Array.isArray(s.ill) || s.ill.length > 2000) return 'illness list is not valid';
+    for (const id of s.ill) if (!integer(id)) return 'illness list is not valid';
+  }
+  if (s.spiritLog !== undefined) {
+    if (!Array.isArray(s.spiritLog) || s.spiritLog.length > cfg.logLimit) return 'spirit log is not valid';
+    for (const e of s.spiritLog) {
+      if (!plainObject(e) || typeof e.source !== 'string' || !finite(e.delta)) return 'spirit log is not valid';
+    }
+  }
+  return null;
+}
+
 export function validateSnapshot(snapshot, settings) {
   const fail = (error) => ({ ok: false, error });
   if (!plainObject(snapshot)) return fail('save has no game state');
@@ -1009,6 +1083,15 @@ export function validateSnapshot(snapshot, settings) {
   // Update 7 camps are optional so older saves still load (a camp is founded for them).
   if (snapshot.camps !== undefined && snapshot.camps !== null) {
     const err = validateCampsState(snapshot.camps, settings);
+    if (err) return fail(err);
+  }
+  // Update 8 weather and shortages are optional so older saves still load.
+  if (snapshot.weather !== undefined && snapshot.weather !== null) {
+    const err = validateWeatherState(snapshot.weather, settings);
+    if (err) return fail(err);
+  }
+  if (snapshot.shortages !== undefined && snapshot.shortages !== null) {
+    const err = validateShortagesState(snapshot.shortages, settings);
     if (err) return fail(err);
   }
   return { ok: true, error: null };

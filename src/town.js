@@ -27,6 +27,9 @@ export class Town {
     this.raidActive = false;
     // Update 7: Roman camps, set by main once they exist.
     this.camps = null;
+    // Update 8: weather and shortages, set by main once they exist.
+    this.weather = null;
+    this.shortages = null;
     // Update 6: completed research, one active project, and the highest hall tier reached.
     this.research = { completed: {}, activeId: null, remaining: 0 };
     this.maxTier = 1;
@@ -707,7 +710,7 @@ export class Town {
   freeCivilians() {
     return this.civilians().filter((unit) =>
       unit.employer === null && !unit.following && !unit.repairer && !unit.militia &&
-      !unit.wounded && !unit.hiding,
+      !unit.wounded && !unit.hiding && !unit.firefighting,
     ).length;
   }
 
@@ -717,7 +720,7 @@ export class Town {
 
   _canWork(unit) {
     return !unit.wounded && !unit.militia && !unit.repairer && !unit.dead && !unit.hiding &&
-      !unit.soldierType && !unit.inTraining && !unit.returningToWork;
+      !unit.soldierType && !unit.inTraining && !unit.returningToWork && !unit.firefighting;
   }
 
   // Short label for who is following, based on their old job before they followed.
@@ -911,25 +914,36 @@ export class Town {
     this.resources.water = Math.max(0, this.resources.water - this._waterUsePerDay() * perDay);
   }
 
-  _workSpeedMultiplier() {
+  // `jobId` lets food and water work keep its minimum speed during shortages.
+  _workSpeedMultiplier(jobId = null) {
     let bonus = 0;
     for (const b of this.buildings) {
       if (b.type === 'meetingHall' && b.completed) {
         bonus = Math.max(bonus, this.types.meetingHall.workSpeedBonus || 0);
       }
     }
-    return 1 + bonus;
+    const shortageMult = this.shortages ? this.shortages.workMult(jobId) : 1;
+    return (1 + bonus) * shortageMult;
   }
 
   _applyWork(dt) {
     const perDay = dt / this.t.dayLengthSeconds;
-    const speed = this._workSpeedMultiplier();
+    const weather = this.weather;
 
     for (const alloc of this.allocations.values()) {
       if (alloc.produces) {
-        let rate = alloc.perDay * speed;
-        if (alloc.jobId === 'farm' && this.hasResearch('cropPlots')) {
-          rate *= this.researchCfg.effects.cropPlotFarmMultiplier;
+        let rate = alloc.perDay * this._workSpeedMultiplier(alloc.jobId);
+        if (alloc.jobId === 'farm') {
+          if (this.hasResearch('cropPlots')) rate *= this.researchCfg.effects.cropPlotFarmMultiplier;
+          // Update 8: crops grow from spring to autumn, not in winter, and follow rain and drought.
+          if (weather) rate *= weather.cropMult();
+        } else if (alloc.jobId === 'herd' && weather) {
+          rate *= weather.herdMult();
+        } else if (alloc.jobId === 'forage' && weather) {
+          // Hunting and foraging keep the town fed in winter.
+          rate *= weather.forageMult();
+        } else if (alloc.jobId === 'drawWater' && weather) {
+          rate *= weather.waterMult();
         }
         let amount = rate * perDay;
         if (alloc.consumes) {
@@ -955,7 +969,7 @@ export class Town {
       }
     }
 
-    const workPerBuilder = this.t.builders.speed * dt * speed;
+    const workPerBuilder = this.t.builders.speed * dt * this._workSpeedMultiplier();
     for (const site of this.buildings) {
       if (site.completed || site.builderCount <= 0) continue;
       site.buildProgress += site.builderCount * workPerBuilder;
@@ -1598,7 +1612,15 @@ export class Town {
       const edge = this._repairEdgeDistance(unit, target);
       if (edge <= r.range) {
         if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
-        target.health = Math.min(target.maxHealth, target.health + r.ratePerSecond * dt * this._workSpeedMultiplier());
+        // Update 8: repairs need wood or stone. When the store is empty, repairs stop.
+        const wanted = r.ratePerSecond * dt * this._workSpeedMultiplier();
+        let healed = wanted;
+        if (this.shortages) {
+          const paid = this.shortages.consumeRepair(target.type, wanted);
+          if (paid <= 0) continue;
+          healed = wanted * paid;
+        }
+        target.health = Math.min(target.maxHealth, target.health + healed);
         if (target.health >= target.maxHealth - 1e-6) {
           target.health = target.maxHealth;
           unit.repairTarget = null;
@@ -1735,6 +1757,8 @@ export class Town {
     this._updateResearch(dt);
     this._updateSoldiers(dt);
     this._consume(dt);
+    // Update 8: shortages, firewood use, spirit and work speed for this frame.
+    this.shortages?.update(dt);
     this._syncHomes();
     this._updateRaidBehavior(dt);
     this._assignJobs();

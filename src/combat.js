@@ -38,6 +38,8 @@ export class CombatSystem {
     this.raidWasActive = false;
     this.scouting = null;
     this.camps = null;
+    // Update 8: weather changes for rain, fog, drought and the seasons, set by main.
+    this.weather = null;
     // Update 7: early attacks, heavy-defeat rests and prepared next waves.
     this.earlyPending = false;
     this.restUntil = 0;
@@ -185,7 +187,9 @@ export class CombatSystem {
 
   _nextGapDays() {
     const w = this.c.waves;
-    return w.gapDaysMin + Math.random() * (w.gapDaysMax - w.gapDaysMin);
+    const gap = w.gapDaysMin + Math.random() * (w.gapDaysMax - w.gapDaysMin);
+    // Update 8: Romans are quieter in winter and more aggressive in summer.
+    return gap * (this.weather ? this.weather.romanGapMult() : 1);
   }
 
   // Starts a wave from the Roman camps. Camps limit the count to what they can house.
@@ -199,6 +203,7 @@ export class CombatSystem {
     const profile = this._waveProfile(number);
     const early = Boolean(options.early);
     let strength = this._waveStrength(number);
+    if (this.weather) strength = Math.min(r.maxStrength, strength * this.weather.romanStrengthMult());
     if (this.preparedBonus > 0) {
       strength = Math.min(r.maxStrength, strength * (1 + this.preparedBonus));
       this.preparedBonus = 0;
@@ -522,7 +527,8 @@ export class CombatSystem {
   // ---------- Targets and flow fields ----------
 
   _refreshFlowSignature() {
-    const sig = this.town.buildings.map((b) => `${b.uid}:${b.type}`).join(',');
+    // The nav version changes when buildings or flood water change the walkable grid.
+    const sig = `${this.nav.version || 0}|${this.town.buildings.map((b) => `${b.uid}:${b.type}`).join(',')}`;
     if (sig !== this.flowsSignature) {
       this.flows.clear();
       this.flowsSignature = sig;
@@ -984,7 +990,10 @@ export class CombatSystem {
     if (target.kind === 'king') {
       if (unit.attackTimer > 0) return;
       unit.attackTimer = (unit.attackIntervalBase || r.attackInterval) * (0.85 + Math.random() * 0.3);
-      this.damageUnit(target.ref, unit.damage, unit);
+      let dmg = unit.damage;
+      // Update 8: rain weakens slings and bows on both sides.
+      if ((unit.attackRange || 0) > r.attackRange + 0.01 && this.weather) dmg *= this.weather.rangedMult();
+      this.damageUnit(target.ref, dmg, unit);
     } else {
       this._attackBuilding(unit, target.ref);
     }
@@ -997,18 +1006,22 @@ export class CombatSystem {
     const def = this.settings.buildings.types[building.type];
     // Stone walls cannot be pulled down by hand; soldiers must climb them with ladders.
     if (def?.climbable) return;
-    this.damageBuilding(building, unit.damage * (unit.buildingDamageMult || 1), unit);
+    let dmg = unit.damage * (unit.buildingDamageMult || 1);
+    if ((unit.attackRange || 0) > r.attackRange + 0.01 && this.weather) dmg *= this.weather.rangedMult();
+    this.damageBuilding(building, dmg, unit);
     if (building.destroyed || building.health <= 0) return;
     // Sharpened stakes and spike pits hurt the Romans who strike them.
     if (def?.thorns) {
       this.damageUnit(unit, def.thorns, building);
       if (unit.dead || unit.wounded) return;
     }
-    // Wooden defences can catch fire when Romans attack them.
+    // Wooden defences can catch fire when Romans attack them. Rain makes this much harder.
     if (def?.material === 'wood' && def.defense && !building.burning) {
-      if (Math.random() < r.fire.igniteChance) {
+      const chance = r.fire.igniteChance * (this.weather ? this.weather.fireIgniteMult() : 1);
+      if (Math.random() < chance) {
         building.burning = true;
         building.burnRemaining = r.fire.burnSeconds;
+        building.fireCause = 'romans';
         this.cb.notify?.(`The Romans set fire to the ${building.label.toLowerCase()}!`, 'error');
         this.cb.onMajorEvent?.('fire', building);
       }
@@ -1016,21 +1029,31 @@ export class CombatSystem {
   }
 
   // Burning wooden defences lose health until the fire dies down or the defence falls.
+  // Burning wooden defences, fences, wooden buildings and crops lose health until the fire
+  // dies down, is put out, or the building falls. Rain makes fires struggle; drought feeds them.
   _updateFires(now, dt) {
     const r = this.c.romans;
+    const weather = this.weather;
+    const wf = this.settings.weather?.wildfire;
     for (const building of this.town.buildings.slice()) {
       if (!building.burning || building.health <= 0) continue;
       const def = this.settings.buildings.types[building.type];
-      if (def?.material !== 'wood') {
+      const flammable = def?.material === 'wood' || Boolean(weather && weather.isFlammable(building.type));
+      if (!flammable) {
         building.burning = false;
         building.burnRemaining = 0;
+        building.fireCause = null;
         continue;
       }
-      building.burnRemaining = Math.max(0, building.burnRemaining - dt);
-      this.damageBuilding(building, r.fire.damagePerSecond * dt, null);
+      const drain = weather ? weather.fireBurnDrainMult() : 1;
+      building.burnRemaining = Math.max(0, building.burnRemaining - dt * drain);
+      let dps = r.fire.damagePerSecond * (weather ? weather.fireBurnDpsMult() : 1);
+      if (building.fireCause === 'wildfire' && wf) dps *= wf.buildingDamageMult || 1;
+      this.damageBuilding(building, dps * dt, building.fireCause === 'wildfire' ? { wildfire: true } : null);
       if (building.destroyed || building.health <= 0) continue;
       if (building.burnRemaining <= 0) {
         building.burning = false;
+        building.fireCause = null;
         this.cb.notify?.(`The fire on the ${building.label.toLowerCase()} dies down.`, 'info');
       }
     }
@@ -1313,6 +1336,8 @@ export class CombatSystem {
   _soldierAttackDamage(unit, type) {
     let damage = type.damage * (1 + (unit.xp || 0) * this.soldierCfg.xpDamagePerPoint);
     damage *= 1 + (this.town.soldierDamageBonus?.() || 0);
+    // Update 8: rain weakens slings and any bows.
+    if (type.range > 3 && this.weather) damage *= this.weather.rangedMult();
     return damage;
   }
 
@@ -1500,14 +1525,17 @@ export class CombatSystem {
     }
   }
 
-  _killUnit(unit) {
+  // `causeMessage` lets a shortage, illness or fire name the cause of death.
+  _killUnit(unit, causeMessage = null) {
     if (unit.dead) return;
     unit.dead = true;
     if (unit.team === 'town') {
       this.town.onUnitDied(unit);
       if (unit.isKing) {
         this.kingFallen = true;
-        this.cb.notify?.('The King has fallen!', 'error');
+        this.cb.notify?.(causeMessage || 'The King has fallen!', 'error');
+      } else if (causeMessage) {
+        this.cb.notify?.(causeMessage, 'error');
       } else if (unit.isScout) {
         this.cb.notify?.('A scout has been killed.', 'error');
       } else if (unit.soldierType) {
@@ -1575,11 +1603,14 @@ export class CombatSystem {
     building.destroyed = true;
     building.burning = false;
     building.burnRemaining = 0;
+    building.fireCause = null;
     const wasCompletedHall = building.type === 'townHall' && building.completed;
     const label = building.label.toLowerCase();
     this.scouting?.onBuildingRemoved(building);
     this.cb.removeBuilding?.(building);
-    this.cb.notify?.(`The Romans destroyed the ${label}.`, 'error');
+    // A wildfire names itself as the cause; Roman attacks and other fires use the Roman line.
+    const wildfire = Boolean(source && source.wildfire);
+    this.cb.notify?.(wildfire ? `The wildfire burned down the ${label}.` : `The Romans destroyed the ${label}.`, 'error');
     if (wasCompletedHall) {
       this.hadCompletedHall = true;
       if (this.hallLostAt === null) this.hallLostAt = this._now();

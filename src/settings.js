@@ -1854,6 +1854,203 @@ export const SETTINGS = {
     },
   },
 
+  // Update 8: seasons (6 days each), weather, floods, wildfire, tracks, trees and ground colours.
+  seasons: {
+    order: ['spring', 'summer', 'autumn', 'winter'],
+    labels: { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' },
+    daysEach: 6,
+    start: 'spring',
+    // Terrain and tree colours blend smoothly to the new season.
+    groundColors: { spring: 0x86a35c, summer: 0x6f9247, autumn: 0xa8924f, winter: 0xd3dae0 },
+    treeColors: { spring: 0x86bd5c, summer: 0x4e7f3a, autumn: 0xcf8a37, winter: 0x9fb0b8 },
+    // Farm and herd output by season. Crops do not grow in winter; hunting still feeds the town.
+    cropMult: { spring: 0.9, summer: 1.2, autumn: 1.0, winter: 0 },
+    herdMult: { spring: 1.0, summer: 1.0, autumn: 1.0, winter: 0.8 },
+    winterForageMult: 1.25,
+    // Romans are quieter in winter and more aggressive in summer.
+    roman: {
+      spring: { gapMult: 1.0, growthMult: 1.0, angerCoolMult: 1.0, strengthMult: 1.0 },
+      summer: { gapMult: 0.8, growthMult: 1.2, angerCoolMult: 0.8, strengthMult: 1.08 },
+      autumn: { gapMult: 1.0, growthMult: 1.0, angerCoolMult: 1.0, strengthMult: 1.0 },
+      winter: { gapMult: 1.5, growthMult: 0.6, angerCoolMult: 1.3, strengthMult: 0.92 },
+    },
+  },
+
+  weather: {
+    // First weather roll after the start of a game, and the clear gap between weather events.
+    firstChangeDays: 1.2,
+    warningSeconds: 22,
+    clearMinDays: 1.0,
+    clearMaxDays: 2.0,
+    rain: {
+      label: 'Rain', minDays: 1.0, maxDays: 2.2,
+      cropMult: 1.2, waterMult: 1.2,
+      moveMult: 0.82, cavalryMoveMult: 0.72, cartMoveMult: 0.6,
+      rangedMult: 0.65,
+      fireIgniteMult: 0.2, fireBurnDpsMult: 0.5, fireBurnDrainMult: 1.6,
+      floodAfterDays: 1.3,
+      warningText: 'Dark clouds roll in. Rain is coming.',
+      startText: 'Rain begins.',
+    },
+    fog: {
+      label: 'Fog', minDays: 0.6, maxDays: 1.3,
+      sightMult: 0.45, detectMult: 0.6,
+      warningText: 'A thick mist is creeping over the hills.',
+      startText: 'Fog settles over the land. Sight is short.',
+    },
+    snow: {
+      label: 'Snow', minDays: 1.0, maxDays: 2.0,
+      moveMult: 0.8, firewoodMult: 1.5,
+      warningText: 'The air turns bitter cold. Snow is coming.',
+      startText: 'Snow begins to fall.',
+    },
+    drought: {
+      label: 'Drought', minDays: 1.5, maxDays: 2.5,
+      cropMult: 0.5, waterMult: 0.55, fireRiskMult: 1.6,
+      warningText: 'The ground cracks and the wells sink. A drought is settling in.',
+      startText: 'Drought takes hold. Crops shrink and wells run low.',
+    },
+    flood: {
+      label: 'Flood', minDays: 1.2, maxDays: 2.0,
+      cropMult: 0.7, waterMult: 1.15,
+      // Hook for Update 10 wooden bridges: they wash away when a flood starts.
+      washAwayBridges: true,
+      warningText: 'The low meadows are filling with water. Flood is coming.',
+      startText: 'Flood! Low ground is under water.',
+      endText: 'The flood water drains away.',
+      // Low ground that floods. Movement is blocked inside these areas while the flood lasts.
+      zones: [
+        { id: 'westMeadow', name: 'West Meadow', x: -36, z: 26, radius: 7 },
+        { id: 'eastMeadow', name: 'East Meadow', x: 38, z: -26, radius: 7 },
+        { id: 'northFen', name: 'North Fen', x: 4, z: -52, radius: 7 },
+        { id: 'southFen', name: 'South Fen', x: 16, z: 50, radius: 7 },
+        { id: 'westFen', name: 'West Fen', x: -46, z: -12, radius: 6 },
+      ],
+    },
+    wildfire: {
+      label: 'Wildfire', minDays: 1.5, maxDays: 2.5,
+      // No scheduled major wildfire in year one. The test button still works.
+      minYear: 2,
+      windTurnDegPerSecond: 4,
+      cellSize: 3.2, burnSeconds: 26, spreadSeconds: 1.0, spreadDelaySeconds: 0.8,
+      spreadChance: 0.65, spreadAngleDeg: 38, maxCells: 60,
+      burnRadius: 3.0, damageInterval: 0.5, buildingDamageMult: 1.6, igniteSeconds: 12,
+      startRadiusMin: 26, startRadiusMax: 58,
+      dousePerSecond: 1.1, buildingDousePerSecond: 0.8, douseReach: 2.6, callRadius: 90,
+      maxFirefighters: 6, maxPerFire: 2, thinkInterval: 0.6, moveRetrySeconds: 1.5,
+      warningText: 'Smoke rises on the dry hills. Wildfire risk is high!',
+      startText: 'Wildfire! It spreads with the wind. Free civilians and water carriers will fight it.',
+      endText: 'The wildfire has burnt out.',
+      // Buildings that can catch fire from a wildfire (wooden buildings, farms and their crops).
+      flammable: {
+        fence: true, gate: true, stakes: true, spikePits: true, timberPalisade: true,
+        watchtower: true, warningHornPost: true, house: true, woodcutter: true,
+        forager: true, farm: true, storehouse: true, buildersLodge: true, healer: true,
+        scoutLodge: true, brazier: true, meetingHall: true, trainingCamp: true,
+      },
+    },
+    // Chance weights for the next weather roll in each season. From year 2, wildfireChance is
+    // rolled first in summer and autumn, taking the place of clear or drought weather.
+    chances: {
+      spring: { clear: 0.35, rain: 0.45, fog: 0.2 },
+      summer: { clear: 0.5, drought: 0.4, rain: 0.1 },
+      autumn: { clear: 0.3, rain: 0.35, fog: 0.35 },
+      winter: { clear: 0.3, snow: 0.55, fog: 0.15 },
+    },
+    wildfireChance: 0.35,
+    // Fog in the morning in spring and autumn.
+    morningFog: { seasons: ['spring', 'autumn'], untilFraction: 0.22, chance: 0.5, gapDays: 0.5 },
+    labels: { clear: 'Clear', rain: 'Rain', fog: 'Fog', snow: 'Snow', drought: 'Drought', flood: 'Flood', wildfire: 'Wildfire' },
+    // Simple looks only. Detailed weather effects come in Update 13.
+    looks: {
+      warningDarken: 0.35, warningRampSeconds: 15,
+      rainSunMult: 0.72, rainHemiMult: 0.85, rainBackground: 0x3a4148,
+      fogSunMult: 0.5, fogHemiMult: 0.85, fogBackground: 0x8d949a, fogNear: 4, fogFar: 58,
+      snowSunMult: 0.8, snowHemiMult: 1.05, snowBackground: 0xaab4bd,
+      droughtSunMult: 1.12, droughtHemiMult: 1.02, droughtBackground: 0x2b2a26,
+      floodSunMult: 0.65, floodHemiMult: 0.85, floodBackground: 0x39424a,
+      wildfireSunMult: 0.85, wildfireHemiMult: 0.9, wildfireBackground: 0x3a2a22,
+      weatherBackgroundBlend: 0.55,
+      rainTint: 0x55635a, rainTintAmount: 0.25, snowTint: 0xffffff, snowTintAmount: 0.15,
+      fogTint: 0xbfc6cb, fogTintAmount: 0.1, droughtTint: 0xc2aa6a, droughtTintAmount: 0.45,
+      floodTint: 0x6f7f72, floodTintAmount: 0.2, wildfireTint: 0x94805a, wildfireTintAmount: 0.25,
+      seasonBlendPerSecond: 0.6,
+      rainCount: 700, snowCount: 600, rainRadius: 34, rainHeight: 26, rainSpeed: 20,
+      snowSpeed: 3.2, snowDrift: 1.2, particleSizeRain: 0.1, particleSizeSnow: 0.17,
+      particleColorRain: 0xa9c2d8, particleColorSnow: 0xffffff,
+      waterColor: 0x3f6f8f, waterOpacity: 0.72, waterLift: 0.28,
+      trackColor: 0x4f4638, trackWidth: 0.22, trackLength: 0.6, trackInterval: 0.45,
+      trackMinMove: 0.35, maxTracks: 360, trackFadeDays: 0.6, trackLift: 0.05,
+      flameMax: 80, flameRadius: 0.55, flameHeight: 1.6, flameColor: 0xff8a2a, flameLift: 0.2,
+    },
+  },
+
+  // Simple low-poly trees, for the seasonal colours and as fuel for a wildfire.
+  trees: {
+    count: 150,
+    seed: 20261227,
+    margin: 7,
+    townClearRadius: 21,
+    campClearRadius: 17,
+    maxSlope: 0.8,
+    trunkColor: 0x5d4633,
+    foliageRadius: 0.9, foliageHeight: 2.2, foliageSegments: 6,
+    trunkRadius: 0.16, trunkHeight: 0.8,
+    spreadTries: 900,
+  },
+
+  // Update 8: shortage timers, spirit record, firewood use and repair materials.
+  shortages: {
+    spiritStart: 70, spiritMin: 0, spiritMax: 100, spiritRecoverPerDay: 3,
+    // Food and water work never drops below this share of its normal speed.
+    minFoodWaterSpeed: 0.4,
+    foodJobIds: ['farm', 'forage', 'herd', 'drawWater'],
+    food: {
+      warnDays: 1.0, workSlowAfterDays: 2, workMult: 0.65, deathsAfterDays: 4, deathEveryDays: 1.0,
+      spiritOnStart: -10, spiritPerDay: -4,
+      warning: 'Food is running low.',
+      start: 'Hunger sets in. People are getting hungry.',
+      slow: 'Hunger weakens the workers. Work has slowed.',
+      death: 'has starved.',
+      recovered: 'Food stores are no longer empty.',
+    },
+    water: {
+      warnDays: 0.6, workSlowAfterDays: 0, workMult: 0.65,
+      healthDropAfterDays: 1, healthPerDay: 22, deathsAfterDays: 2, deathEveryDays: 0.75,
+      spiritOnStart: -8, spiritPerDay: -5,
+      warning: 'Water is running low.',
+      start: 'The stores are dry. People are thirsty.',
+      slow: 'Thirst slows the workers.',
+      death: 'died of thirst.',
+      recovered: 'Water stores are no longer empty.',
+    },
+    firewood: {
+      warnDays: 1.0, woodPerPersonPerDay: 0.55, spiritOnStart: -8, spiritPerDay: -5,
+      illnessAfterDays: 1.0, illnessChancePerDay: 0.18, illnessHealthPerDay: 9,
+      healSlowMult: 0.5, illRecoverDays: 0.6,
+      warning: 'Firewood is running low for the winter.',
+      start: 'The fires are going out. People are cold.',
+      illness: 'is ill from the cold.',
+      death: 'died of cold and illness.',
+      recovered: 'The fires are burning again. People warm up.',
+    },
+    materials: {
+      woodWarnLevel: 12, stoneWarnLevel: 6, repairCostPerHp: { wood: 0.08, stone: 0.08 },
+      stoneTypes: ['dryStoneWall', 'quarry'],
+      warnings: { wood: 'Wood is running out.', stone: 'Stone is running out.' },
+      shortages: { wood: 'Wood is gone: building, repairs and new gear stop.', stone: 'Stone is gone: stone building and repairs stop.', metal: 'No bronze or ore: metal gear and gear repairs stop.' },
+    },
+    // Crowding and the full-housing warning start once the first house stands, so a new tribe
+    // sleeping rough on its first night is not counted as crowding.
+    housing: {
+      spiritOnCrowding: -4, spiritPerHomelessPerDay: -1.2,
+      warning: 'Housing is full. No newcomers will arrive.',
+      start: 'People are crowding together and sleeping rough.',
+    },
+    jobs: { warning: 'No free people: jobs go unfilled.' },
+    logLimit: 80,
+  },
+
   ui: {
     noticeDurationMs: 2800,
   },

@@ -56,6 +56,9 @@ export class UI {
     this.campsReadout = document.getElementById('camps-readout');
     this.showCampsBtn = document.querySelector('.test-btn[data-test="showCamps"]');
     this.campStageBtn = document.querySelector('.test-btn[data-test="campStage"]');
+    // Update 8: season, weather and shortage elements.
+    this.weatherWarning = document.getElementById('weather-warning');
+    this.weatherBtns = Array.from(document.querySelectorAll('.test-btn[data-weather]'));
     this.followControls = document.getElementById('follow-controls');
     this.followBtn = this.followControls ? this.followControls.querySelector('[data-action="follow"]') : null;
     this.dismissBtn = this.followControls ? this.followControls.querySelector('[data-action="dismiss"]') : null;
@@ -97,6 +100,13 @@ export class UI {
       anger: document.getElementById('hud-anger'),
       angerFill: document.getElementById('hud-anger-fill'),
       angerBar: document.getElementById('hud-anger-bar'),
+      season: document.getElementById('hud-season'),
+      seasonDay: document.getElementById('hud-season-day'),
+      seasonLen: document.getElementById('hud-season-len'),
+      weather: document.getElementById('hud-weather'),
+      weatherBadge: document.getElementById('hud-weather-badge'),
+      spirit: document.getElementById('hud-spirit'),
+      shortages: document.getElementById('hud-shortages'),
     };
     for (const key of Object.keys(this.settings.town.resources)) {
       this.hud.resources[key] = {
@@ -178,6 +188,8 @@ export class UI {
         else if (button.dataset.test === 'intel') this.cb.onToggleIntel?.();
         else if (button.dataset.test === 'showCamps') this.cb.onShowCamps?.();
         else if (button.dataset.test === 'campStage') this.cb.onAdvanceCampStage?.();
+        else if (button.dataset.test === 'season') this.cb.onNextSeason?.();
+        else if (button.dataset.test === 'weather') this.cb.onSetWeather?.(button.dataset.weather);
       });
     }
 
@@ -332,6 +344,46 @@ export class UI {
     if (this.campsReadout) {
       this.campsReadout.hidden = !active;
       if (active) setText(this.campsReadout, text);
+    }
+  }
+
+  // Update 8: season, weather, forecast warnings, spirit and shortage lines.
+  updateWeather(info, shortages) {
+    if (!info || !this.hud) return;
+    setText(this.hud.season, info.season || 'Spring');
+    setText(this.hud.seasonDay, String(info.seasonDay || 1));
+    setText(this.hud.seasonLen, String(info.daysEach || 6));
+    setText(this.hud.weather, info.weatherLabel || 'Clear');
+    if (this.hud.weatherBadge) {
+      const kind = info.pending ? info.pending.type : info.current;
+      if (this.hud.weatherBadge.dataset.weather !== kind) this.hud.weatherBadge.dataset.weather = kind;
+    }
+    for (const button of this.weatherBtns) {
+      const active = button.dataset.weather === info.current;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    if (this.weatherWarning) {
+      const text = info.warningText || info.alertText;
+      if (text) {
+        setText(this.weatherWarning, text);
+        const tone = info.pending ? 'warning' : (info.current === 'flood' || info.current === 'wildfire') ? 'danger' : 'info';
+        this.weatherWarning.dataset.tone = tone;
+        this.weatherWarning.hidden = false;
+      } else if (!this.weatherWarning.hidden) {
+        this.weatherWarning.hidden = true;
+      }
+    }
+    if (shortages) {
+      setText(this.hud.spirit, String(shortages.spirit));
+      if (this.hud.shortages) {
+        setText(this.hud.shortages, shortages.text);
+        if (this.hud.shortages.dataset.level !== shortages.level) this.hud.shortages.dataset.level = shortages.level;
+      }
+      const woodUse = this.hud.resources.wood?.use;
+      if (woodUse) {
+        setText(woodUse, shortages.firewoodPerDay > 0 ? `fuel ${formatRate(shortages.firewoodPerDay)} / day` : '');
+      }
     }
   }
 

@@ -32,6 +32,8 @@ export class CampSystem {
     this.anger = 0;
     this.forceMarchAt = null;
     this.testReveal = false;
+    // Update 8: weather changes for rain, snow and the seasons, set by main.
+    this.weather = null;
 
     this.world = new THREE.Group();
     this.world.name = 'roman-camps';
@@ -1104,8 +1106,9 @@ export class CampSystem {
   _updateCarts(camp, dt, now) {
     const stage = this.stageOf(camp);
     const dir = this._dirToTown(camp);
+    const cartSpeed = this.c.cart.speed * (this.weather ? this.weather.cartMoveMult() : 1);
     for (const cart of camp.carts.slice()) {
-      const step = this.c.cart.speed * dt;
+      const step = cartSpeed * dt;
       if (!cart.returning) {
         cart.x += dir.x * step;
         cart.z += dir.z * step;
@@ -1247,7 +1250,8 @@ export class CampSystem {
     const stage = this.stageOf(camp);
     const g = this.c.growth;
     if (camp.burning || camp.alarmAt !== null) return;
-    const dayFrac = dt / this.dayLength;
+    // Update 8: camps grow more slowly in winter and faster in summer.
+    const dayFrac = (dt / this.dayLength) * (this.weather ? this.weather.romanGrowthMult() : 1);
     camp.supplies = Math.min(g.maxSupplies, camp.supplies + stage.supplyPerDay * dayFrac);
     if (camp.supplies < g.minSupplies) return;
 
@@ -1615,7 +1619,9 @@ export class CampSystem {
 
   update(dt) {
     const now = this.town.time;
-    this.anger = Math.max(0, this.anger - this.c.anger.coolPerDay * dt / this.dayLength);
+    // Update 8: anger cools faster in winter (quiet Romans) and slower in summer (aggressive Romans).
+    const cool = this.c.anger.coolPerDay * (this.weather ? this.weather.angerCoolMult() : 1);
+    this.anger = Math.max(0, this.anger - cool * dt / this.dayLength);
     for (const camp of this.camps) {
       if (camp.destroyed) {
         this._updateDestroyed(camp, now);

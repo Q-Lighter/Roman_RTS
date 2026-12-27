@@ -18,10 +18,10 @@
         <section class="brand panel" aria-label="About and controls">
           <div class="brand-kicker">
             <span class="kicker">South West Devon</span>
-            <span class="tag">Update 7</span>
+            <span class="tag">Update 8</span>
           </div>
           <h1>First Romans</h1>
-          <p class="brand-copy">Gather, build and grow the town through day and night. Upgrade the town hall, research tier 1 to 3, train soldiers, raid Roman camps for supplies or burn them, and hold the tribe against waves that grow in number, armour and tactics.</p>
+          <p class="brand-copy">Gather, build and grow the town through day and night, and through four seasons of weather. Crops grow from spring to autumn, rain, fog, snow, drought, floods and wildfire change the land and both armies, and a badly stocked town must hold out through winter. Upgrade the town hall, train soldiers, raid Roman camps and hold the tribe against waves that grow in strength.</p>
           <div class="rule" aria-hidden="true"></div>
           <dl class="controls">
             <div class="control-row">
@@ -86,6 +86,14 @@
             <button type="button" class="test-btn" data-test="intel" aria-pressed="false" title="Reveal the whole map and show what the Romans know (M)">Show intel</button>
             <button type="button" class="test-btn" data-test="showCamps" aria-pressed="false" title="Show every Roman camp on the map and list what each one holds">Show camps</button>
             <button type="button" class="test-btn" data-test="campStage" title="Move every living Roman camp on to its next stage">Grow camps</button>
+            <button type="button" class="test-btn" data-test="season" title="Move on to the next season (each season lasts 6 days)">Next season</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="clear" title="Set clear weather and stop any warning">Clear</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="rain" title="Start rain now">Rain</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="fog" title="Start fog now">Fog</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="snow" title="Start snow now">Snow</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="drought" title="Start a drought now">Drought</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="flood" title="Start a flood now: low ground is blocked">Flood</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="wildfire" title="Start a wildfire now (works even in year one)">Wildfire</button>
           </div>
           <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
           <p id="camps-readout" class="intel-readout" aria-live="polite" hidden></p>
@@ -110,6 +118,10 @@
             <div class="town-head">
               <h2>Town</h2>
               <span class="day-badge" title="One day lasts 5 minutes, with a full day and night cycle">Day <b id="hud-day">1</b> · <span id="hud-phase">Dawn</span></span>
+            </div>
+            <div class="season-row">
+              <span class="season-badge" title="Each season lasts 6 days. Crops grow from spring to autumn, not in winter."><b id="hud-season">Spring</b> · day <b id="hud-season-day">1</b>/<span id="hud-season-len">6</span></span>
+              <span class="weather-badge" id="hud-weather-badge" title="Current weather"><b id="hud-weather">Clear</b></span>
             </div>
             <div class="town-progress">
               <span class="tier-badge" title="Town hall tier">Town hall tier <b id="hud-tier">1</b></span>
@@ -197,7 +209,12 @@
                 <span class="people-label">Roman anger</span>
                 <span class="people-value anger-value"><span class="anger-bar" id="hud-anger-bar" data-level="low" title="Roman anger. Raids and attacks raise it; it cools over time. At 100 the Romans strike early."><span class="anger-fill" id="hud-anger-fill"></span></span><b id="hud-anger">0</b></span>
               </div>
+              <div class="people-row">
+                <span class="people-label">Spirit</span>
+                <span class="people-value"><b id="hud-spirit">70</b> / 100</span>
+              </div>
             </div>
+            <p id="hud-shortages" class="shortage-line" data-level="ok" aria-live="polite">No shortages</p>
           </section>
 
           <section id="selection-card" class="selection panel" aria-label="Current selection">
@@ -233,6 +250,7 @@
         </aside>
 
         <div id="attack-warning" class="attack-warning" role="alert" hidden></div>
+        <div id="weather-warning" class="attack-warning weather-warning" role="alert" hidden></div>
 
         <div class="dock">
           <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>

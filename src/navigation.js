@@ -83,6 +83,11 @@ export class Navigation {
     this.baseWalkable = new Uint8Array(this.count);
     this.walkable = new Uint8Array(this.count);
     this.romanWalkable = new Uint8Array(this.count);
+    // Update 8: low ground blocked by a flood, and a version number for cached Roman flow fields.
+    this.floodMask = new Uint8Array(this.count);
+    this.floodActive = false;
+    this.floodZones = [];
+    this.version = 0;
     // Defense cells are blocked for Romans, but can be crossed at extra cost so they pick a breach.
     this.defenseGrid = new Uint8Array(this.count);
     this.defenseGate = new Uint8Array(this.count);
@@ -114,6 +119,30 @@ export class Navigation {
     if (index < 0) return false;
     const grid = team === 'roman' ? this.romanWalkable : this.walkable;
     return grid[index] === 1;
+  }
+
+  // Flood water blocks low ground for both sides until it drains away.
+  setFlood(zones, active) {
+    this.floodZones = Array.isArray(zones) ? zones : [];
+    this.floodActive = Boolean(active);
+    this.floodMask.fill(0);
+    if (this.floodActive) {
+      for (let iz = 0; iz < this.cols; iz++) {
+        const z = this.cellCenterZ(iz);
+        for (let ix = 0; ix < this.cols; ix++) {
+          const x = this.cellCenterX(ix);
+          for (const zone of this.floodZones) {
+            const dx = x - zone.x;
+            const dz = z - zone.z;
+            if (dx * dx + dz * dz <= zone.radius * zone.radius) {
+              this.floodMask[iz * this.cols + ix] = 1;
+              break;
+            }
+          }
+        }
+      }
+    }
+    this.setBuildings(this.buildings);
   }
 
   setBuildings(buildings) {
@@ -154,6 +183,14 @@ export class Navigation {
         }
       }
     }
+    if (this.floodActive) {
+      for (let i = 0; i < this.count; i++) {
+        if (!this.floodMask[i]) continue;
+        this.walkable[i] = 0;
+        this.romanWalkable[i] = 0;
+      }
+    }
+    this.version += 1;
   }
 
   // A short, player-facing reason why a point cannot take a move order.
@@ -175,6 +212,7 @@ export class Navigation {
 
     const index = this.cellAt(x, z);
     if (index < 0) return 'outside';
+    if (this.floodActive && this.floodMask[index]) return 'flood';
     const grid = team === 'roman' ? this.romanWalkable : this.walkable;
     if (grid[index] === 0) return 'steep';
     return null;

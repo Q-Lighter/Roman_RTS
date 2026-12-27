@@ -229,6 +229,97 @@ kbd {
   color: #ffe8c4;
 }
 
+/* Update 8: weather banner, season badge, weather badge and shortage line. */
+.weather-warning {
+  top: 64px;
+  border-color: rgba(154, 194, 224, 0.65);
+  background: rgba(24, 38, 52, 0.94);
+  color: #e2eef8;
+}
+
+.weather-warning[data-tone="warning"] {
+  border-color: rgba(228, 185, 103, 0.72);
+  background: rgba(58, 44, 22, 0.95);
+  color: #ffe8c4;
+}
+
+.season-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.season-badge,
+.weather-badge {
+  padding: 2px 8px;
+  border: 1px solid rgba(121, 221, 166, 0.32);
+  border-radius: 999px;
+  background: rgba(121, 221, 166, 0.08);
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.season-badge b,
+.weather-badge b {
+  color: #f2f8ee;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.weather-badge[data-weather="rain"] {
+  border-color: rgba(140, 180, 214, 0.6);
+  background: rgba(84, 128, 168, 0.24);
+}
+
+.weather-badge[data-weather="snow"] {
+  border-color: rgba(224, 234, 242, 0.65);
+  background: rgba(200, 214, 226, 0.22);
+}
+
+.weather-badge[data-weather="fog"] {
+  border-color: rgba(180, 186, 192, 0.55);
+  background: rgba(150, 158, 166, 0.22);
+}
+
+.weather-badge[data-weather="drought"] {
+  border-color: rgba(226, 176, 96, 0.62);
+  background: rgba(150, 108, 48, 0.24);
+}
+
+.weather-badge[data-weather="flood"],
+.weather-badge[data-weather="wildfire"] {
+  border-color: rgba(240, 100, 92, 0.65);
+  background: rgba(120, 44, 30, 0.3);
+  color: #ffe3de;
+}
+
+.shortage-line {
+  margin: 7px 0 0;
+  padding-top: 6px;
+  border-top: 1px solid rgba(233, 214, 180, 0.1);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.shortage-line[data-level="warning"] {
+  color: #f0d391;
+}
+
+.shortage-line[data-level="shortage"] {
+  color: #ffb5a8;
+}
+
+@media (max-width: 1180px) {
+  .weather-warning {
+    top: 50px;
+  }
+}
+
 @media (max-width: 1180px) {
   .attack-warning {
     top: 10px;

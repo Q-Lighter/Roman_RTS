@@ -24,6 +24,8 @@ export class UnitSystem {
     this.personIndex = 0;
     this.romanIndex = 0;
     this.nextId = 0;
+    // Update 8: weather movement multiplier, set by main once the weather exists.
+    this.speedMult = null;
     this._hashCell = Math.max(2,
       (Math.max(
         this.personLook.radius, this.kingLook.radius, this.romanLook.radius,
@@ -1246,6 +1248,7 @@ export class UnitSystem {
     for (const unit of active) {
       let pathDx = 0;
       let pathDz = 0;
+      const speed = unit.speed * (this.speedMult ? this.speedMult(unit) : 1);
 
       if (unit.isRoman) {
         if (unit.searchPath && unit.searchPathIndex < unit.searchPath.length) {
@@ -1256,13 +1259,13 @@ export class UnitSystem {
           if (dist <= 0.75) {
             unit.searchPathIndex++;
           } else {
-            const step = Math.min(unit.speed * dt, dist);
+            const step = Math.min(speed * dt, dist);
             pathDx = (dx / dist) * step;
             pathDz = (dz / dist) * step;
           }
         } else if (unit.flowDir) {
-          pathDx = unit.flowDir.x * unit.speed * dt;
-          pathDz = unit.flowDir.z * unit.speed * dt;
+          pathDx = unit.flowDir.x * speed * dt;
+          pathDz = unit.flowDir.z * speed * dt;
         }
       } else if (unit.path && unit.pathIndex < unit.path.length) {
         const waypoint = unit.path[unit.pathIndex];
@@ -1280,7 +1283,7 @@ export class UnitSystem {
             unit.moving = false;
           }
         } else {
-          const step = Math.min(unit.speed * dt, dist);
+          const step = Math.min(speed * dt, dist);
           pathDx = (dx / dist) * step;
           pathDz = (dz / dist) * step;
         }
