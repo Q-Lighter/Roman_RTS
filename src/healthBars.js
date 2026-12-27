@@ -60,10 +60,13 @@ export class HealthBars {
 
     for (const unit of units) {
       if (unit.dead) continue;
+      if (unit.hiddenByFog || (unit.group && !unit.group.visible)) continue;
       if (!(unit.health < unit.maxHealth - 0.01 || unit.wounded)) continue;
       const look = unit.isKing
         ? settings.units.look.king
-        : unit.isRoman ? settings.units.look.roman : settings.units.look.person;
+        : unit.isRomanScout ? settings.units.look.romanScout
+          : unit.isScout ? settings.units.look.scout
+            : unit.isRoman ? settings.units.look.roman : settings.units.look.person;
       const topY = terrain.heightAt(unit.x, unit.z) + look.headY * look.scale + cfg.unitOffsetY;
       const width = unit.isKing ? cfg.kingWidth : cfg.unitWidth;
       const ratio = Math.max(0, Math.min(1, unit.health / unit.maxHealth));
@@ -73,6 +76,7 @@ export class HealthBars {
 
     const defs = settings.buildings.types;
     for (const building of buildings) {
+      if (building.group && !building.group.visible) continue;
       if (!building.maxHealth || building.health >= building.maxHealth - 0.01) continue;
       const def = defs[building.type];
       if (!def) continue;

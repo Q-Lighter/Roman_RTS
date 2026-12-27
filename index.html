@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <meta name="description" content="South West Devon: build a town, call the militia, fence the land and hold off the first Romans.">
+    <meta name="description" content="South West Devon: build a town, explore the land with scouts and hold off the Romans.">
     <title>South West Devon · First Romans</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg">
     <link rel="stylesheet" href="./styles.css">
@@ -18,10 +18,10 @@
         <section class="brand panel" aria-label="About and controls">
           <div class="brand-kicker">
             <span class="kicker">South West Devon</span>
-            <span class="tag">Update 4</span>
+            <span class="tag">Update 5</span>
           </div>
           <h1>First Romans</h1>
-          <p class="brand-copy">Gather, build and grow the town through day and night. Call civilians to arms, fence the land and hold off the Romans.</p>
+          <p class="brand-copy">Gather, build and grow the town through day and night. Scouts reveal the land, watch the Roman army and light the dark.</p>
           <div class="rule" aria-hidden="true"></div>
           <dl class="controls">
             <div class="control-row">
@@ -53,6 +53,10 @@
               <dd>Repairers, call to arms</dd>
             </div>
             <div class="control-row">
+              <dt>Scout</dt>
+              <dd>Click ground to look <span class="or">/</span> <kbd>M</kbd> shows intel</dd>
+            </div>
+            <div class="control-row">
               <dt><kbd>1</kbd>–<kbd>0</kbd><kbd>R</kbd><kbd>Esc</kbd></dt>
               <dd>Build <span class="or">/</span> rotate <span class="or">/</span> cancel</dd>
             </div>
@@ -70,7 +74,9 @@
           <div class="test-actions">
             <button type="button" class="test-btn" data-test="attack" title="Start the next Roman attack now">Attack now</button>
             <button type="button" class="test-btn" data-test="spawn300" title="Spawn 300 Roman units for the stress test">Spawn 300 units</button>
+            <button type="button" class="test-btn" data-test="intel" aria-pressed="false" title="Reveal the whole map and show what the Romans know (M)">Show intel</button>
           </div>
+          <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
         </section>
         <section class="time-panel panel" aria-label="Time controls">
           <div class="time-head">
@@ -139,6 +145,14 @@
               <p id="follower-summary" class="follower-summary" aria-live="polite">Followers: 0</p>
               <ul id="follower-list" class="follower-list" aria-label="Followers" hidden></ul>
             </div>
+            <div id="scout-controls" class="scout-controls" hidden>
+              <div class="scout-mode-row">
+                <button type="button" class="follow-btn scout-btn" data-action="careful" aria-pressed="false" title="Move slowly and stay harder to spot">Careful</button>
+                <button type="button" class="follow-btn scout-btn" data-action="quick" aria-pressed="false" title="Move fast but easier to spot">Quick</button>
+                <button type="button" class="follow-btn scout-btn scout-recall" data-action="recall" title="Send the selected scouts home">Recall</button>
+              </div>
+              <p id="scout-status" class="scout-status" aria-live="polite">Scout idle.</p>
+            </div>
             <div id="building-controls" class="building-controls" hidden></div>
           </section>
         </aside>
@@ -159,7 +173,7 @@
           <div class="build-bar panel" role="toolbar" aria-label="Build menu">
             <div class="build-heading">
               <span>Build</span>
-              <small>Keys 1 – 0</small>
+              <small>Keys 1 – 0 · B · L</small>
             </div>
             <div class="build-grid">
               <button type="button" class="build-btn" data-building="townHall" aria-pressed="false" title="Town hall (1)">
@@ -349,6 +363,42 @@
                 <span class="build-copy">
                   <span class="build-name">Wooden gate</span>
                   <span class="build-note">8 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="brazier" aria-pressed="false" title="Brazier (B) — lights buildings at night">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="6" y="23" width="16" height="2.5" rx="1" fill="#7d7468"/>
+                    <rect x="10" y="15" width="2" height="9" fill="#5a4634"/>
+                    <rect x="16" y="15" width="2" height="9" fill="#5a4634"/>
+                    <rect x="8" y="13.5" width="12" height="3" rx="1.2" fill="#4b4036"/>
+                    <polygon points="14,2 19.5,11 14,14 8.5,11" fill="#ffa23d"/>
+                    <polygon points="14,6 16.5,11 14,12.5 11.5,11" fill="#ffe07a"/>
+                  </svg>
+                  <kbd class="build-key">B</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Brazier</span>
+                  <span class="build-note">6 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="scoutLodge" aria-pressed="false" title="Scout's lodge (L) — trains foot scouts">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="5" y="14" width="17" height="10" rx="1" fill="#8f7755"/>
+                    <polygon points="3,14.5 13.5,6 24,14.5" fill="#4f5d3c"/>
+                    <rect x="10.5" y="17" width="3.5" height="7" rx="0.5" fill="#3f3a2e"/>
+                    <rect x="20.5" y="7" width="1.2" height="15" fill="#6b543b"/>
+                    <rect x="17" y="10" width="7" height="1.2" fill="#6b543b"/>
+                    <rect x="18" y="11.2" width="4.5" height="4" rx="0.6" fill="#6f8f4a"/>
+                  </svg>
+                  <kbd class="build-key">L</kbd>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Scout's lodge</span>
+                  <span class="build-note">26 wood</span>
                 </span>
               </button>
             </div>

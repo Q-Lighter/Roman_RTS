@@ -1,4 +1,5 @@
 import { createPlacedBuilding, updateConstructionVisual } from './buildings.js';
+import { decodeBytes } from './fog.js';
 
 // Capture, restore and validate a complete game snapshot.
 // Everything needed to carry on exactly is here: buildings and rotation, every person
@@ -35,13 +36,13 @@ export function summarizeSnapshot(snapshot, settings) {
   return {
     day,
     time: snapshot.town.time,
-    people: snapshot.units.filter((unit) => unit.kind !== 'roman').length,
+    people: snapshot.units.filter((unit) => unit.kind !== 'roman' && unit.kind !== 'romanScout').length,
     buildings: snapshot.buildings.length,
     wave: snapshot.combat.wave,
   };
 }
 
-export function captureSnapshot({ town, combat, unitSystem, state, settings }) {
+export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting }) {
   const units = unitSystem.units.map((unit) => ({
     id: unit.id,
     personNumber: unit.personNumber,
@@ -89,6 +90,22 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings }) {
     breachUid: finite(unit.breachUid) ? unit.breachUid : 0,
     targetKind: unit.targetKind ?? null,
     targetUid: finite(unit.targetUid) ? unit.targetUid : 0,
+    // Update 5 scouting fields (absent in old saves).
+    scoutMode: unit.kind === 'scout' ? unit.scoutMode : null,
+    scoutState: (unit.isScout || unit.isRomanScout) ? unit.scoutState : null,
+    scoutTarget: point(unit.scoutTarget),
+    scoutObserveUntil: finite(unit.scoutObserveUntil) ? unit.scoutObserveUntil : null,
+    scoutSpotted: Boolean(unit.scoutSpotted),
+    scoutReturnPoint: point(unit.scoutReturnPoint),
+    scoutWaypointIndex: integer(unit.scoutWaypointIndex) ? unit.scoutWaypointIndex : 0,
+    scoutPending: Array.isArray(unit.scoutPending)
+      ? unit.scoutPending.map((p) => ({ uid: p.uid, type: p.type, x: p.x, z: p.z, seenAt: p.seenAt }))
+      : [],
+    scoutPendingKing: unit.scoutPendingKing
+      ? { x: unit.scoutPendingKing.x, z: unit.scoutPendingKing.z, seenAt: unit.scoutPendingKing.seenAt }
+      : null,
+    chaseScoutId: finite(unit.chaseScoutId) ? unit.chaseScoutId : null,
+    scoutAttackTimer: finite(unit.scoutAttackTimer) ? unit.scoutAttackTimer : 0,
   }));
 
   const buildings = state.buildings.map((b) => ({
@@ -112,6 +129,7 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings }) {
     maxHealth: b.maxHealth,
     jobOrder: Array.isArray(b.jobOrder) ? b.jobOrder.slice() : [],
     workers: b.workers.map((unit) => unit.id),
+    scoutTraining: finite(b.scoutTraining) ? b.scoutTraining : null,
   }));
 
   return {
@@ -143,11 +161,15 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings }) {
       hallLostAt: finite(combat.hallLostAt) ? combat.hallLostAt : null,
       prevHallExists: Boolean(combat.prevHallExists),
     },
+    sight: {
+      explored: fog ? fog.exportExplored() : '',
+    },
+    scouting: scouting ? scouting.captureState() : null,
     settingsDayLength: settings.town.dayLengthSeconds,
   };
 }
 
-export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings }) {
+export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting }) {
   // Empty the current world.
   for (const unit of unitSystem.units.slice()) unitSystem.removeUnit(unit);
   unitSystem.personIndex = 0;
@@ -195,6 +217,7 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     building.maxHealth = sb.maxHealth;
     building.health = sb.health;
     building.jobOrder = sb.jobOrder.slice();
+    building.scoutTraining = finite(sb.scoutTraining) ? sb.scoutTraining : null;
     building.jobCounts = {};
     for (const job of building.jobOrder) building.jobCounts[job] = 0;
     building.workers = [];
@@ -245,6 +268,21 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     unit.breachUid = su.breachUid;
     unit.targetKind = su.targetKind;
     unit.targetUid = su.targetUid;
+    unit.scoutMode = unit.kind === 'scout' ? (su.scoutMode ?? 'careful') : null;
+    if (unit.isScout || unit.isRomanScout) {
+      unit.scoutState = su.scoutState ?? (unit.isScout ? 'idle' : 'explore');
+      unit.scoutTarget = copyPoint(su.scoutTarget);
+      unit.scoutObserveUntil = finite(su.scoutObserveUntil) ? su.scoutObserveUntil : null;
+      unit.scoutSpotted = Boolean(su.scoutSpotted);
+      unit.scoutReturnPoint = copyPoint(su.scoutReturnPoint);
+      unit.scoutWaypointIndex = integer(su.scoutWaypointIndex) ? su.scoutWaypointIndex : 0;
+      unit.scoutPending = Array.isArray(su.scoutPending)
+        ? su.scoutPending.map((p) => ({ ...p })) : [];
+      unit.scoutPendingKing = su.scoutPendingKing
+        ? { ...su.scoutPendingKing } : null;
+    }
+    unit.chaseScoutId = su.chaseScoutId ?? null;
+    unit.scoutAttackTimer = finite(su.scoutAttackTimer) ? su.scoutAttackTimer : 0;
     unitsById.set(unit.id, unit);
     unit._savedRefs = su;
   }
@@ -304,6 +342,21 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
   combat._resourceTargets = [];
   combat.raidWasActive = snapshot.town.raidActive;
 
+  // Update 5: explored land, Roman knowledge and scout orders. Old saves have neither.
+  if (scouting) {
+    if (snapshot.scouting) scouting.applyState(snapshot.scouting);
+    else scouting.restoreLegacy();
+  }
+  if (fog) {
+    let bytes = null;
+    if (snapshot.sight && typeof snapshot.sight.explored === 'string') {
+      bytes = decodeBytes(snapshot.sight.explored);
+    }
+    fog.restoreExplored(bytes && bytes.length === fog.count ? bytes : null);
+    fog.testReveal = false;
+    fog.mesh.visible = true;
+  }
+
   return { ok: true };
 }
 
@@ -344,13 +397,18 @@ function validateBuilding(sb, settings, index) {
     seenJobs.add(job);
   }
   if (!Array.isArray(sb.workers) || sb.workers.length > def.maxWorkers) return `${where}: bad workers`;
+  if (sb.scoutTraining !== undefined && sb.scoutTraining !== null) {
+    if (!finite(sb.scoutTraining) || sb.scoutTraining < 0) return `${where}: bad scoutTraining`;
+    if (sb.type !== 'scoutLodge') return `${where}: scoutTraining on a non-lodge`;
+  }
   return null;
 }
 
 function validateUnit(su, settings, index) {
   const where = `unit ${index}`;
   if (!plainObject(su)) return `${where}: not an object`;
-  if (!['king', 'person', 'roman'].includes(su.kind)) return `${where}: unknown kind`;
+  if (!['king', 'person', 'roman', 'scout', 'romanScout'].includes(su.kind)) return `${where}: unknown kind`;
+  const isScoutKind = su.kind === 'scout' || su.kind === 'romanScout';
   if (!integer(su.id) || su.id < 0) return `${where}: bad id`;
   if (!integer(su.personNumber) || su.personNumber < 0) return `${where}: bad personNumber`;
   for (const key of ['x', 'z', 'facing', 'bobPhase', 'bobOffset', 'health', 'maxHealth', 'damage', 'speed',
@@ -388,6 +446,92 @@ function validateUnit(su, settings, index) {
   for (const key of ['goal', 'workSpot', 'hideGoal', 'chaseGoal', 'flowDir']) {
     const err = validatePoint(su[key], true, `${where}.${key}`);
     if (err) return err;
+  }
+  if (isScoutKind) {
+    if (su.kind === 'scout') {
+      if (su.scoutMode !== 'careful' && su.scoutMode !== 'quick') return `${where}: bad scoutMode`;
+      if (!['idle', 'travel', 'observe', 'return'].includes(su.scoutState)) return `${where}: bad scoutState`;
+    } else {
+      if (su.scoutMode !== null) return `${where}: bad scoutMode`;
+      if (!['explore', 'return'].includes(su.scoutState)) return `${where}: bad scoutState`;
+    }
+    if (su.targetKind !== null || su.wounded) return `${where}: bad scout state`;
+    const errTarget = validatePoint(su.scoutTarget, true, `${where}.scoutTarget`);
+    if (errTarget) return errTarget;
+    const errReturn = validatePoint(su.scoutReturnPoint, true, `${where}.scoutReturnPoint`);
+    if (errReturn) return errReturn;
+    if (!(su.scoutObserveUntil === null || finite(su.scoutObserveUntil))) return `${where}: bad scoutObserveUntil`;
+    if (typeof su.scoutSpotted !== 'boolean') return `${where}: bad scoutSpotted`;
+    if (!integer(su.scoutWaypointIndex) || su.scoutWaypointIndex < 0) return `${where}: bad scoutWaypointIndex`;
+    if (!Array.isArray(su.scoutPending) || su.scoutPending.length > 200) return `${where}: bad scoutPending`;
+    const seenPending = new Set();
+    for (const p of su.scoutPending) {
+      if (!plainObject(p) || !integer(p.uid) || p.uid <= 0 || !settings.buildings.types[p.type]) {
+        return `${where}: bad scoutPending entry`;
+      }
+      if (!finite(p.x) || !finite(p.z) || !finite(p.seenAt)) return `${where}: bad scoutPending entry`;
+      if (seenPending.has(p.uid)) return `${where}: duplicate scoutPending entry`;
+      seenPending.add(p.uid);
+    }
+    if (su.scoutPendingKing !== null) {
+      if (!plainObject(su.scoutPendingKing) || !finite(su.scoutPendingKing.x) ||
+        !finite(su.scoutPendingKing.z) || !finite(su.scoutPendingKing.seenAt)) {
+        return `${where}: bad scoutPendingKing`;
+      }
+    }
+    if (!(su.chaseScoutId === null || (integer(su.chaseScoutId) && su.chaseScoutId >= 0))) return `${where}: bad chaseScoutId`;
+    if (!finite(su.scoutAttackTimer) || su.scoutAttackTimer < 0) return `${where}: bad scoutAttackTimer`;
+  } else {
+    if (su.chaseScoutId !== undefined && !(su.chaseScoutId === null || integer(su.chaseScoutId))) {
+      return `${where}: bad chaseScoutId`;
+    }
+    if (su.scoutAttackTimer !== undefined && (!finite(su.scoutAttackTimer) || su.scoutAttackTimer < 0)) {
+      return `${where}: bad scoutAttackTimer`;
+    }
+    if (su.scoutMode !== undefined && su.scoutMode !== null) return `${where}: bad scoutMode`;
+    if (su.scoutPending !== undefined && !Array.isArray(su.scoutPending)) return `${where}: bad scoutPending`;
+    if (su.scoutPendingKing !== undefined && su.scoutPendingKing !== null) {
+      const errPending = validatePoint(su.scoutPendingKing, true, `${where}.scoutPendingKing`);
+      if (errPending) return errPending;
+    }
+  }
+  return null;
+}
+
+function validateScoutingState(sc, settings, buildingIds) {
+  if (!plainObject(sc)) return 'scouting is not valid';
+  if (!integer(sc.waveScoutsSent) || sc.waveScoutsSent < 0) return 'waveScoutsSent is not valid';
+  if (!plainObject(sc.roman)) return 'Roman knowledge is not valid';
+  const roman = sc.roman;
+  if (!Array.isArray(roman.knownBuildings) || roman.knownBuildings.length > 1000) {
+    return 'known buildings are not valid';
+  }
+  const seen = new Set();
+  for (const rec of roman.knownBuildings) {
+    if (!plainObject(rec) || !integer(rec.uid) || rec.uid <= 0 || !buildingIds.has(rec.uid)) {
+      return 'known building is not valid';
+    }
+    if (!settings.buildings.types[rec.type]) return 'known building type is not valid';
+    if (!finite(rec.x) || !finite(rec.z) || !finite(rec.seenAt)) return 'known building is not valid';
+    if (seen.has(rec.uid)) return 'duplicate known building';
+    seen.add(rec.uid);
+  }
+  if (roman.knownKing !== null) {
+    if (!plainObject(roman.knownKing) || !finite(roman.knownKing.x) ||
+      !finite(roman.knownKing.z) || !finite(roman.knownKing.seenAt)) {
+      return 'known King is not valid';
+    }
+  }
+  if (!(roman.lastReportAt === null || finite(roman.lastReportAt))) return 'Roman report time is not valid';
+  if (sc.playerReport !== null) {
+    const r = sc.playerReport;
+    if (!plainObject(r) || !integer(r.soldiers) || r.soldiers < 0 || !integer(r.scouts) || r.scouts < 0) {
+      return 'army report is not valid';
+    }
+    if (!integer(r.total) || r.total !== r.soldiers + r.scouts) return 'army report total is not valid';
+    if (!finite(r.at) || !integer(r.wave) || r.wave < 0 || !integer(r.by) || r.by < 0) {
+      return 'army report is not valid';
+    }
   }
   return null;
 }
@@ -470,7 +614,7 @@ export function validateSnapshot(snapshot, settings) {
       const uid = unit[key];
       if (uid !== null) {
         if (!buildingsByUid.has(uid)) return fail(`${key} link is broken`);
-        if (unit.kind === 'roman') return fail('Roman has a building link');
+        if (unit.kind === 'roman' || unit.kind === 'romanScout') return fail('Roman has a building link');
       }
     }
     if (unit.employer !== null) {
@@ -481,10 +625,16 @@ export function validateSnapshot(snapshot, settings) {
     if (unit.repairTarget !== null && unit.kind !== 'person') return fail('repairer is not a townsperson');
     if (unit.militiaTargetId !== null) {
       const target = unitById.get(unit.militiaTargetId);
-      if (!target || target.kind !== 'roman') return fail('militia target link is broken');
+      if (!target || (target.kind !== 'roman' && target.kind !== 'romanScout')) {
+        return fail('militia target link is broken');
+      }
     }
     if (unit.targetKind !== null && unit.kind !== 'roman') return fail('townsfolk has a Roman target');
-    if (unit.kind === 'roman' && unit.hiding) return fail('Roman is hiding');
+    if ((unit.kind === 'roman' || unit.kind === 'romanScout') && unit.hiding) return fail('Roman is hiding');
+    if (unit.chaseScoutId !== null && unit.chaseScoutId !== undefined) {
+      const chased = unitById.get(unit.chaseScoutId);
+      if (!chased || chased.kind !== 'scout') return fail('scout chase link is broken');
+    }
   }
 
   const c = snapshot.combat;
@@ -499,6 +649,22 @@ export function validateSnapshot(snapshot, settings) {
   if (!(c.hallLostAt === null || (finite(c.hallLostAt) && c.hallLostAt >= 0))) return fail('hall deadline is not valid');
   if (snapshot.settingsDayLength !== undefined && snapshot.settingsDayLength !== settings.town.dayLengthSeconds) {
     return fail('save uses a different day length');
+  }
+  // Update 5 fields are optional so saves from earlier updates still load.
+  if (snapshot.sight !== undefined) {
+    if (!plainObject(snapshot.sight) || typeof snapshot.sight.explored !== 'string') {
+      return fail('explored land is not valid');
+    }
+    const cols = Math.floor(settings.map.size / settings.scouting.fog.cellSize);
+    const bytes = decodeBytes(snapshot.sight.explored);
+    if (!bytes || bytes.length !== cols * cols) return fail('explored land is not valid');
+    for (let i = 0; i < bytes.length; i++) {
+      if (bytes[i] > 1) return fail('explored land is not valid');
+    }
+  }
+  if (snapshot.scouting !== undefined) {
+    const err = validateScoutingState(snapshot.scouting, settings, buildingIds);
+    if (err) return fail(err);
   }
   return { ok: true, error: null };
 }

@@ -8,6 +8,8 @@ import { BuildingPreview, createPlacedBuilding } from './buildings.js';
 import { UnitSystem } from './units.js';
 import { Town } from './town.js';
 import { CombatSystem } from './combat.js';
+import { FogOfWar } from './fog.js';
+import { ScoutingSystem } from './scouting.js';
 import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
 import { DayNight } from './dayNight.js';
@@ -110,6 +112,9 @@ function startGame() {
   let town;
   let ui;
   let combat;
+  let scouting;
+  let intelTestOn = false;
+  const fog = new FogOfWar(scene, terrain, nav, SETTINGS);
   town = new Town(SETTINGS, terrain, unitSystem, nav, state.buildings, {
     notify: (message, tone) => ui.notify(message, tone),
     onMajorEvent: (kind) => handleMajorEvent(kind),
@@ -124,6 +129,11 @@ function startGame() {
     onGameOver: (reason) => handleGameOver(reason),
     onMajorEvent: (kind, unit) => handleMajorEvent(kind, unit),
   });
+  scouting = new ScoutingSystem({
+    scene, terrain, nav, settings: SETTINGS, unitSystem, town, combat, fog,
+    notify: (message, tone) => ui.notify(message, tone),
+  });
+  combat.attachScouting(scouting);
   wasDirectControl = town.directControl;
   ui = new UI(SETTINGS, {
     onBuildSelect: (type) => toggleBuildMode(type),
@@ -191,6 +201,27 @@ function startGame() {
       ui.notify('Militia stood down.', 'info');
       syncSelection();
     },
+    onTrainScout: () => {
+      if (!state.selectedBuilding) return;
+      const result = scouting.trainScout(state.selectedBuilding);
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      syncSelection();
+    },
+    onScoutMode: (mode) => {
+      const scouts = selectedScouts();
+      if (scouts.length === 0) return;
+      scouting.setMode(scouts, mode);
+      syncSelection();
+    },
+    onScoutRecall: () => {
+      const result = scouting.recall(selectedScouts());
+      if (result.ok) ui.notify('Scouts recalled.', 'info');
+      syncSelection();
+    },
+    onToggleIntel: () => toggleIntelTest(),
     onStartAttack: () => {
       const result = combat.startAttackNow();
       if (!result.ok) ui.notify(result.reason, 'info');
@@ -250,7 +281,11 @@ function startGame() {
     for (const hit of hits) {
       let object = hit.object;
       while (object) {
-        if (object.userData && object.userData.building) return object.userData.building;
+        if (object.userData && object.userData.building) {
+          const building = object.userData.building;
+          if (building.group && building.group.visible) return building;
+          break;
+        }
         object = object.parent;
       }
     }
@@ -260,7 +295,9 @@ function startGame() {
   function unitScreenPosition(unit) {
     const look = unit.isKing
       ? SETTINGS.units.look.king
-      : unit.isRoman ? SETTINGS.units.look.roman : SETTINGS.units.look.person;
+      : unit.isRomanScout ? SETTINGS.units.look.romanScout
+        : unit.isScout ? SETTINGS.units.look.scout
+          : unit.isRoman ? SETTINGS.units.look.roman : SETTINGS.units.look.person;
     const height = SETTINGS.units.pickHeight * look.scale;
     projected
       .set(unit.x, terrain.heightAt(unit.x, unit.z) + height, unit.z)
@@ -278,10 +315,18 @@ function startGame() {
   // Destroying the hall later does not turn direct civilian control back on.
   function canSelectDirectly(unit) {
     if (!unit || unit.dead || unit.team !== 'town' || unit.wounded) return false;
+    if (unit.hiddenByFog) return false;
     if (unit.isKing) return true;
+    // Scouts stay under the player's command even after the King loses direct control.
+    if (unit.isScout) return true;
     if (unit.following || unit.employer || unit.militia || unit.repairer) return false;
     if (town.directControl) return true;
     return false;
+  }
+
+  function selectedScouts() {
+    return unitSystem.units.filter((unit) =>
+      state.selection.has(unit) && unit.isScout && !unit.dead && !unit.wounded);
   }
 
   function pickUnitAt(clientX, clientY) {
@@ -317,18 +362,35 @@ function startGame() {
     const counts = selectedCounts();
     const king = town._king();
     const followers = town.followers();
+    const selected = unitSystem.units.filter((unit) => state.selection.has(unit) && canSelectDirectly(unit));
     return {
       ...counts,
       directControl: town.directControl,
       followers: followers.length,
       followerLabels: followers.map((unit) => town.followerLabel(unit)),
       nearby: king ? town.nearbyCandidates(king).length : 0,
+      scout: scouting.getScoutInfo(selected),
     };
   }
 
   function refreshPanel() {
     if (state.selectedBuilding) {
-      ui.showBuilding(town.getBuildingInfo(state.selectedBuilding));
+      const building = state.selectedBuilding;
+      let info = town.getBuildingInfo(building);
+      if (building.type === 'scoutLodge') {
+        const lodge = scouting.getLodgeInfo(building);
+        info = {
+          ...info,
+          ...lodge,
+          hint: building.completed
+            ? (lodge.training ? `Training a scout · ${Math.ceil(lodge.trainRemaining)}s` : `Scouts: ${lodge.scouts} / ${lodge.maxScouts}`)
+            : info.hint,
+          note: lodge.hint,
+        };
+      } else if (building.type === 'brazier') {
+        info = { ...info, hint: 'Brazier', note: SETTINGS.buildings.types.brazier.note };
+      }
+      ui.showBuilding(info);
     } else {
       ui.syncSelection(selectionInfo());
     }
@@ -345,7 +407,7 @@ function startGame() {
 
   function handleDirectControlLost() {
     for (const unit of unitSystem.units) {
-      if (unit.isKing || unit.team !== 'town') continue;
+      if (unit.isKing || unit.isScout || unit.team !== 'town') continue;
       state.selection.delete(unit);
     }
     syncSelection();
@@ -559,6 +621,7 @@ function startGame() {
     if (!building || !town.destroyBuilding(building)) return false;
     state.counts[building.type] = Math.max(0, (state.counts[building.type] || 0) - 1);
     if (state.selectedBuilding === building) state.selectedBuilding = null;
+    scouting.onBuildingRemoved(building);
     nav.setBuildings(state.buildings);
     unitSystem.onBuildingsChanged(state.buildings, nav);
     ui.updateCounts(state.counts);
@@ -575,6 +638,22 @@ function startGame() {
     return 'No way to reach that spot.';
   }
 
+  function orderScoutLookAt(x, z) {
+    const scouts = selectedScouts();
+    if (scouts.length === 0) return { ok: false };
+    const result = scouting.orderLook(scouts, x, z);
+    if (!result.ok) ui.notify(result.reason || 'No way to reach that spot.', 'error');
+    syncSelection();
+    return result;
+  }
+
+  function toggleIntelTest(force) {
+    intelTestOn = force === undefined ? !intelTestOn : Boolean(force);
+    fog.setTestReveal(intelTestOn, town, unitSystem);
+    scouting.setTestReveal(intelTestOn);
+    ui.updateIntel({ active: intelTestOn, text: scouting.readoutText() });
+  }
+
   function orderMove(clientX, clientY) {
     if (state.gameOver) return;
     const selected = unitSystem.units.filter((unit) => state.selection.has(unit) && canSelectDirectly(unit));
@@ -589,6 +668,14 @@ function startGame() {
       return;
     }
     const target = { x: hit.x, z: hit.z };
+    const scouts = selected.filter((unit) => unit.isScout);
+    const others = selected.filter((unit) => !unit.isScout);
+
+    // With only scouts selected, a click (left or right) gives them a place to look.
+    if (others.length === 0) {
+      orderScoutLookAt(target.x, target.z);
+      return;
+    }
 
     const blocked = nav.blockReasonAt(target.x, target.z);
     if (blocked) {
@@ -596,12 +683,13 @@ function startGame() {
       return;
     }
 
-    const kingSelected = selected.some((unit) => unit.isKing);
-    const result = unitSystem.commandMove(selected, target, nav);
+    const kingSelected = others.some((unit) => unit.isKing);
+    const result = unitSystem.commandMove(others, target, nav);
     if (!result.ok) {
       ui.notify(result.reason || 'No way to reach that spot.', 'error');
       return;
     }
+    if (scouts.length > 0) scouting.orderLook(scouts, target.x, target.z);
     // Followers move with the King, before or after the hall is built.
     if (kingSelected) town.orderFollowers(target);
   }
@@ -672,6 +760,10 @@ function startGame() {
       return;
     }
     if (event.repeat) return;
+    if (event.code === SETTINGS.controls.intelKey) {
+      toggleIntelTest();
+      return;
+    }
     if (event.code === SETTINGS.controls.followKey) {
       handleAskFollow();
       return;
@@ -756,6 +848,14 @@ function startGame() {
     const travelled = Math.hypot(drag.currentX - drag.startX, drag.currentY - drag.startY);
     if (drag.dragging || travelled >= SETTINGS.units.dragThresholdPx) {
       selectInBox(dragRect(drag), drag.additive);
+    } else if (selectedScouts().length > 0 && !drag.additive &&
+      selectedScouts().length === unitSystem.units.filter((u) => state.selection.has(u) && canSelectDirectly(u)).length &&
+      !state.selectedBuilding &&
+      !pickUnitAt(drag.startX, drag.startY) && !pickBuildingAt(drag.startX, drag.startY)) {
+      // A selected scout: left-click the ground to look there.
+      const hit = pickGroundAt(drag.startX, drag.startY);
+      if (hit) orderScoutLookAt(hit.x, hit.z);
+      else selectAtPoint(drag.startX, drag.startY, false);
     } else {
       selectAtPoint(drag.startX, drag.startY, drag.additive);
     }
@@ -816,7 +916,7 @@ function startGame() {
       trailingSaveAt = null;
       return { ok: false, reason: 'no game' };
     }
-    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS });
+    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting });
     const summary = buildSummary(SETTINGS, snapshot);
     const record = makeRecord(SETTINGS, activeSlot, summary, snapshot);
     const result = writeSlot(SETTINGS, activeSlot, record);
@@ -922,19 +1022,21 @@ function startGame() {
     lastSeenDay = currentDay();
     wasDirectControl = town.directControl;
     saveMenu.hide();
+    toggleIntelTest(false);
     ui.updateCounts(state.counts);
     ui.setBuildMode(null);
     syncSelection();
     updateTimeUi();
     updateCursor();
     dayNightInfo = dayNight.apply(lights, town.time);
+    fog.update(0, town.time, dayNightInfo.phase, town, unitSystem, true);
     ui.updateTown({ ...town.getSummary(), phase: dayNightInfo.phase });
     ui.updateCombat(combat.getStatus());
     refreshPanel();
   }
 
   function applyLoadedRecord(record, slotId) {
-    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS });
+    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting });
     finishStart(slotId);
   }
 
@@ -1204,6 +1306,7 @@ function startGame() {
       if (gameDt > 0) {
         town.update(gameDt);
         combat.update(gameDt);
+        scouting.update(gameDt, dayNight.phaseLabel(town.time));
         if (wasDirectControl && !town.directControl) {
           wasDirectControl = false;
           handleDirectControlLost();
@@ -1220,6 +1323,12 @@ function startGame() {
     if (state.buildMode) refreshPreview();
 
     dayNightInfo = dayNight.apply(lights, town.time);
+    if (!menuOpen && !state.gameOver && !timePaused) {
+      fog.update(dt * gameSpeed, town.time, dayNightInfo.phase, town, unitSystem);
+    } else {
+      fog.update(0, town.time, dayNightInfo.phase, town, unitSystem);
+    }
+    if (intelTestOn) ui.updateIntel({ active: true, text: scouting.readoutText() });
     ui.updateTown({ ...town.getSummary(), phase: dayNightInfo.phase });
     ui.updateCombat(combat.getStatus());
     ui.updateTestInfo({ fps, units: unitSystem.units.length });
@@ -1236,6 +1345,8 @@ function startGame() {
     window.__rts = {
       state, unitSystem, town, combat, nav, terrain, cameraRig, preview, buildGrid, input,
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
+      fog, scouting, toggleIntelTest,
+      orderScoutLook: (x, z) => scouting.orderLook(selectedScouts(), x, z),
       getFps: () => fps,
       dayNight, lights, saveMenu, saveNow,
       getTime: () => ({
@@ -1246,7 +1357,7 @@ function startGame() {
       openMenu: () => handleOpenMenu(),
       loadSlot: (slotId) => loadSlot(slotId),
       currentDay: () => currentDay(),
-      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS }),
+      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting }),
     };
   }
 }

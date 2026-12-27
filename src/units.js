@@ -14,6 +14,8 @@ export class UnitSystem {
     this.personLook = settings.units.look.person;
     this.kingLook = settings.units.look.king;
     this.romanLook = settings.units.look.roman;
+    this.scoutLook = settings.units.look.scout;
+    this.romanScoutLook = settings.units.look.romanScout;
     this.weaponLook = settings.units.look.weapons;
     this.units = [];
     this.personIndex = 0;
@@ -79,6 +81,45 @@ export class UnitSystem {
       bodyMaterial: personBodyMaterial,
       headGeometry: new THREE.SphereGeometry(p.headRadius, p.headSegments, p.headRings),
       headMaterial,
+    };
+
+    const scoutLook = this.scoutLook;
+    const romanScoutLook = this.romanScoutLook;
+    this.scoutParts = {
+      bodyGeometry: new THREE.CylinderGeometry(
+        scoutLook.bodyTopRadius, scoutLook.bodyBottomRadius, scoutLook.bodyHeight, scoutLook.bodySegments,
+      ),
+      bodyMaterial: new THREE.MeshStandardMaterial({
+        color: scoutLook.bodyColor, roughness: 0.9, metalness: 0, flatShading: true,
+      }),
+      headGeometry: new THREE.SphereGeometry(scoutLook.headRadius, scoutLook.headSegments, scoutLook.headRings),
+      headMaterial: new THREE.MeshStandardMaterial({
+        color: scoutLook.headColor, roughness: 0.9, metalness: 0,
+      }),
+      hoodGeometry: new THREE.CylinderGeometry(
+        scoutLook.hoodRadius * 0.82, scoutLook.hoodRadius, scoutLook.hoodHeight, 8,
+      ),
+      hoodMaterial: new THREE.MeshStandardMaterial({
+        color: scoutLook.hoodColor, roughness: 0.9, metalness: 0, flatShading: true,
+      }),
+    };
+    this.romanScoutParts = {
+      bodyGeometry: new THREE.CylinderGeometry(
+        romanScoutLook.bodyTopRadius, romanScoutLook.bodyBottomRadius, romanScoutLook.bodyHeight, romanScoutLook.bodySegments,
+      ),
+      bodyMaterial: new THREE.MeshStandardMaterial({
+        color: romanScoutLook.bodyColor, roughness: 0.9, metalness: 0, flatShading: true,
+      }),
+      headGeometry: new THREE.SphereGeometry(romanScoutLook.headRadius, romanScoutLook.headSegments, romanScoutLook.headRings),
+      headMaterial: new THREE.MeshStandardMaterial({
+        color: romanScoutLook.headColor, roughness: 0.9, metalness: 0,
+      }),
+      hoodGeometry: new THREE.CylinderGeometry(
+        romanScoutLook.hoodRadius * 0.82, romanScoutLook.hoodRadius, romanScoutLook.hoodHeight, 8,
+      ),
+      hoodMaterial: new THREE.MeshStandardMaterial({
+        color: romanScoutLook.hoodColor, roughness: 0.9, metalness: 0, flatShading: true,
+      }),
     };
 
     this.kingParts = {
@@ -209,18 +250,40 @@ export class UnitSystem {
     return this._addUnit('roman', x, z, this.romanIndex++);
   }
 
+  // Adds a town foot scout. These are player-controlled for scouting only.
+  addScout(x, z) {
+    return this._addUnit('scout', x, z, this.personIndex++);
+  }
+
+  // Adds a Roman scout. They explore, report, and can be killed before they get back.
+  addRomanScout(x, z) {
+    return this._addUnit('romanScout', x, z, this.romanIndex++);
+  }
+
   _addUnit(kind, x, z, index) {
     const isKing = kind === 'king';
     const isRoman = kind === 'roman';
-    const team = isRoman ? 'roman' : 'town';
-    const look = isKing ? this.kingLook : isRoman ? this.romanLook : this.personLook;
+    const isScout = kind === 'scout';
+    const isRomanScout = kind === 'romanScout';
+    const team = isRoman || isRomanScout ? 'roman' : 'town';
+    const look = isKing
+      ? this.kingLook
+      : isRomanScout ? this.romanScoutLook
+        : isRoman ? this.romanLook
+          : isScout ? this.scoutLook : this.personLook;
 
     const group = new THREE.Group();
-    group.name = isKing ? 'unit-king' : isRoman ? `unit-roman-${index + 1}` : `unit-person-${index + 1}`;
+    group.name = isKing
+      ? 'unit-king'
+      : isRomanScout ? `unit-roman-scout-${index + 1}`
+        : isRoman ? `unit-roman-${index + 1}`
+          : isScout ? `unit-scout-${index + 1}` : `unit-person-${index + 1}`;
 
     const visual = isKing
       ? this._createKingVisual(look)
-      : isRoman ? this._createRomanVisual(look) : this._createPersonVisual(look);
+      : isRomanScout ? this._createScoutVisual(look, true)
+        : isRoman ? this._createRomanVisual(look)
+          : isScout ? this._createScoutVisual(look, false) : this._createPersonVisual(look);
     group.add(visual);
 
     let selectionRing = null;
@@ -230,7 +293,7 @@ export class UnitSystem {
     let spearMesh = null;
     let weaponVisual = null;
 
-    if (!isRoman) {
+    if (!isRoman && !isRomanScout) {
       selectionRing = new THREE.Mesh(
         isKing ? this.kingRingGeometry : this.personRingGeometry,
         this.selectionRingMaterial,
@@ -247,7 +310,7 @@ export class UnitSystem {
         kingRing.position.y = this.rings.y;
         kingRing.renderOrder = 2;
         group.add(kingRing);
-      } else {
+      } else if (!isScout) {
         followerRing = new THREE.Mesh(this.personRingGeometry, this.followerRingMaterial);
         followerRing.rotation.x = -Math.PI / 2;
         followerRing.position.y = this.rings.y;
@@ -262,8 +325,22 @@ export class UnitSystem {
       }
     }
 
-    const healthKey = isKing ? 'king' : isRoman ? 'roman' : 'civilian';
+    const healthKey = isKing
+      ? 'king'
+      : isRomanScout ? 'romanScout'
+        : isScout ? 'scout'
+          : isRoman ? 'roman' : 'civilian';
     const maxHealth = this.settings.combat.health[healthKey];
+    const scoutCfg = this.settings.scouting;
+    const startSpeed = isKing
+      ? this.u.kingSpeed
+      : isRoman
+        ? this.settings.combat.romans.speed
+        : isRomanScout
+          ? scoutCfg.romanScout.speed
+          : isScout
+            ? scoutCfg.scout.speedCareful
+            : this.u.moveSpeed;
 
     const unit = {
       id: this.nextId++,
@@ -272,10 +349,24 @@ export class UnitSystem {
       team,
       isKing,
       isRoman,
+      isScout,
+      isRomanScout,
+      scoutMode: isScout ? 'careful' : null,
+      scoutState: isScout ? 'idle' : isRomanScout ? 'explore' : null,
+      scoutTarget: null,
+      scoutObserveUntil: null,
+      scoutSpotted: false,
+      scoutReturnPoint: null,
+      scoutWaypointIndex: 0,
+      scoutPending: [],
+      scoutPendingKing: null,
+      scoutAttackTimer: 0,
+      chaseScoutId: null,
+      hiddenByFog: false,
       x,
       z,
       radius: look.radius,
-      speed: isKing ? this.u.kingSpeed : isRoman ? this.settings.combat.romans.speed : this.u.moveSpeed,
+      speed: startSpeed,
       group,
       visual,
       selectionRing,
@@ -391,6 +482,31 @@ export class UnitSystem {
     spear.position.set(0.42, 0.98, 0.06);
     spear.rotation.z = -0.2;
     visual.add(spear);
+
+    visual.scale.setScalar(look.scale);
+    return visual;
+  }
+
+  // Town scouts wear a green hood; Roman scouts wear a dull brown hood.
+  _createScoutVisual(look, romanScout) {
+    const visual = new THREE.Group();
+    const parts = romanScout ? this.romanScoutParts : this.scoutParts;
+
+    const body = new THREE.Mesh(parts.bodyGeometry, parts.bodyMaterial);
+    body.position.y = look.bodyBaseY + look.bodyHeight / 2;
+    body.castShadow = !romanScout;
+    body.receiveShadow = true;
+    visual.add(body);
+
+    const head = new THREE.Mesh(parts.headGeometry, parts.headMaterial);
+    head.position.y = look.headY;
+    head.castShadow = !romanScout;
+    visual.add(head);
+
+    const hood = new THREE.Mesh(parts.hoodGeometry, parts.hoodMaterial);
+    hood.position.y = look.hoodY;
+    hood.castShadow = !romanScout;
+    visual.add(hood);
 
     visual.scale.setScalar(look.scale);
     return visual;
@@ -522,11 +638,16 @@ export class UnitSystem {
     return { x, z };
   }
 
+  // Roman scouts path like townsfolk (through gates, around fences); soldiers use 'roman'.
+  _moveTeam(unit) {
+    return unit.isRomanScout ? 'town' : (unit.team || 'town');
+  }
+
   _applyMove(unit, dx, dz, buildings) {
     if (dx === 0 && dz === 0) return;
     const startX = unit.x;
     const startZ = unit.z;
-    const team = unit.team || 'town';
+    const team = this._moveTeam(unit);
 
     const direct = this._constrain(startX + dx, startZ + dz, unit.radius, buildings, team);
     if (direct) {
@@ -815,7 +936,7 @@ export class UnitSystem {
             const sign = a.isKing ? 1 : -1;
             const moved = this._constrain(
               subject.x + sign * nx * overlap, subject.z + sign * nz * overlap,
-              subject.radius, buildings, subject.team,
+              subject.radius, buildings, this._moveTeam(subject),
             );
             if (moved) {
               subject.x = moved.x;
@@ -827,7 +948,7 @@ export class UnitSystem {
           let needB = overlap;
 
           const aNew = this._constrain(
-            a.x - nx * overlap * 0.5, a.z - nz * overlap * 0.5, a.radius, buildings, a.team,
+            a.x - nx * overlap * 0.5, a.z - nz * overlap * 0.5, a.radius, buildings, this._moveTeam(a),
           );
           if (aNew) {
             a.x = aNew.x;
@@ -836,14 +957,14 @@ export class UnitSystem {
           }
 
           const bNew = this._constrain(
-            b.x + nx * needB, b.z + nz * needB, b.radius, buildings, b.team,
+            b.x + nx * needB, b.z + nz * needB, b.radius, buildings, this._moveTeam(b),
           );
           if (bNew) {
             b.x = bNew.x;
             b.z = bNew.z;
           } else if (aNew && needB < overlap) {
             const aMore = this._constrain(
-              a.x - nx * (overlap - needB), a.z - nz * (overlap - needB), a.radius, buildings, a.team,
+              a.x - nx * (overlap - needB), a.z - nz * (overlap - needB), a.radius, buildings, this._moveTeam(a),
             );
             if (aMore) {
               a.x = aMore.x;
@@ -871,7 +992,19 @@ export class UnitSystem {
       let pathDz = 0;
 
       if (unit.isRoman) {
-        if (unit.flowDir) {
+        if (unit.searchPath && unit.searchPathIndex < unit.searchPath.length) {
+          const node = unit.searchPath[unit.searchPathIndex];
+          const dx = node.x - unit.x;
+          const dz = node.z - unit.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= 0.75) {
+            unit.searchPathIndex++;
+          } else {
+            const step = Math.min(unit.speed * dt, dist);
+            pathDx = (dx / dist) * step;
+            pathDz = (dz / dist) * step;
+          }
+        } else if (unit.flowDir) {
           pathDx = unit.flowDir.x * unit.speed * dt;
           pathDz = unit.flowDir.z * unit.speed * dt;
         }
@@ -938,7 +1071,8 @@ export class UnitSystem {
         unit.facing += diff * Math.min(1, u.turnSpeed * dt);
       }
 
-      const walking = (Boolean(unit.path) && unit.moving) || Boolean(unit.flowDir);
+      const walking = (Boolean(unit.path) && unit.moving) || Boolean(unit.flowDir) ||
+        Boolean(unit.searchPath && unit.searchPathIndex < unit.searchPath.length);
       if (walking) unit.bobPhase += dt * u.bobRate;
       const targetBob = walking ? Math.abs(Math.sin(unit.bobPhase)) * u.bobHeight : 0;
       unit.bobOffset += (targetBob - unit.bobOffset) * Math.min(1, dt * 14);
@@ -960,7 +1094,7 @@ export class UnitSystem {
         for (let dx = -ring; dx <= ring; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
           const candidate = this._constrain(
-            startX + dx * step, startZ + dz * step, unit.radius, buildings, unit.team,
+            startX + dx * step, startZ + dz * step, unit.radius, buildings, this._moveTeam(unit),
           );
           if (!candidate) continue;
           const dist = dx * dx + dz * dz;
@@ -979,7 +1113,7 @@ export class UnitSystem {
   onBuildingsChanged(buildings, nav) {
     for (const unit of this.units) {
       if (unit.dead) continue;
-      const resolved = this._constrain(unit.x, unit.z, unit.radius, buildings, unit.team);
+      const resolved = this._constrain(unit.x, unit.z, unit.radius, buildings, this._moveTeam(unit));
       if (resolved) {
         unit.x = resolved.x;
         unit.z = resolved.z;
@@ -994,7 +1128,7 @@ export class UnitSystem {
 
     for (const unit of this.units) {
       if (unit.dead) continue;
-      if (unit.team !== 'roman' && unit.goal) {
+      if ((unit.team !== 'roman' || unit.isRomanScout) && unit.goal) {
         const path = nav.findPath({ x: unit.x, z: unit.z }, unit.goal);
         if (path && path.length > 0) {
           unit.path = path;

@@ -34,6 +34,10 @@ export class UI {
     this.selectionHint = document.getElementById('selection-hint');
     this.selectionCard = document.getElementById('selection-card');
     this.buildingControls = document.getElementById('building-controls');
+    this.scoutControls = document.getElementById('scout-controls');
+    this.scoutStatus = document.getElementById('scout-status');
+    this.intelReadout = document.getElementById('intel-readout');
+    this.intelBtn = document.querySelector('.test-btn[data-test="intel"]');
     this.followControls = document.getElementById('follow-controls');
     this.followBtn = this.followControls ? this.followControls.querySelector('[data-action="follow"]') : null;
     this.dismissBtn = this.followControls ? this.followControls.querySelector('[data-action="dismiss"]') : null;
@@ -103,7 +107,19 @@ export class UI {
       else if (action === 'call-tools') this.cb.onCallToArms?.('tools');
       else if (action === 'call-spears') this.cb.onCallToArms?.('spears');
       else if (action === 'stand-down') this.cb.onStandDown?.();
+      else if (action === 'train-scout') this.cb.onTrainScout?.();
     });
+
+    if (this.scoutControls) {
+      this.scoutControls.addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-action]');
+        if (!button || button.disabled) return;
+        button.blur();
+        const action = button.dataset.action;
+        if (action === 'careful' || action === 'quick') this.cb.onScoutMode?.(action);
+        else if (action === 'recall') this.cb.onScoutRecall?.();
+      });
+    }
 
     if (this.followControls) {
       this.followControls.addEventListener('click', (event) => {
@@ -120,6 +136,7 @@ export class UI {
         button.blur();
         if (button.dataset.test === 'attack') this.cb.onStartAttack?.();
         else if (button.dataset.test === 'spawn300') this.cb.onSpawnStress?.();
+        else if (button.dataset.test === 'intel') this.cb.onToggleIntel?.();
       });
     }
 
@@ -196,6 +213,18 @@ export class UI {
   updateTestInfo({ fps = 0, units = 0 } = {}) {
     setText(this.testFps, String(fps));
     setText(this.testUnits, String(units));
+  }
+
+  updateIntel({ active = false, text = '' } = {}) {
+    if (this.intelBtn) {
+      this.intelBtn.classList.toggle('is-active', active);
+      this.intelBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      setText(this.intelBtn, active ? 'Hide intel' : 'Show intel');
+    }
+    if (this.intelReadout) {
+      this.intelReadout.hidden = !active;
+      if (active) setText(this.intelReadout, text);
+    }
   }
 
   updateTime({ paused = false, speed = 1 } = {}) {
@@ -281,12 +310,14 @@ export class UI {
 
   // ---------- Selection card: units or a building ----------
 
-  syncSelection({ king = 0, people = 0, directControl = true, followers = 0, followerLabels = [], nearby = 0 } = {}) {
+  syncSelection({ king = 0, people = 0, directControl = true, followers = 0, followerLabels = [], nearby = 0, scout = null } = {}) {
     this.panelMode = 'units';
     this.controlsKey = null;
     if (!this.buildingControls.hidden) this.buildingControls.hidden = true;
     if (this.buildingControls.childElementCount > 0) this.buildingControls.innerHTML = '';
 
+    const scoutCount = scout ? scout.count : 0;
+    const otherPeople = Math.max(0, people - scoutCount);
     let title;
     if (king > 0 && people > 0) {
       title = `King + ${people} ${people === 1 ? 'person' : 'people'}`;
@@ -294,6 +325,8 @@ export class UI {
       title = followers > 0
         ? `The King + ${followers} ${followers === 1 ? 'follower' : 'followers'}`
         : 'The King';
+    } else if (scoutCount > 0 && otherPeople === 0) {
+      title = `${scoutCount} ${scoutCount === 1 ? 'scout' : 'scouts'}`;
     } else if (people > 0) {
       title = `${people} ${people === 1 ? 'person' : 'people'}`;
     } else {
@@ -313,6 +346,8 @@ export class UI {
       } else {
         hint = 'Right-click the ground to move the King. F or Follow me gathers nearby civilians.';
       }
+    } else if (scoutCount > 0 && otherPeople === 0) {
+      hint = 'Click the ground where the scout should look. Careful is slow and harder to spot; quick is fast but easier to spot.';
     } else {
       hint = directControl
         ? 'Right-click the ground to move. After the town hall is finished, you control only the King.'
@@ -324,6 +359,38 @@ export class UI {
     setText(this.selectionHint, hint);
     this.selectionCard.classList.toggle('has-selection', king + people > 0);
     this.selectionCard.classList.remove('has-building');
+
+    if (this.scoutControls) {
+      this.scoutControls.hidden = scoutCount === 0;
+      if (scoutCount > 0 && scout) {
+        const carefulBtn = this.scoutControls.querySelector('[data-action="careful"]');
+        const quickBtn = this.scoutControls.querySelector('[data-action="quick"]');
+        const recallBtn = this.scoutControls.querySelector('[data-action="recall"]');
+        if (carefulBtn) {
+          carefulBtn.classList.toggle('is-active', scout.mode === 'careful');
+          carefulBtn.setAttribute('aria-pressed', scout.mode === 'careful' ? 'true' : 'false');
+        }
+        if (quickBtn) {
+          quickBtn.classList.toggle('is-active', scout.mode === 'quick');
+          quickBtn.setAttribute('aria-pressed', scout.mode === 'quick' ? 'true' : 'false');
+        }
+        if (recallBtn) recallBtn.disabled = !scout.canRecall;
+        const stateText = scout.state === 'idle' ? 'Idle'
+          : scout.state === 'travel' ? 'On the way'
+            : scout.state === 'observe'
+              ? `Looking${scout.observeRemaining !== null ? ` · ${Math.ceil(scout.observeRemaining)}s` : ''}`
+              : scout.state === 'return' ? 'Returning home' : 'On missions';
+        let statusText = `${scout.count} ${scout.count === 1 ? 'scout' : 'scouts'} · ${stateText}`;
+        if (scout.spotted) statusText += ' · spotted by Romans!';
+        if (scout.armyReport) {
+          const r = scout.armyReport;
+          statusText += ` · Roman army seen: ${r.soldiers} ${r.soldiers === 1 ? 'soldier' : 'soldiers'}, ${r.scouts} ${r.scouts === 1 ? 'scout' : 'scouts'}`;
+        } else {
+          statusText += ' · no Roman army seen yet';
+        }
+        setText(this.scoutStatus, statusText);
+      }
+    }
 
     const showFollow = king > 0;
     if (this.followControls) {
@@ -386,6 +453,7 @@ export class UI {
       info.workersEnabled ? 1 : 0,
       info.maxWorkers,
       info.hall ? 1 : 0,
+      info.isLodge ? 1 : 0,
       info.jobs.map((job) => `${job.id}:${job.locked ? 1 : 0}`).join(','),
     ].join('|');
 
@@ -427,6 +495,20 @@ export class UI {
             <button type="button" class="follow-btn arms-btn" data-action="call-spears">Spears</button>
             <button type="button" class="follow-btn arms-btn arms-stand" data-action="stand-down">Stand down</button>
           </div>
+        </div>
+      `);
+    }
+
+    if (info.isLodge) {
+      parts.push(`
+        <div class="lodge-block">
+          <div class="worker-row">
+            <span class="worker-label">Scouts</span>
+            <span class="worker-spacer"></span>
+            <span class="worker-count"><b data-scout-count>0</b> / ${info.maxScouts}</span>
+          </div>
+          <button type="button" class="follow-btn lodge-train-btn" data-action="train-scout">Train scout (${info.costWood} wood)</button>
+          <p class="panel-note" data-lodge-note></p>
         </div>
       `);
     }
@@ -473,6 +555,22 @@ export class UI {
       unassign.title = info.canRemove ? 'Return one civilian to the free pool' : 'No workers here.';
     }
     setText(this.buildingControls.querySelector('[data-worker-count]'), String(info.workers));
+
+    if (info.isLodge) {
+      const train = this.buildingControls.querySelector('[data-action="train-scout"]');
+      setText(this.buildingControls.querySelector('[data-scout-count]'), String(info.scouts));
+      if (train) {
+        if (info.training) {
+          setText(train, `Training… ${Math.ceil(info.trainRemaining || 0)}s`);
+        } else {
+          setText(train, `Train scout (${info.costWood} wood)`);
+        }
+        train.disabled = !info.canTrain;
+        train.title = info.hint;
+      }
+      const lodgeNote = this.buildingControls.querySelector('[data-lodge-note]');
+      if (lodgeNote) setText(lodgeNote, info.hint || '');
+    }
 
     if (info.hall) {
       const hall = info.hall;

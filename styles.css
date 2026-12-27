@@ -150,8 +150,8 @@ kbd {
 
 .test-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
 }
 
 .test-btn {
@@ -159,19 +159,35 @@ kbd {
   align-items: center;
   justify-content: center;
   min-height: 27px;
-  padding: 4px 8px;
+  padding: 4px 5px;
   border: 1px solid rgba(233, 214, 180, 0.2);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.05);
   color: #efe4d0;
   font-family: var(--sans);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.2;
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
   transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.test-btn.is-active {
+  border-color: rgba(121, 221, 166, 0.6);
+  background: rgba(121, 221, 166, 0.16);
+  color: #d5f5e2;
+}
+
+.intel-readout {
+  margin: 7px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid rgba(233, 214, 180, 0.12);
+  color: #dfe8d8;
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .test-btn:hover {
@@ -494,6 +510,56 @@ kbd {
 
 .selection.has-building {
   border-color: rgba(121, 221, 166, 0.34);
+}
+
+/* ---------- Scout look controls ---------- */
+
+.scout-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(233, 214, 180, 0.1);
+}
+
+.scout-mode-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.scout-btn {
+  min-height: 27px;
+  padding: 3px 5px;
+  font-size: 11px;
+}
+
+.scout-btn.is-active {
+  border-color: rgba(211, 168, 108, 0.7);
+  background: rgba(211, 168, 108, 0.22);
+  color: #ffe9c7;
+}
+
+.scout-recall {
+  border-color: rgba(240, 100, 92, 0.3);
+}
+
+.scout-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.lodge-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lodge-train-btn {
+  width: 100%;
 }
 
 /* ---------- King follower buttons ---------- */
@@ -1016,7 +1082,7 @@ kbd {
 
 .build-grid {
   display: grid;
-  grid-template-columns: repeat(6, 166px);
+  grid-template-columns: repeat(7, 160px);
   gap: 6px;
 }
 
@@ -1593,7 +1659,7 @@ kbd {
   }
 
   .build-grid {
-    grid-template-columns: repeat(6, 162px);
+    grid-template-columns: repeat(7, 154px);
   }
 }
 
@@ -1701,24 +1767,28 @@ kbd {
   }
 
   .build-grid {
-    grid-template-columns: repeat(6, 158px);
+    grid-template-columns: repeat(7, 138px);
     gap: 5px;
   }
 
+  .build-name {
+    font-size: 10.8px;
+  }
+
   .build-btn {
-    gap: 6px;
+    gap: 5px;
     min-height: 40px;
-    padding: 4px 6px;
+    padding: 4px 5px;
   }
 
   .build-icon {
-    width: 26px;
-    height: 26px;
+    width: 24px;
+    height: 24px;
   }
 
   .build-icon svg {
-    width: 21px;
-    height: 21px;
+    width: 19px;
+    height: 19px;
   }
 }
 
@@ -1753,7 +1823,8 @@ kbd {
   }
 
   .build-grid {
-    grid-template-columns: repeat(6, 148px);
+    grid-template-columns: repeat(7, 134px);
+    gap: 4px;
   }
 
   .placement-tip,

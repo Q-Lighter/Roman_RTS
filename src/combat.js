@@ -35,8 +35,40 @@ export class CombatSystem {
     this._romanMap = new Map();
     this._resourceTargets = [];
     this.raidWasActive = false;
+    this.scouting = null;
 
     this.healthBars = new HealthBars(scene, settings);
+  }
+
+  attachScouting(scouting) {
+    this.scouting = scouting;
+  }
+
+  _buildingKnown(building) {
+    if (!building) return false;
+    return !this.scouting || this.scouting.knowsBuilding(building.uid);
+  }
+
+  _kingKnown() {
+    return !this.scouting || this.scouting.knowsKing();
+  }
+
+  // All targets the Romans currently know about, or every town target when no scouting is attached.
+  _knownTargetOptions() {
+    if (this.scouting) return this.scouting.romanTargetOptions();
+    const options = [];
+    const hall = this._hall();
+    if (hall && hall.health > 0) options.push({ kind: 'hall', uid: hall.uid, ref: hall, weight: 0.4 });
+    const king = this._king();
+    if (king && !king.wounded) options.push({ kind: 'king', uid: 0, ref: king, weight: 0.2 });
+    for (const b of this._resourceTargets) {
+      options.push({ kind: 'resources', uid: b.uid, ref: b, weight: 0.4 });
+    }
+    for (const b of this.town.buildings) {
+      if (b.health <= 0 || b.type === 'townHall' || this.c.resourceTypes[b.type]) continue;
+      options.push({ kind: 'building', uid: b.uid, ref: b, weight: 0.1 });
+    }
+    return options;
   }
 
   // ---------- Helpers ----------
@@ -227,62 +259,35 @@ export class CombatSystem {
   }
 
   _assignInitialTarget(unit, index) {
-    const hall = this._hall();
-    const king = this._king();
-    const resources = this._resourceTargets;
-    const kinds = [];
-    if (hall) kinds.push('hall');
-    if (king && !king.wounded) kinds.push('king');
-    if (resources.length > 0) kinds.push('resources');
-    if (kinds.length === 0) {
+    const options = this._knownTargetOptions();
+    if (options.length === 0) {
+      // Nothing is known yet: the soldier will join the search for the town.
       unit.targetKind = null;
       unit.targetUid = 0;
       return;
     }
-
-    let kind;
-    if (index < kinds.length) {
-      kind = kinds[index];
+    // Keep the old order: town hall, King, resource buildings, other buildings.
+    const order = { hall: 0, king: 1, resources: 2, building: 3 };
+    options.sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9));
+    let choice;
+    if (index < options.length) {
+      choice = options[index];
     } else {
-      const weightOf = (k) => (k === 'building' ? 0.25 : (this.c.romans.targetShares[k] ?? 0.2));
+      const weightOf = (o) => o.weight ?? 0.2;
       let total = 0;
-      for (const k of kinds) total += weightOf(k);
+      for (const o of options) total += weightOf(o);
       let roll = Math.random() * total;
-      kind = kinds[kinds.length - 1];
-      for (const k of kinds) {
-        roll -= weightOf(k);
+      choice = options[options.length - 1];
+      for (const o of options) {
+        roll -= weightOf(o);
         if (roll <= 0) {
-          kind = k;
+          choice = o;
           break;
         }
       }
     }
-
-    if (kind === 'king' && king && !king.wounded) {
-      unit.targetKind = 'king';
-      unit.targetUid = 0;
-      return;
-    }
-    if (kind === 'hall' && hall) {
-      unit.targetKind = 'hall';
-      unit.targetUid = hall.uid;
-      return;
-    }
-    if (kind === 'resources' && resources.length > 0) {
-      const res = resources[Math.floor(Math.random() * resources.length)];
-      unit.targetKind = 'resources';
-      unit.targetUid = res.uid;
-      return;
-    }
-    const any = this.town.buildings.filter((b) => b.health > 0 && (b.completed || b.type === 'townHall'));
-    if (any.length > 0) {
-      const b = any[index % any.length];
-      unit.targetKind = b.type === 'townHall' ? 'hall' : 'resources';
-      unit.targetUid = b.uid;
-      return;
-    }
-    unit.targetKind = null;
-    unit.targetUid = 0;
+    unit.targetKind = choice.kind;
+    unit.targetUid = choice.uid;
   }
 
   _spawnRomans(count, strength, options = {}) {
@@ -325,20 +330,20 @@ export class CombatSystem {
   _resolveTarget(unit, allowRetarget) {
     if (unit.targetKind === 'king') {
       const king = this._king();
-      if (king && !king.wounded) return { kind: 'king', ref: king };
+      if (king && !king.wounded && this._kingKnown()) return { kind: 'king', ref: king };
       if (!allowRetarget) return null;
       unit.targetKind = null;
       unit.targetUid = 0;
     } else if (unit.targetKind === 'hall') {
       const hall = this._hall();
-      if (hall && hall.health > 0) return { kind: 'building', ref: hall };
+      if (hall && hall.health > 0 && this._buildingKnown(hall)) return { kind: 'building', ref: hall };
       if (!allowRetarget) return null;
       unit.targetKind = null;
       unit.targetUid = 0;
     } else if (unit.targetKind === 'resources') {
       let b = this._buildingByUid(unit.targetUid);
-      if (b && b.health > 0) return { kind: 'building', ref: b };
-      const resources = this._resourceTargets;
+      if (b && b.health > 0 && this._buildingKnown(b)) return { kind: 'building', ref: b };
+      const resources = this._resourceTargets.filter((entry) => this._buildingKnown(entry));
       if (allowRetarget && resources.length > 0) {
         b = resources[(unit.id + this.wave) % resources.length];
         unit.targetUid = b.uid;
@@ -349,7 +354,7 @@ export class CombatSystem {
       unit.targetUid = 0;
     } else if (unit.targetKind === 'building') {
       const b = this._buildingByUid(unit.targetUid);
-      if (b && b.health > 0) return { kind: 'building', ref: b };
+      if (b && b.health > 0 && this._buildingKnown(b)) return { kind: 'building', ref: b };
       if (!allowRetarget) return null;
       unit.targetKind = null;
       unit.targetUid = 0;
@@ -360,33 +365,62 @@ export class CombatSystem {
   }
 
   _pickNewTarget(unit) {
-    const hall = this._hall();
-    const king = this._king();
-    const resources = this._resourceTargets;
-    if (hall) {
-      unit.targetKind = 'hall';
-      unit.targetUid = hall.uid;
-      return { kind: 'building', ref: hall };
-    }
-    if (king && !king.wounded) {
-      unit.targetKind = 'king';
+    const options = this._knownTargetOptions();
+    if (options.length === 0) {
+      unit.targetKind = null;
       unit.targetUid = 0;
-      return { kind: 'king', ref: king };
+      return null;
     }
-    if (resources.length > 0) {
-      const b = resources[(unit.id + this.wave) % resources.length];
-      unit.targetKind = 'resources';
-      unit.targetUid = b.uid;
-      return { kind: 'building', ref: b };
+    let choice = options.find((o) => o.kind === 'hall');
+    if (!choice) choice = options.find((o) => o.kind === 'king');
+    if (!choice) {
+      const resources = options.filter((o) => o.kind === 'resources');
+      if (resources.length > 0) choice = resources[(unit.id + this.wave) % resources.length];
     }
-    const any = this.town.buildings.filter((b) => b.health > 0 && (b.completed || b.type === 'townHall'));
-    if (any.length > 0) {
-      const b = any[unit.id % any.length];
-      unit.targetKind = b.type === 'townHall' ? 'hall' : 'building';
-      unit.targetUid = b.uid;
-      return { kind: 'building', ref: b };
+    if (!choice) {
+      const others = options.filter((o) => o.kind === 'building');
+      if (others.length > 0) choice = others[unit.id % others.length];
     }
-    return null;
+    if (!choice) choice = options[unit.id % options.length];
+    unit.targetKind = choice.kind;
+    unit.targetUid = choice.uid;
+    return { kind: choice.kind === 'king' ? 'king' : 'building', ref: choice.ref };
+  }
+
+  // No known targets: soldiers walk search waypoints until they see the town.
+  _romanSearchThink(unit, now) {
+    const search = this.settings.scouting?.romanSearch;
+    if (!search || !search.points || search.points.length === 0) return;
+    const points = search.points;
+    if (unit.searchWaypoint === null || unit.searchWaypoint === undefined) {
+      unit.searchWaypoint = unit.id % points.length;
+    }
+    const pt = points[unit.searchWaypoint % points.length];
+    const dist = Math.hypot(unit.x - pt.x, unit.z - pt.z);
+    const sameTarget = unit.searchTarget &&
+      Math.hypot(unit.searchTarget.x - pt.x, unit.searchTarget.z - pt.z) < 0.5;
+    const pathFinished = !unit.searchPath || unit.searchPathIndex >= unit.searchPath.length;
+    if (!sameTarget || pathFinished) {
+      if (dist <= search.reach) {
+        unit.searchWaypoint = (unit.searchWaypoint + 1) % points.length;
+        unit.searchPath = null;
+        unit.searchTarget = null;
+        unit.searchWaypointStartedAt = now;
+        return;
+      }
+      if (unit.searchWaypointStartedAt && now - unit.searchWaypointStartedAt > 14) {
+        unit.searchWaypoint = (unit.searchWaypoint + 1) % points.length;
+        unit.searchWaypointStartedAt = now;
+      }
+      const path = this.nav.findPath({ x: unit.x, z: unit.z }, pt, 'roman') ||
+        this.nav.findPath({ x: unit.x, z: unit.z }, pt);
+      unit.searchTarget = { x: pt.x, z: pt.z };
+      unit.searchWaypointStartedAt = now;
+      unit.searchPath = (path && path.length > 0) ? path : [{ x: pt.x, z: pt.z }];
+      unit.searchPathIndex = 0;
+    }
+    unit.flowDir = null;
+    unit.breachUid = 0;
   }
 
   _buildingSeeds(building) {
@@ -542,12 +576,18 @@ export class CombatSystem {
 
   _romanThink(unit, now) {
     const r = this.c.romans;
+    if (this.scouting) this.scouting.soldierSight(unit, now);
     const target = this._resolveTarget(unit, true);
     if (!target) {
       unit.flowDir = null;
       unit.breachUid = 0;
+      this._romanSearchThink(unit, now);
       return;
     }
+    unit.searchPath = null;
+    unit.searchTarget = null;
+    unit.searchWaypoint = null;
+    unit.searchWaypointStartedAt = 0;
 
     if (this._romanInRange(unit, target)) {
       unit.flowDir = null;
@@ -633,10 +673,49 @@ export class CombatSystem {
   }
 
   _updateRomans(now, dt) {
+    const r = this.c.romans;
     for (const unit of this.unitSystem.units) {
       if (!unit.isRoman || unit.dead || unit.wounded) continue;
       if (unit.attackTimer > 0) unit.attackTimer = Math.max(0, unit.attackTimer - dt);
       unit.thinkTimer -= dt;
+
+      // A soldier who spots a player scout breaks off to chase and catch the scout.
+      if (unit.chaseScoutId !== null && unit.chaseScoutId !== undefined) {
+        const scout = this.unitSystem.units.find((u) =>
+          u.isScout && u.id === unit.chaseScoutId && !u.dead && !u.wounded);
+        if (!scout) {
+          unit.chaseScoutId = null;
+          unit.searchPath = null;
+          unit.searchTarget = null;
+          unit.thinkTimer = 0;
+        } else {
+          unit.flowDir = null;
+          unit.breachUid = 0;
+          const d = Math.hypot(scout.x - unit.x, scout.z - unit.z);
+          if (d > r.attackRange + 0.35) {
+            unit.chaseRepath = (unit.chaseRepath || 0) - dt;
+            if (unit.chaseRepath <= 0 || !unit.searchPath || unit.searchPathIndex >= unit.searchPath.length) {
+              const path = this.nav.findPath({ x: unit.x, z: unit.z }, { x: scout.x, z: scout.z }, 'roman') ||
+                this.nav.findPath({ x: unit.x, z: unit.z }, { x: scout.x, z: scout.z });
+              unit.searchPath = (path && path.length > 0) ? path : [{ x: scout.x, z: scout.z }];
+              unit.searchPathIndex = 0;
+              unit.chaseRepath = 0.4;
+            }
+          } else {
+            unit.searchPath = null;
+            unit.searchTarget = null;
+            unit.facing = Math.atan2(scout.x - unit.x, scout.z - unit.z);
+            if (unit.attackTimer <= 0) {
+              unit.attackTimer = r.attackInterval * (0.85 + Math.random() * 0.3);
+              const factor = scout.scoutMode === 'quick' ? 1 : 0.8;
+              const damage = unit.damage > 0 ? unit.damage : r.damage;
+              this.damageUnit(scout, damage * factor, unit);
+            }
+          }
+          continue;
+        }
+      }
+
       if (unit.thinkTimer <= 0) {
         unit.thinkTimer = this.c.romans.thinkInterval * (0.75 + Math.random() * 0.5);
         this._romanThink(unit, now);
@@ -775,6 +854,11 @@ export class CombatSystem {
 
   _defeatUnit(unit) {
     if (!unit || unit.dead) return;
+    // Scouts are killed outright when caught, on either side.
+    if (unit.isScout || unit.isRomanScout) {
+      this._killUnit(unit);
+      return;
+    }
     if (this.rollWoundDeath(unit)) this._killUnit(unit);
     else this._woundUnit(unit);
   }
@@ -811,10 +895,13 @@ export class CombatSystem {
       if (unit.isKing) {
         this.kingFallen = true;
         this.cb.notify?.('The King has fallen!', 'error');
+      } else if (unit.isScout) {
+        this.cb.notify?.('A scout has been killed.', 'error');
       } else {
         this.cb.notify?.(unit.militia ? 'A militia fighter has died.' : 'A civilian has died.', 'error');
       }
     }
+    this.scouting?.onUnitRemoved(unit);
     this.cb.onUnitRemoved?.(unit);
     this.unitSystem.removeUnit(unit);
     this.cb.onMajorEvent?.('death', unit);
@@ -863,6 +950,7 @@ export class CombatSystem {
     building.destroyed = true;
     const wasCompletedHall = building.type === 'townHall' && building.completed;
     const label = building.label.toLowerCase();
+    this.scouting?.onBuildingRemoved(building);
     this.cb.removeBuilding?.(building);
     this.cb.notify?.(`The Romans destroyed the ${label}.`, 'error');
     if (wasCompletedHall) {
@@ -880,7 +968,11 @@ export class CombatSystem {
     this.gameOverReason = reason;
     for (const unit of this.unitSystem.units) {
       unit.flowDir = null;
-      if (unit.isRoman) unit.breachUid = 0;
+      if (unit.isRoman) {
+        unit.breachUid = 0;
+        unit.searchPath = null;
+        unit.searchTarget = null;
+      }
       unit.militiaTargetId = null;
       unit.militiaChaseKey = null;
     }
@@ -936,7 +1028,7 @@ export class CombatSystem {
 
     this._romanMap.clear();
     for (const unit of this.unitSystem.units) {
-      if (unit.isRoman && !unit.dead) this._romanMap.set(unit.id, unit);
+      if (unit.team === 'roman' && !unit.dead) this._romanMap.set(unit.id, unit);
     }
     this._resourceTargets = this.town.buildings.filter(
       (b) => b.completed && b.health > 0 && this.c.resourceTypes[b.type],

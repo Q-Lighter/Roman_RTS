@@ -38,6 +38,7 @@ export class Town {
     building.finishedAt = null;
     building.maxHealth = this.types[building.type].health ?? 100;
     building.health = building.maxHealth;
+    building.scoutTraining = null;
     building.workers = [];
     building.jobOrder = this.types[building.type].jobs.slice();
     building.jobCounts = {};
@@ -80,7 +81,7 @@ export class Town {
   }
 
   civilians() {
-    return this.unitSystem.units.filter((unit) => unit.team === 'town' && !unit.isKing && !unit.dead);
+    return this.unitSystem.units.filter((unit) => unit.team === 'town' && !unit.isKing && !unit.isScout && !unit.dead);
   }
 
   freeCivilians() {
