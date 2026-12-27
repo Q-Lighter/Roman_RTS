@@ -13,6 +13,7 @@ export class Town {
     this.buildings = buildings;
     this.t = settings.town;
     this.types = settings.buildings.types;
+    this.researchCfg = settings.research;
     this.callbacks = callbacks;
 
     this.time = 0;
@@ -23,6 +24,9 @@ export class Town {
     this.uidCounter = 1;
     this.repairers = [];
     this.raidActive = false;
+    // Update 6: completed research, one active project, and the highest hall tier reached.
+    this.research = { completed: {}, activeId: null, remaining: 0 };
+    this.maxTier = 1;
     // Direct unit control starts on. A finished town hall turns it off for good.
     this.directControl = true;
   }
@@ -36,7 +40,12 @@ export class Town {
     building.builders = 0;
     building.builderCount = 0;
     building.finishedAt = null;
-    building.maxHealth = this.types[building.type].health ?? 100;
+    if (building.type === 'townHall') {
+      const tier = Number.isInteger(building.tier) ? building.tier : 1;
+      building.tier = Math.max(1, Math.min(this.researchCfg.maxTier, tier));
+      this.maxTier = Math.max(this.maxTier, building.tier);
+    }
+    building.maxHealth = this._maxHealthFor(building.type);
     building.health = building.maxHealth;
     building.scoutTraining = null;
     building.workers = [];
@@ -48,8 +57,80 @@ export class Town {
     return building;
   }
 
-  // Town rules checked with the grid check: one hall, hall first, and cost.
-  checkBuild(typeId) {
+  _maxHealthFor(type) {
+    const def = this.types[type];
+    const base = def?.health ?? 100;
+    if ((type === 'fence' || type === 'gate') && this.hasResearch('fencesGates')) {
+      return base * this.researchCfg.effects.fenceGateHealthMultiplier;
+    }
+    return base;
+  }
+
+  _canAfford(cost) {
+    for (const [resource, amount] of Object.entries(cost || {})) {
+      if ((this.resources[resource] || 0) + 1e-6 < amount) return false;
+    }
+    return true;
+  }
+
+  _spend(cost) {
+    for (const [resource, amount] of Object.entries(cost || {})) {
+      this.resources[resource] = Math.max(0, this.resources[resource] - amount);
+    }
+  }
+
+  _costFor(typeId, tier = 1) {
+    if (typeId === 'townHall') {
+      return this.researchCfg.hallBuildCosts[tier] || this.types.townHall.cost;
+    }
+    return this.types[typeId].cost;
+  }
+
+  // Highest tier up to the old tier that the stores can pay for. Falls back to tier 1.
+  hallBuildTier() {
+    const max = this.researchCfg.maxTier;
+    for (let tier = Math.min(this.maxTier, max); tier >= 1; tier--) {
+      if (this._canAfford(this._costFor('townHall', tier))) return tier;
+    }
+    return 1;
+  }
+
+  _researchItem(id) {
+    return this.researchCfg.items.find((item) => item.id === id) || null;
+  }
+
+  hasResearch(id) {
+    return Boolean(this.research.completed[id]);
+  }
+
+  _completedHall() {
+    return this.buildings.find((b) => b.type === 'townHall' && b.completed) || null;
+  }
+
+  _hall() {
+    return this.buildings.find((b) => b.type === 'townHall') || null;
+  }
+
+  hallTier() {
+    const hall = this._completedHall();
+    return hall ? (hall.tier || 1) : 0;
+  }
+
+  // Why a building type is still locked, or null when it can be built.
+  getBuildLock(typeId) {
+    const def = this.types[typeId];
+    if (!def || typeId === 'townHall') return null;
+    const needs = [];
+    if (this.maxTier < (def.tier || 1)) needs.push(`tier ${def.tier}`);
+    if (def.research && !this.hasResearch(def.research)) {
+      const item = this._researchItem(def.research);
+      needs.push(item ? item.name : def.research);
+    }
+    return needs.length ? `Needs ${needs.join(' · ')}` : null;
+  }
+
+  // Town rules checked with the grid check: one hall, hall first, unlocks and cost.
+  checkBuild(typeId, hallTierOverride = null) {
     const def = this.types[typeId];
     if (!def) return { ok: false, reason: 'Unknown building.' };
 
@@ -59,19 +140,150 @@ export class Town {
     if (typeId !== 'townHall' && !this.buildings.some((b) => b.type === 'townHall')) {
       return { ok: false, reason: 'Place the town hall first.' };
     }
-    for (const [resource, amount] of Object.entries(def.cost)) {
-      if (this.resources[resource] + 1e-6 < amount) {
+    const lock = this.getBuildLock(typeId);
+    if (lock) return { ok: false, reason: lock };
+    const tier = typeId === 'townHall'
+      ? (Number.isInteger(hallTierOverride) ? hallTierOverride : this.hallBuildTier())
+      : 1;
+    const cost = this._costFor(typeId, tier);
+    for (const [resource, amount] of Object.entries(cost)) {
+      if ((this.resources[resource] || 0) + 1e-6 < amount) {
         return { ok: false, reason: `Not enough ${resource} (need ${amount}).` };
       }
     }
-    return { ok: true, reason: null };
+    return { ok: true, reason: null, tier };
   }
 
-  payCost(typeId) {
-    const cost = this.types[typeId].cost;
-    for (const [resource, amount] of Object.entries(cost)) {
-      this.resources[resource] = Math.max(0, this.resources[resource] - amount);
+  payCost(typeId, hallTier = null) {
+    const tier = typeId === 'townHall'
+      ? (Number.isInteger(hallTier) ? hallTier : this.hallBuildTier())
+      : 1;
+    this._spend(this._costFor(typeId, tier));
+  }
+
+  // ---------- Research and town hall upgrades ----------
+
+  _applyResearchEffects(id) {
+    if (id !== 'fencesGates') return;
+    for (const b of this.buildings) {
+      if (b.type !== 'fence' && b.type !== 'gate') continue;
+      const oldMax = b.maxHealth;
+      const newMax = this._maxHealthFor(b.type);
+      if (Math.abs(newMax - oldMax) < 1e-6) continue;
+      b.maxHealth = newMax;
+      if (b.completed) b.health = Math.min(newMax, b.health + (newMax - oldMax));
+      else b.health = newMax;
     }
+  }
+
+  _updateResearch(dt) {
+    if (!this.research.activeId) return;
+    this.research.remaining = Math.max(0, this.research.remaining - dt);
+    if (this.research.remaining > 1e-9) return;
+    const id = this.research.activeId;
+    this.research.activeId = null;
+    this.research.remaining = 0;
+    this.research.completed[id] = true;
+    this._applyResearchEffects(id);
+    const item = this._researchItem(id);
+    this.callbacks.notify?.(`Research complete: ${item ? item.name : id}.`, 'info');
+    this.callbacks.onMajorEvent?.('researchDone', id);
+    this.callbacks.onResearchDone?.(id);
+  }
+
+  startResearch(id) {
+    const item = this._researchItem(id);
+    if (!item) return { ok: false, reason: 'Unknown research.' };
+    if (this.hasResearch(id)) return { ok: false, reason: 'Already researched.' };
+    if (item.later) return { ok: false, reason: `${item.name} is coming later.` };
+    if (this.research.activeId) {
+      return { ok: false, reason: 'One research at a time. Finish the current research first.' };
+    }
+    const hall = this._completedHall();
+    if (!hall) return { ok: false, reason: 'Finish the town hall first.' };
+    if ((hall.tier || 1) < item.tier) {
+      return { ok: false, reason: `Needs town hall tier ${item.tier}.` };
+    }
+    if (!this._canAfford(item.cost)) {
+      return { ok: false, reason: `Not enough resources for ${item.name}.` };
+    }
+    this._spend(item.cost);
+    this.research.activeId = id;
+    this.research.remaining = item.seconds;
+    this.callbacks.notify?.(`Research started: ${item.name}.`, 'info');
+    return { ok: true, item };
+  }
+
+  researchCountForTier(tier) {
+    return this.researchCfg.items.filter(
+      (item) => item.tier === tier && this.hasResearch(item.id),
+    ).length;
+  }
+
+  upgradeHall() {
+    const hall = this._completedHall();
+    if (!hall) return { ok: false, reason: 'Finish the town hall first.' };
+    if (hall.tier >= this.researchCfg.maxTier) {
+      return { ok: false, reason: 'The town hall is at the highest tier.' };
+    }
+    const done = this.researchCountForTier(hall.tier);
+    const needed = this.researchCfg.upgradeResearchNeeded;
+    if (done < needed) {
+      return { ok: false, reason: `Needs ${needed} tier ${hall.tier} research items (${done} done).` };
+    }
+    const next = hall.tier + 1;
+    const cost = this.researchCfg.hallUpgradeCosts[next] || {};
+    if (!this._canAfford(cost)) {
+      return { ok: false, reason: `Not enough resources to upgrade to tier ${next}.` };
+    }
+    this._spend(cost);
+    hall.tier = next;
+    if (hall.tier > this.maxTier) this.maxTier = hall.tier;
+    this.callbacks.notify?.(`Town hall upgraded to tier ${hall.tier}.`, 'info');
+    this.callbacks.onMajorEvent?.('hallUpgrade', hall);
+    return { ok: true, tier: hall.tier };
+  }
+
+  giveTestResources() {
+    for (const [resource, amount] of Object.entries(this.t.testGrant)) {
+      const cap = this.jobCaps[resource] ?? Infinity;
+      this.resources[resource] = Math.min(cap, (this.resources[resource] || 0) + amount);
+    }
+  }
+
+  getResearchInfo() {
+    const hall = this._completedHall();
+    const hallTier = hall ? (hall.tier || 1) : 0;
+    const activeId = this.research.activeId;
+    const items = this.researchCfg.items.map((item) => {
+      const completed = this.hasResearch(item.id);
+      const active = activeId === item.id;
+      const later = Boolean(item.later);
+      const locked = !completed && !later && hallTier < item.tier;
+      const affordable = !item.cost || this._canAfford(item.cost);
+      const canStart = !completed && !active && !later && !locked && !activeId && affordable;
+      return { ...item, completed, active, later, locked, affordable, canStart };
+    });
+    const needed = this.researchCfg.upgradeResearchNeeded;
+    const done = hall ? this.researchCountForTier(hall.tier || 1) : 0;
+    const atMax = Boolean(hall) && hall.tier >= this.researchCfg.maxTier;
+    const nextTier = hall ? hall.tier + 1 : null;
+    const cost = hall && !atMax ? (this.researchCfg.hallUpgradeCosts[nextTier] || {}) : null;
+    const affordable = Boolean(cost) && this._canAfford(cost);
+    let reason = '';
+    if (!hall) reason = 'Finish the town hall first.';
+    else if (atMax) reason = 'Highest tier reached.';
+    else if (done < needed) reason = `Needs ${needed} tier ${hall.tier} research items (${done} done).`;
+    else if (!affordable) reason = `Not enough resources for tier ${nextTier}.`;
+    const canUpgrade = Boolean(hall) && !atMax && done >= needed && affordable;
+    return {
+      hallTier,
+      maxTier: this.maxTier,
+      activeId,
+      remaining: Math.max(0, this.research.remaining),
+      items,
+      upgrade: { needed, done, atMax, nextTier, cost, affordable, canUpgrade, reason },
+    };
   }
 
   // ---------- People and housing ----------
@@ -121,7 +333,10 @@ export class Town {
   }
 
   _foodUsePerDay() {
-    return this._peopleCount() * this.t.foodPerPersonPerDay;
+    const base = this._peopleCount() * this.t.foodPerPersonPerDay;
+    return this.hasResearch('foodPreserving')
+      ? base * this.researchCfg.effects.foodPreservingUseMultiplier
+      : base;
   }
 
   _waterUsePerDay() {
@@ -270,21 +485,37 @@ export class Town {
     this.resources.water = Math.max(0, this.resources.water - this._waterUsePerDay() * perDay);
   }
 
+  _workSpeedMultiplier() {
+    let bonus = 0;
+    for (const b of this.buildings) {
+      if (b.type === 'meetingHall' && b.completed) {
+        bonus = Math.max(bonus, this.types.meetingHall.workSpeedBonus || 0);
+      }
+    }
+    return 1 + bonus;
+  }
+
   _applyWork(dt) {
     const perDay = dt / this.t.dayLengthSeconds;
+    const speed = this._workSpeedMultiplier();
 
     for (const alloc of this.allocations.values()) {
       if (alloc.produces) {
-        this.resources[alloc.produces] += alloc.perDay * perDay;
+        let rate = alloc.perDay * speed;
+        if (alloc.jobId === 'farm' && this.hasResearch('cropPlots')) {
+          rate *= this.researchCfg.effects.cropPlotFarmMultiplier;
+        }
+        this.resources[alloc.produces] += rate * perDay;
       }
     }
     for (const resource of Object.keys(this.resources)) {
-      if (this.resources[resource] > this.jobCaps[resource]) {
-        this.resources[resource] = this.jobCaps[resource];
+      const cap = this.jobCaps[resource];
+      if (cap !== undefined && this.resources[resource] > cap) {
+        this.resources[resource] = cap;
       }
     }
 
-    const workPerBuilder = this.t.builders.speed * dt;
+    const workPerBuilder = this.t.builders.speed * dt * speed;
     for (const site of this.buildings) {
       if (site.completed || site.builderCount <= 0) continue;
       site.buildProgress += site.builderCount * workPerBuilder;
@@ -918,7 +1149,7 @@ export class Town {
       const edge = this._repairEdgeDistance(unit, target);
       if (edge <= r.range) {
         if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
-        target.health = Math.min(target.maxHealth, target.health + r.ratePerSecond * dt);
+        target.health = Math.min(target.maxHealth, target.health + r.ratePerSecond * dt * this._workSpeedMultiplier());
         if (target.health >= target.maxHealth - 1e-6) {
           target.health = target.maxHealth;
           unit.repairTarget = null;
@@ -1052,6 +1283,7 @@ export class Town {
     this.time += dt;
 
     this._updateCaps();
+    this._updateResearch(dt);
     this._consume(dt);
     this._syncHomes();
     this._updateRaidBehavior(dt);
@@ -1173,12 +1405,21 @@ export class Town {
     const free = this.freeCivilians();
     const wounded = this.civilians().filter((unit) => unit.wounded).length;
     const militia = this._militia();
+    const revealedResources = {};
+    for (const key of Object.keys(this.resources)) {
+      const revealTier = this.t.resources?.[key]?.revealTier ?? 1;
+      revealedResources[key] = revealTier <= this.maxTier;
+    }
     return {
       time: this.time,
       day: 1 + Math.floor(this.time / this.t.dayLengthSeconds),
       dayProgress: (this.time % this.t.dayLengthSeconds) / this.t.dayLengthSeconds,
       resources: { ...this.resources },
       caps: { ...this.jobCaps },
+      revealedResources,
+      maxTier: this.maxTier,
+      hallTier: this.hallTier(),
+      research: { activeId: this.research.activeId, remaining: Math.max(0, this.research.remaining) },
       foodUsePerDay: this._foodUsePerDay(),
       waterUsePerDay: this._waterUsePerDay(),
       civilians: { total: totalCivilians, free, followers: this.followers().length },
@@ -1230,6 +1471,17 @@ export class Town {
     } else if (def.defense || building.type === 'healer') {
       const prefix = building.type === 'healer' ? 'Basic doctor · ' : '';
       hint = `${prefix}${Math.ceil(health)} / ${maxHealth} health`;
+      if (building.type === 'healer') {
+        const death = this.hasResearch('herbalCare')
+          ? this.researchCfg.effects.herbalDeathChance
+          : this.settings.combat.wounds.deathChanceWithHealer;
+        const noCare = this.settings.combat.wounds.deathChanceNoCare;
+        note = `Basic doctor: wounded people have a ${Math.round(death * 100)}% chance of dying instead of ${Math.round(noCare * 100)}%.`;
+      } else {
+        note = def.note || '';
+      }
+    } else if (building.type === 'meetingHall') {
+      hint = `${healthNote}Work speed +${Math.round((def.workSpeedBonus || 0) * 100)}%.`;
       note = def.note || '';
     } else {
       hint = `${healthNote}${building.workers.length} / ${maxWorkers} workers`;
@@ -1237,7 +1489,9 @@ export class Town {
         const bonus = def.storageBonus;
         note = `Adds storage: +${bonus.wood} wood, +${bonus.food} food, +${bonus.water} water.`;
       } else if (building.type === 'townHall') {
-        note = 'Assign workers or repairers. Call civilians to arms or stand them down.';
+        note = `Tier ${building.tier || 1} of ${this.researchCfg.maxTier}. Open Research for upgrades. Assign workers or repairers. Call civilians to arms or stand them down.`;
+      } else if (def.note) {
+        note = def.note;
       } else {
         note = 'Workers take the top job that needs doing.';
       }
@@ -1253,6 +1507,8 @@ export class Town {
       const free = this.freeCivilians();
       hall = {
         isHall: true,
+        tier: building.tier || 1,
+        maxTier: this.researchCfg.maxTier,
         repairers: this.repairers.length,
         maxRepairers,
         canAddRepairer: building.completed && this.repairers.length < maxRepairers && free > 0,

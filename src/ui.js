@@ -11,8 +11,9 @@ function formatRate(value) {
   return Number(value.toFixed(1)).toString();
 }
 
-function formatCost(def) {
-  return Object.entries(def.cost)
+function formatCost(value) {
+  const cost = value && value.cost ? value.cost : value;
+  return Object.entries(cost || {})
     .map(([resource, amount]) => `${amount} ${resource}`)
     .join(' + ');
 }
@@ -25,6 +26,15 @@ export class UI {
     this.counts = {};
     this.panelMode = 'none';
     this.controlsKey = null;
+
+    this.researchScreen = document.getElementById('research-screen');
+    this.researchOpenBtn = document.getElementById('research-open-btn');
+    this.researchCloseBtn = document.getElementById('research-close-btn');
+    this.researchSummary = document.getElementById('research-summary');
+    this.researchUpgrade = document.getElementById('research-upgrade');
+    this.researchTable = document.getElementById('research-table');
+    this.researchOpen = false;
+    this.researchLastKey = null;
 
     this.noticeEl = document.getElementById('notice');
     this.placementBanner = document.getElementById('placement-banner');
@@ -65,15 +75,9 @@ export class UI {
     this.hud = {
       day: document.getElementById('hud-day'),
       phase: document.getElementById('hud-phase'),
-      wood: document.getElementById('hud-wood'),
-      woodCap: document.getElementById('hud-wood-cap'),
-      woodUse: document.getElementById('hud-wood-use'),
-      food: document.getElementById('hud-food'),
-      foodCap: document.getElementById('hud-food-cap'),
-      foodUse: document.getElementById('hud-food-use'),
-      water: document.getElementById('hud-water'),
-      waterCap: document.getElementById('hud-water-cap'),
-      waterUse: document.getElementById('hud-water-use'),
+      tier: document.getElementById('hud-tier'),
+      researchMini: document.getElementById('hud-research'),
+      resources: {},
       civTotal: document.getElementById('hud-civ-total'),
       civFree: document.getElementById('hud-civ-free'),
       beds: document.getElementById('hud-beds'),
@@ -81,6 +85,15 @@ export class UI {
       militia: document.getElementById('hud-militia'),
       wounded: document.getElementById('hud-wounded'),
     };
+    for (const key of Object.keys(this.settings.town.resources)) {
+      this.hud.resources[key] = {
+        row: document.getElementById(`res-row-${key}`),
+        amount: document.getElementById(`hud-${key}`),
+        cap: document.getElementById(`hud-${key}-cap`),
+        use: document.getElementById(`hud-${key}-use`),
+      };
+    }
+    if (this.hud.researchMini) this.hud.researchMini.hidden = true;
 
     this.buttons = Array.from(document.querySelectorAll('.build-btn'));
     this.buttonsByType = new Map();
@@ -136,7 +149,37 @@ export class UI {
         button.blur();
         if (button.dataset.test === 'attack') this.cb.onStartAttack?.();
         else if (button.dataset.test === 'spawn300') this.cb.onSpawnStress?.();
+        else if (button.dataset.test === 'resources') this.cb.onGiveResources?.();
         else if (button.dataset.test === 'intel') this.cb.onToggleIntel?.();
+      });
+    }
+
+    if (this.researchOpenBtn) {
+      this.researchOpenBtn.addEventListener('click', () => {
+        this.researchOpenBtn.blur();
+        this.openResearch();
+      });
+    }
+    if (this.researchCloseBtn) {
+      this.researchCloseBtn.addEventListener('click', () => {
+        this.researchCloseBtn.blur();
+        this.closeResearch();
+      });
+    }
+    if (this.researchScreen) {
+      this.researchScreen.addEventListener('click', (event) => {
+        if (event.target === this.researchScreen) {
+          this.closeResearch();
+          return;
+        }
+        const button = event.target.closest('button');
+        if (!button || button.disabled) return;
+        button.blur();
+        if (button.dataset.research) {
+          this.cb.onStartResearch?.(button.dataset.research);
+        } else if (button.dataset.action === 'upgrade-hall') {
+          this.cb.onUpgradeHall?.();
+        }
       });
     }
 
@@ -181,12 +224,31 @@ export class UI {
   updateTown(info) {
     setText(this.hud.day, String(info.day));
     if (info.phase) setText(this.hud.phase, info.phase);
-    for (const resource of ['wood', 'food', 'water']) {
-      setText(this.hud[resource], floorAmount(info.resources[resource]));
-      setText(this.hud[`${resource}Cap`], `/ ${floorAmount(info.caps[resource])}`);
+    const shownTier = info.hallTier || info.maxTier || 1;
+    setText(this.hud.tier, String(shownTier));
+    for (const [resource, els] of Object.entries(this.hud.resources)) {
+      if (!els) continue;
+      const value = info.resources[resource] ?? 0;
+      const cap = info.caps[resource] ?? 0;
+      setText(els.amount, floorAmount(value));
+      setText(els.cap, `/ ${floorAmount(cap)}`);
+      if (els.row) {
+        const revealed = info.revealedResources ? Boolean(info.revealedResources[resource]) : (resource === 'wood' || resource === 'food' || resource === 'water');
+        els.row.hidden = !revealed;
+      }
     }
-    setText(this.hud.foodUse, `use ${formatRate(info.foodUsePerDay)} / day`);
-    setText(this.hud.waterUse, `use ${formatRate(info.waterUsePerDay)} / day`);
+    if (this.hud.resources.food?.use) setText(this.hud.resources.food.use, `use ${formatRate(info.foodUsePerDay)} / day`);
+    if (this.hud.resources.water?.use) setText(this.hud.resources.water.use, `use ${formatRate(info.waterUsePerDay)} / day`);
+    if (this.hud.researchMini) {
+      const active = info.research?.activeId
+        ? this.settings.research.items.find((item) => item.id === info.research.activeId) : null;
+      if (active) {
+        setText(this.hud.researchMini, `Researching: ${active.name} · ${Math.ceil(info.research.remaining || 0)}s`);
+        this.hud.researchMini.hidden = false;
+      } else {
+        this.hud.researchMini.hidden = true;
+      }
+    }
     setText(this.hud.civTotal, String(info.civilians.total));
     setText(this.hud.civFree, String(info.civilians.free));
     setText(this.hud.beds, String(info.housing.beds));
@@ -254,22 +316,154 @@ export class UI {
     if (this.gameOverEl) this.gameOverEl.hidden = true;
   }
 
+  // ---------- Research screen ----------
+
+  openResearch() {
+    if (!this.researchScreen) return;
+    this.researchScreen.hidden = false;
+    this.researchOpen = true;
+    this.researchLastKey = null;
+    this.cb.onOpenResearch?.();
+  }
+
+  closeResearch() {
+    if (!this.researchScreen) return;
+    this.researchScreen.hidden = true;
+    this.researchOpen = false;
+    this.researchLastKey = null;
+  }
+
+  isResearchOpen() {
+    return this.researchOpen;
+  }
+
+  updateResearch(info) {
+    if (!this.researchScreen) return;
+    if (!this.researchOpen) {
+      this.researchLastKey = null;
+      return;
+    }
+    const itemState = info.items.map((item) => {
+      const state = item.completed ? 'done' : item.active ? 'active' : item.later ? 'later'
+        : item.locked ? 'locked' : item.canStart ? 'ready' : item.affordable ? 'busy' : 'cost';
+      return `${item.id}:${state}`;
+    }).join(',');
+    const key = [
+      info.hallTier, info.maxTier, info.activeId || '-', Math.ceil(info.remaining || 0),
+      info.upgrade.canUpgrade ? 1 : 0, info.upgrade.reason, itemState,
+    ].join('|');
+    if (key === this.researchLastKey) return;
+    this.researchLastKey = key;
+
+    const activeItem = info.activeId
+      ? info.items.find((item) => item.id === info.activeId) : null;
+    const tierText = info.hallTier ? `Town hall tier ${info.hallTier} of ${this.settings.research.maxTier}` : 'No finished town hall';
+    const activeText = activeItem
+      ? `Researching: ${activeItem.name} · ${Math.ceil(info.remaining || 0)}s`
+      : 'No research in progress.';
+    setText(this.researchSummary, `${tierText} · Highest tier reached ${info.maxTier} · ${activeText}`);
+
+    const up = info.upgrade;
+    let upgradeHtml;
+    if (up.atMax) {
+      upgradeHtml = '<div class="upgrade-copy"><strong>Town hall tier ' + info.hallTier + '</strong><span>Highest tier reached.</span></div><span class="research-tag is-done">All tiers done</span>';
+    } else if (!info.hallTier) {
+      upgradeHtml = `<div class="upgrade-copy"><strong>Upgrade the town hall</strong><span>Finish the town hall first, then research and upgrade it here.</span></div><button type="button" class="research-btn" data-action="upgrade-hall" disabled>Upgrade hall</button>`;
+    } else {
+      const costText = formatCost(up.cost);
+      const reason = up.reason || `Ready to upgrade to tier ${up.nextTier}.`;
+      upgradeHtml = `
+        <div class="upgrade-copy">
+          <strong>Upgrade hall to tier ${up.nextTier}</strong>
+          <span>Tier ${info.hallTier} research: ${up.done} / ${up.needed} done · Cost: ${costText}</span>
+          <span class="upgrade-reason${up.canUpgrade ? ' is-ready' : ''}">${reason}</span>
+        </div>
+        <button type="button" class="research-btn upgrade-btn" data-action="upgrade-hall" ${up.canUpgrade ? '' : 'disabled'} title="${up.canUpgrade ? `Upgrade the town hall to tier ${up.nextTier}` : reason}">Upgrade to tier ${up.nextTier}</button>
+      `;
+    }
+    this.researchUpgrade.innerHTML = upgradeHtml;
+
+    const columns = this.settings.research.columns;
+    const rows = [];
+    for (let tier = 1; tier <= this.settings.research.maxTier; tier++) {
+      const cells = columns.map((column) => {
+        const item = info.items.find((entry) => entry.tier === tier && entry.column === column);
+        if (!item) return '<div class="research-cell is-empty"></div>';
+        let tag = '';
+        let button = '';
+        if (item.completed) {
+          tag = '<span class="research-tag is-done">Done</span>';
+        } else if (item.later) {
+          tag = '<span class="research-tag is-later">Coming later</span>';
+        } else if (item.active) {
+          const total = Math.max(1, item.seconds || 1);
+          const pct = Math.max(0, Math.min(100, (1 - (info.remaining || 0) / total) * 100));
+          tag = `<span class="research-tag is-active">Researching · ${Math.ceil(info.remaining || 0)}s</span>`;
+          button = `<span class="research-bar" aria-hidden="true"><span style="width:${pct.toFixed(1)}%"></span></span>`;
+        } else if (item.locked) {
+          tag = `<span class="research-tag is-locked">Needs hall tier ${item.tier}</span>`;
+        } else if (!item.affordable) {
+          tag = '<span class="research-tag is-cost">Not enough resources</span>';
+        } else if (info.activeId) {
+          tag = '<span class="research-tag is-locked">One research at a time</span>';
+        }
+        if (!item.completed && !item.later && !item.locked && !item.active) {
+          const title = item.canStart ? `Start research: ${item.name}`
+            : info.activeId ? 'Finish the current research first.' : 'Not enough resources.';
+          button = `<button type="button" class="research-btn" data-research="${item.id}" ${item.canStart ? '' : 'disabled'} title="${title}">Research</button>`;
+        }
+        const meta = item.cost
+          ? `Cost: ${formatCost(item.cost)} · ${item.seconds}s`
+          : (item.later ? 'Feature not built yet' : '');
+        return `
+          <div class="research-cell${item.completed ? ' is-done' : ''}${item.later ? ' is-later' : ''}" data-research-cell="${item.id}">
+            <div class="research-cell-head">
+              <strong class="research-name">${item.name}</strong>
+              ${tag}
+            </div>
+            <p class="research-desc">${item.description}</p>
+            <div class="research-foot">
+              <span class="research-meta">${meta}</span>
+              ${button}
+            </div>
+          </div>
+        `;
+      }).join('');
+      rows.push(`
+        <div class="research-row">
+          <div class="research-tier"><span>Tier</span><b>${tier}</b></div>
+          ${cells}
+        </div>
+      `);
+    }
+    const head = `<div class="research-row research-columns"><div class="research-tier"></div>${columns.map((c) => `<div class="research-col-head">${c}</div>`).join('')}</div>`;
+    this.researchTable.innerHTML = head + rows.join('');
+  }
+
   // ---------- Build menu ----------
 
-  updateCounts(counts) {
+  updateCounts(counts, extra = {}) {
     this.counts = counts;
+    const locks = extra.locks || {};
     for (const [type, def] of Object.entries(this.settings.buildings.types)) {
       const count = counts[type] || 0;
       const button = this.buttonsByType.get(type);
       if (!button) continue;
+      const lock = locks[type] || null;
       const unavailable = Boolean(def.unique && count > 0);
-      button.disabled = unavailable;
+      button.disabled = unavailable || Boolean(lock);
+      button.classList.toggle('is-locked', Boolean(lock));
       const note = button.querySelector('.build-note');
       if (note) {
-        const cost = formatCost(def);
+        const costValue = type === 'townHall' && extra.hallCost ? extra.hallCost : def;
+        const cost = formatCost(costValue);
         let text;
-        if (def.unique) text = unavailable ? 'Placed' : `${cost} · one only`;
-        else text = `${cost} · ×${count}`;
+        if (lock) text = lock;
+        else if (def.unique) {
+          if (unavailable) text = 'Placed';
+          else if (type === 'townHall' && extra.hallTier > 1) text = `${cost} · tier ${extra.hallTier}`;
+          else text = `${cost} · one only`;
+        } else text = `${cost} · ×${count}`;
         setText(note, text);
       }
     }

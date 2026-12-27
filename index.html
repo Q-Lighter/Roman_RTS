@@ -18,10 +18,10 @@
         <section class="brand panel" aria-label="About and controls">
           <div class="brand-kicker">
             <span class="kicker">South West Devon</span>
-            <span class="tag">Update 5</span>
+            <span class="tag">Update 6</span>
           </div>
           <h1>First Romans</h1>
-          <p class="brand-copy">Gather, build and grow the town through day and night. Scouts reveal the land, watch the Roman army and light the dark.</p>
+          <p class="brand-copy">Gather, build and grow the town through day and night. Upgrade the town hall, research tier 1 to 3, and keep the tribe alive against the Romans.</p>
           <div class="rule" aria-hidden="true"></div>
           <dl class="controls">
             <div class="control-row">
@@ -50,7 +50,7 @@
             </div>
             <div class="control-row">
               <dt>Town hall</dt>
-              <dd>Repairers, call to arms</dd>
+              <dd>Repairers, call to arms, research</dd>
             </div>
             <div class="control-row">
               <dt>Scout</dt>
@@ -74,6 +74,7 @@
           <div class="test-actions">
             <button type="button" class="test-btn" data-test="attack" title="Start the next Roman attack now">Attack now</button>
             <button type="button" class="test-btn" data-test="spawn300" title="Spawn 300 Roman units for the stress test">Spawn 300 units</button>
+            <button type="button" class="test-btn" data-test="resources" title="Fill the town stores with resources for testing">Give resources</button>
             <button type="button" class="test-btn" data-test="intel" aria-pressed="false" title="Reveal the whole map and show what the Romans know (M)">Show intel</button>
           </div>
           <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
@@ -99,24 +100,59 @@
               <h2>Town</h2>
               <span class="day-badge" title="One day lasts 5 minutes, with a full day and night cycle">Day <b id="hud-day">1</b> · <span id="hud-phase">Dawn</span></span>
             </div>
+            <div class="town-progress">
+              <span class="tier-badge" title="Town hall tier">Town hall tier <b id="hud-tier">1</b></span>
+              <button type="button" id="research-open-btn" class="research-open-btn" title="Open research and town hall upgrades">Research</button>
+            </div>
+            <p id="hud-research" class="research-mini" aria-live="polite" hidden></p>
             <ul class="resources">
-              <li class="resource-row">
+              <li class="resource-row" id="res-row-wood">
                 <span class="ledger-dot dot-wood" aria-hidden="true"></span>
                 <span class="ledger-name">Wood</span>
                 <span class="res-amount"><b id="hud-wood">260</b><small id="hud-wood-cap">/ 500</small></span>
                 <span class="res-use" id="hud-wood-use"></span>
               </li>
-              <li class="resource-row">
+              <li class="resource-row" id="res-row-food">
                 <span class="ledger-dot dot-food" aria-hidden="true"></span>
                 <span class="ledger-name">Food</span>
                 <span class="res-amount"><b id="hud-food">70</b><small id="hud-food-cap">/ 300</small></span>
                 <span class="res-use" id="hud-food-use">use 16.5 / day</span>
               </li>
-              <li class="resource-row">
+              <li class="resource-row" id="res-row-water">
                 <span class="ledger-dot dot-water" aria-hidden="true"></span>
                 <span class="ledger-name">Water</span>
                 <span class="res-amount"><b id="hud-water">80</b><small id="hud-water-cap">/ 300</small></span>
                 <span class="res-use" id="hud-water-use">use 22 / day</span>
+              </li>
+              <li class="resource-row" id="res-row-stone" hidden>
+                <span class="ledger-dot dot-stone" aria-hidden="true"></span>
+                <span class="ledger-name">Stone</span>
+                <span class="res-amount"><b id="hud-stone">0</b><small id="hud-stone-cap">/ 250</small></span>
+                <span class="res-use" id="hud-stone-use"></span>
+              </li>
+              <li class="resource-row" id="res-row-hides" hidden>
+                <span class="ledger-dot dot-hides" aria-hidden="true"></span>
+                <span class="ledger-name">Hides</span>
+                <span class="res-amount"><b id="hud-hides">0</b><small id="hud-hides-cap">/ 150</small></span>
+                <span class="res-use" id="hud-hides-use"></span>
+              </li>
+              <li class="resource-row" id="res-row-dirt" hidden>
+                <span class="ledger-dot dot-dirt" aria-hidden="true"></span>
+                <span class="ledger-name">Dirt</span>
+                <span class="res-amount"><b id="hud-dirt">0</b><small id="hud-dirt-cap">/ 150</small></span>
+                <span class="res-use" id="hud-dirt-use"></span>
+              </li>
+              <li class="resource-row" id="res-row-copper" hidden>
+                <span class="ledger-dot dot-copper" aria-hidden="true"></span>
+                <span class="ledger-name">Copper</span>
+                <span class="res-amount"><b id="hud-copper">0</b><small id="hud-copper-cap">/ 120</small></span>
+                <span class="res-use" id="hud-copper-use"></span>
+              </li>
+              <li class="resource-row" id="res-row-tin" hidden>
+                <span class="ledger-dot dot-tin" aria-hidden="true"></span>
+                <span class="ledger-name">Tin</span>
+                <span class="res-amount"><b id="hud-tin">0</b><small id="hud-tin-cap">/ 120</small></span>
+                <span class="res-use" id="hud-tin-use"></span>
               </li>
             </ul>
             <div class="town-people">
@@ -401,11 +437,93 @@
                   <span class="build-note">26 wood</span>
                 </span>
               </button>
+
+              <button type="button" class="build-btn" data-building="quarry" aria-pressed="false" title="Quarry — needs town hall tier 2 and Stonework">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="3" y="18" width="22" height="8" rx="1" fill="#8f8b82"/>
+                    <rect x="7" y="12" width="7" height="6" rx="0.7" fill="#b5b0a5"/>
+                    <rect x="15" y="14" width="6" height="4" rx="0.6" fill="#a39e94"/>
+                    <rect x="12.5" y="5" width="1.5" height="13" rx="0.5" fill="#6b543b"/>
+                    <rect x="8" y="4.5" width="10" height="2" rx="0.8" transform="rotate(-24 13 6)" fill="#7d7468"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Quarry</span>
+                  <span class="build-note">30 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="herdPens" aria-pressed="false" title="Herd pens and tannery — needs town hall tier 2 and Herding and hides">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="4" y="10" width="2" height="14" rx="0.5" fill="#6b543b"/>
+                    <rect x="22" y="10" width="2" height="14" rx="0.5" fill="#6b543b"/>
+                    <rect x="3.5" y="12" width="21" height="2" rx="0.6" fill="#9a7d5e"/>
+                    <rect x="3.5" y="17" width="21" height="2" rx="0.6" fill="#9a7d5e"/>
+                    <ellipse cx="10" cy="21" rx="4.2" ry="2.8" fill="#e6dfd0"/>
+                    <circle cx="6.8" cy="19.8" r="2" fill="#4b4036"/>
+                    <ellipse cx="19" cy="22" rx="4" ry="2.6" fill="#d8cfbd"/>
+                    <circle cx="22" cy="20.8" r="1.8" fill="#4b4036"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Herd pens &amp; tannery</span>
+                  <span class="build-note">30 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="meetingHall" aria-pressed="false" title="Meeting hall — needs town hall tier 2">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="4" y="13" width="20" height="10" rx="1" fill="#b59c78"/>
+                    <polygon points="3,13.5 14,6 25,13.5" fill="#6d5745"/>
+                    <rect x="12" y="16" width="4" height="7" rx="0.5" fill="#4d3f33"/>
+                    <rect x="7" y="15" width="2.4" height="2.4" rx="0.4" fill="#ffa23d"/>
+                    <rect x="18.5" y="15" width="2.4" height="2.4" rx="0.4" fill="#ffa23d"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Meeting hall</span>
+                  <span class="build-note">45 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="metalMine" aria-pressed="false" title="Copper and tin mine — needs town hall tier 3 and Bronze working">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <polygon points="3,24 7,12 14,6 21,12 25,24" fill="#6f6a62"/>
+                    <rect x="10" y="14" width="8" height="10" rx="2" fill="#2f2c29"/>
+                    <rect x="18.5" y="16" width="4" height="4" rx="0.8" fill="#c8794a"/>
+                    <rect x="21" y="20" width="3.6" height="3.6" rx="0.7" fill="#b8c0c8"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Copper &amp; tin mine</span>
+                  <span class="build-note">40 wood · 20 stone</span>
+                </span>
+              </button>
             </div>
           </div>
         </div>
 
         <div id="selection-box" class="selection-box" hidden></div>
+      </div>
+
+      <div id="research-screen" class="research-screen" role="dialog" aria-modal="true" aria-labelledby="research-title" hidden>
+        <div class="research-card panel">
+          <div class="research-head">
+            <div>
+              <span class="kicker">Town hall</span>
+              <h2 id="research-title">Research and upgrades</h2>
+            </div>
+            <button type="button" id="research-close-btn" class="research-close-btn" aria-label="Close research">Close</button>
+          </div>
+          <p id="research-summary" class="research-summary"></p>
+          <div id="research-upgrade" class="research-upgrade"></div>
+          <div id="research-table" class="research-table"></div>
+          <p class="research-note">One research runs at a time. Upgrading the hall needs resources plus 2 of the current tier's 4 research items. “Coming later” marks features not built yet; every tier still has two researchable items.</p>
+        </div>
       </div>
 
       <div id="main-menu" class="main-menu" role="dialog" aria-modal="true" aria-labelledby="menu-title" hidden>

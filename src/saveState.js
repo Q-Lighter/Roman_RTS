@@ -130,6 +130,8 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     jobOrder: Array.isArray(b.jobOrder) ? b.jobOrder.slice() : [],
     workers: b.workers.map((unit) => unit.id),
     scoutTraining: finite(b.scoutTraining) ? b.scoutTraining : null,
+    // Update 6 town hall tier (absent on other buildings and in old saves).
+    ...(b.type === 'townHall' ? { tier: b.tier || 1 } : {}),
   }));
 
   return {
@@ -141,6 +143,13 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
       directControl: Boolean(town.directControl),
       repairers: town.repairers.map((unit) => unit.id),
       raidActive: Boolean(town.raidActive),
+      // Update 6 fields (optional for saves from earlier updates).
+      maxTier: town.maxTier,
+      research: {
+        completed: { ...town.research.completed },
+        activeId: town.research.activeId,
+        remaining: finite(town.research.remaining) ? town.research.remaining : 0,
+      },
     },
     units,
     unitCounters: {
@@ -184,6 +193,8 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
   town.repairers = [];
   town.raidActive = false;
   town.jobCaps = { ...town.t.baseStorage };
+  town.research = { completed: {}, activeId: null, remaining: 0 };
+  town.maxTier = 1;
   state.gameOver = false;
   state.selection.clear();
   state.selectedBuilding = null;
@@ -207,6 +218,7 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     };
     const building = createPlacedBuilding(sb.type, placement, settings);
     building.group.userData.building = building;
+    if (sb.type === 'townHall') building.tier = integer(sb.tier) ? sb.tier : 1;
     town.registerBuilding(building);
     building.uid = sb.uid;
     building.completed = sb.completed;
@@ -310,12 +322,31 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
   }
 
   town.time = snapshot.town.time;
-  town.resources = { ...snapshot.town.resources };
+  // New resources default to zero so saves from earlier updates keep everything they had.
+  town.resources = { ...town.t.starting, ...snapshot.town.resources };
   town.newcomerTimer = snapshot.town.newcomerTimer;
   town.uidCounter = snapshot.town.uidCounter;
   town.directControl = snapshot.town.directControl;
   town.raidActive = snapshot.town.raidActive;
   town.repairers = snapshot.town.repairers.map((id) => unitsById.get(id)).filter(Boolean);
+  const savedResearch = snapshot.town.research;
+  if (savedResearch && plainObject(savedResearch)) {
+    town.research = {
+      completed: plainObject(savedResearch.completed) ? { ...savedResearch.completed } : {},
+      activeId: typeof savedResearch.activeId === 'string' ? savedResearch.activeId : null,
+      remaining: finite(savedResearch.remaining) && savedResearch.remaining >= 0 ? savedResearch.remaining : 0,
+    };
+    if (!town.research.activeId) town.research.remaining = 0;
+  } else {
+    town.research = { completed: {}, activeId: null, remaining: 0 };
+  }
+  const hallTierMax = state.buildings.reduce(
+    (max, b) => (b.type === 'townHall' ? Math.max(max, b.tier || 1) : max), 1,
+  );
+  const savedMax = integer(snapshot.town.maxTier)
+    ? Math.min(settings.research.maxTier, Math.max(1, snapshot.town.maxTier))
+    : 1;
+  town.maxTier = Math.max(savedMax, hallTierMax);
   town._updateCaps();
 
   unitSystem.nextId = snapshot.unitCounters.nextId;
@@ -389,6 +420,10 @@ function validateBuilding(sb, settings, index) {
   if (!integer(sb.builders) || sb.builders < 0) return `${where}: bad builders`;
   if (!integer(sb.builderCount) || sb.builderCount < 0) return `${where}: bad builderCount`;
   if (!(sb.finishedAt === null || finite(sb.finishedAt))) return `${where}: bad finishedAt`;
+  if (sb.tier !== undefined && sb.tier !== null) {
+    if (sb.type !== 'townHall') return `${where}: tier on a non-hall`;
+    if (!integer(sb.tier) || sb.tier < 1 || sb.tier > settings.research.maxTier) return `${where}: bad tier`;
+  }
   if (typeof sb.completed !== 'boolean') return `${where}: bad completed`;
   if (!Array.isArray(sb.jobOrder) || sb.jobOrder.length !== def.jobs.length) return `${where}: bad jobOrder`;
   const seenJobs = new Set();
@@ -560,6 +595,24 @@ export function validateSnapshot(snapshot, settings) {
   }
   if (!Array.isArray(t.repairers) || t.repairers.length > settings.combat.repair.maxRepairers) {
     return fail('repairers are not valid');
+  }
+  // Update 6 town tier and research are optional so saves from earlier updates still load.
+  if (t.maxTier !== undefined && (!integer(t.maxTier) || t.maxTier < 1 || t.maxTier > settings.research.maxTier)) {
+    return fail('town tier is not valid');
+  }
+  if (t.research !== undefined) {
+    const r = t.research;
+    if (!plainObject(r) || !plainObject(r.completed)) return fail('research is not valid');
+    const researchIds = new Set(settings.research.items.map((item) => item.id));
+    for (const [id, value] of Object.entries(r.completed)) {
+      if (!researchIds.has(id) || value !== true) return fail('research is not valid');
+    }
+    if (!(r.activeId === null || (typeof r.activeId === 'string' && researchIds.has(r.activeId)))) {
+      return fail('active research is not valid');
+    }
+    if (!finite(r.remaining) || r.remaining < 0) return fail('research timer is not valid');
+    if (r.activeId === null && r.remaining > 1e-6) return fail('research timer is not valid');
+    if (r.activeId !== null && r.completed[r.activeId]) return fail('active research is already complete');
   }
 
   const buildingIds = new Set();

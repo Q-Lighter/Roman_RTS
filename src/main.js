@@ -118,6 +118,11 @@ function startGame() {
   town = new Town(SETTINGS, terrain, unitSystem, nav, state.buildings, {
     notify: (message, tone) => ui.notify(message, tone),
     onMajorEvent: (kind) => handleMajorEvent(kind),
+    onResearchDone: () => {
+      if (!ui) return;
+      refreshBuildCounts();
+      ui.updateResearch(town.getResearchInfo());
+    },
   });
   combat = new CombatSystem(scene, terrain, SETTINGS, unitSystem, town, nav, {
     removeBuilding: (building) => removeBuilding(building),
@@ -229,6 +234,36 @@ function startGame() {
     onSpawnStress: () => {
       const result = combat.spawnStressTest();
       if (!result.ok) ui.notify(result.reason, 'info');
+    },
+    onGiveResources: () => {
+      town.giveTestResources();
+      ui.notify('Test resources added to the stores.', 'info');
+      ui.updateTown({ ...town.getSummary(), phase: dayNightInfo?.phase || dayNight.phaseLabel(town.time) });
+      refreshBuildCounts();
+    },
+    onOpenResearch: () => {
+      ui.updateResearch(town.getResearchInfo());
+    },
+    onStartResearch: (id) => {
+      const result = town.startResearch(id);
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      ui.updateResearch(town.getResearchInfo());
+      refreshBuildCounts();
+      syncSelection();
+    },
+    onUpgradeHall: () => {
+      const result = town.upgradeHall();
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      handleMajorEvent('hallUpgrade');
+      ui.updateResearch(town.getResearchInfo());
+      refreshBuildCounts();
+      syncSelection();
     },
     onRestart: () => handleRestart(),
     onTogglePause: () => setPaused(!timePaused),
@@ -415,6 +450,7 @@ function startGame() {
 
   function handleGameOver(reason) {
     state.gameOver = true;
+    ui.closeResearch();
     cancelDrag();
     if (state.buildMode) cancelBuildMode();
     state.selection.clear();
@@ -514,6 +550,22 @@ function startGame() {
 
   // ---------- Building placement ----------
 
+  function buildCountExtra() {
+    const locks = {};
+    for (const type of Object.keys(SETTINGS.buildings.types)) {
+      const lock = town.getBuildLock(type);
+      if (lock) locks[type] = lock;
+    }
+    const hallTier = town.hallBuildTier();
+    const hallCost = town._hall() ? null : town._costFor('townHall', hallTier);
+    return { locks, hallTier, hallCost };
+  }
+
+  function refreshBuildCounts() {
+    if (!ui) return;
+    ui.updateCounts(state.counts, buildCountExtra());
+  }
+
   function refreshPreview() {
     if (!state.buildMode) return;
     const pointer = input.pointer;
@@ -544,6 +596,11 @@ function startGame() {
     }
     if (def.unique && state.counts[type] > 0) {
       ui.notify(`Only one ${def.label.toLowerCase()} is allowed.`, 'info');
+      return;
+    }
+    const lock = town.getBuildLock(type);
+    if (lock) {
+      ui.notify(`${lock}.`, 'info');
       return;
     }
 
@@ -581,7 +638,10 @@ function startGame() {
       return;
     }
 
-    const result = preview.update(hit.x, hit.z, state.buildings, town.checkBuild(type), state.buildRotation);
+    const hallTier = type === 'townHall' ? town.hallBuildTier() : null;
+    const result = preview.update(
+      hit.x, hit.z, state.buildings, town.checkBuild(type, hallTier), state.buildRotation,
+    );
     state.previewResult = result;
     if (!result.ok) {
       ui.notify(`Can't build there: ${result.reason}`, 'error');
@@ -590,21 +650,24 @@ function startGame() {
 
     const building = createPlacedBuilding(type, result, SETTINGS);
     building.group.userData.building = building;
+    if (type === 'townHall') building.tier = hallTier || 1;
     town.registerBuilding(building);
-    town.payCost(type);
+    town.payCost(type, hallTier);
     scene.add(building.group);
     state.counts[type] += 1;
 
     nav.setBuildings(state.buildings);
     unitSystem.onBuildingsChanged(state.buildings, nav);
-    ui.updateCounts(state.counts);
+    refreshBuildCounts();
 
     state.selectedBuilding = building;
     state.selection.clear();
     syncSelection();
 
     const message = type === 'townHall'
-      ? 'Town hall site placed. Add workers to build it.'
+      ? (building.tier > 1
+        ? `Town hall tier ${building.tier} site placed. Add workers to build it.`
+        : 'Town hall site placed. Add workers to build it.')
       : `${def.label} site placed. It needs builders.`;
     ui.notify(message, 'info');
 
@@ -624,7 +687,7 @@ function startGame() {
     scouting.onBuildingRemoved(building);
     nav.setBuildings(state.buildings);
     unitSystem.onBuildingsChanged(state.buildings, nav);
-    ui.updateCounts(state.counts);
+    refreshBuildCounts();
     syncSelection();
     return true;
   }
@@ -735,6 +798,10 @@ function startGame() {
       ) {
         resumeGame();
       }
+      return;
+    }
+    if (ui.isResearchOpen()) {
+      if (event.code === SETTINGS.controls.cancelKey) ui.closeResearch();
       return;
     }
     if (state.gameOver) return;
@@ -1022,8 +1089,9 @@ function startGame() {
     lastSeenDay = currentDay();
     wasDirectControl = town.directControl;
     saveMenu.hide();
+    ui.closeResearch();
     toggleIntelTest(false);
-    ui.updateCounts(state.counts);
+    refreshBuildCounts();
     ui.setBuildMode(null);
     syncSelection();
     updateTimeUi();
@@ -1031,6 +1099,7 @@ function startGame() {
     dayNightInfo = dayNight.apply(lights, town.time);
     fog.update(0, town.time, dayNightInfo.phase, town, unitSystem, true);
     ui.updateTown({ ...town.getSummary(), phase: dayNightInfo.phase });
+    ui.updateResearch(town.getResearchInfo());
     ui.updateCombat(combat.getStatus());
     refreshPanel();
   }
@@ -1114,6 +1183,7 @@ function startGame() {
     }
     if (!sessionStarted) return;
     if (!menuOpen) saveNow('menu');
+    ui.closeResearch();
     menuOpen = true;
     cancelDrag();
     if (state.buildMode) cancelBuildMode();
@@ -1270,9 +1340,10 @@ function startGame() {
   }
   window.addEventListener('resize', onResize);
 
-  ui.updateCounts(state.counts);
+  refreshBuildCounts();
   ui.setBuildMode(null);
   ui.updateTown({ ...town.getSummary(), phase: dayNight.phaseLabel(town.time) });
+  ui.updateResearch(town.getResearchInfo());
   ui.updateCombat(combat.getStatus());
   ui.updateTestInfo({ fps: 0, units: unitSystem.units.length });
   ui.updateTime({ paused: timePaused, speed: gameSpeed });
@@ -1330,6 +1401,7 @@ function startGame() {
     }
     if (intelTestOn) ui.updateIntel({ active: true, text: scouting.readoutText() });
     ui.updateTown({ ...town.getSummary(), phase: dayNightInfo.phase });
+    ui.updateResearch(town.getResearchInfo());
     ui.updateCombat(combat.getStatus());
     ui.updateTestInfo({ fps, units: unitSystem.units.length });
     refreshPanel();
@@ -1345,7 +1417,9 @@ function startGame() {
     window.__rts = {
       state, unitSystem, town, combat, nav, terrain, cameraRig, preview, buildGrid, input,
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
-      fog, scouting, toggleIntelTest,
+      fog,       scouting, toggleIntelTest,
+      openResearch: () => ui.openResearch(),
+      closeResearch: () => ui.closeResearch(),
       orderScoutLook: (x, z) => scouting.orderLook(selectedScouts(), x, z),
       getFps: () => fps,
       dayNight, lights, saveMenu, saveNow,

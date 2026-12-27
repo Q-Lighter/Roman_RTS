@@ -98,10 +98,14 @@ export class CombatSystem {
     return this.town.buildings.some((building) => building.type === 'healer' && building.completed);
   }
 
-  // A wounded townsperson dies 50% of the time without care, 30% with a healer's hut.
+  // A wounded townsperson dies 50% of the time without care, 30% with a healer's hut,
+  // or 20% with a healer's hut and Herbal care research.
   deathChanceFor(unitOrTeam) {
     const team = typeof unitOrTeam === 'string' ? unitOrTeam : unitOrTeam.team;
-    if (team === 'town' && this.careAvailable()) return this.c.wounds.deathChanceWithHealer;
+    if (team === 'town' && this.careAvailable()) {
+      if (this.town.hasResearch?.('herbalCare')) return this.settings.research.effects.herbalDeathChance;
+      return this.c.wounds.deathChanceWithHealer;
+    }
     return this.c.wounds.deathChanceNoCare;
   }
 
@@ -835,7 +839,10 @@ export class CombatSystem {
       unit.facing = Math.atan2(target.x - unit.x, target.z - unit.z);
       if (unit.attackTimer > 0) continue;
       unit.attackTimer = m.attackInterval * (0.85 + Math.random() * 0.3);
-      const damage = unit.weapon === 'spears' ? m.spearDamage : m.toolDamage;
+      let damage = unit.weapon === 'spears' ? m.spearDamage : m.toolDamage;
+      if (unit.weapon === 'spears' && this.town.hasResearch?.('sharpenedSpears')) {
+        damage *= this.settings.research.effects.sharpenedSpearDamageMultiplier;
+      }
       this.damageUnit(target, damage, unit);
       if (target.dead || target.wounded) {
         unit.militiaTargetId = null;
