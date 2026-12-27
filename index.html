@@ -21,7 +21,7 @@
             <span class="tag">Update 6</span>
           </div>
           <h1>First Romans</h1>
-          <p class="brand-copy">Gather, build and grow the town through day and night. Upgrade the town hall, research tier 1 to 3, and keep the tribe alive against the Romans.</p>
+          <p class="brand-copy">Gather, build and grow the town through day and night. Upgrade the town hall, research tier 1 to 3, train soldiers and raise defences to keep the tribe alive against the Romans.</p>
           <div class="rule" aria-hidden="true"></div>
           <dl class="controls">
             <div class="control-row">
@@ -55,6 +55,10 @@
             <div class="control-row">
               <dt>Scout</dt>
               <dd>Click ground to look <span class="or">/</span> <kbd>M</kbd> shows intel</dd>
+            </div>
+            <div class="control-row">
+              <dt>Soldier</dt>
+              <dd>Right-click ground to move <span class="or">/</span> Roman to attack</dd>
             </div>
             <div class="control-row">
               <dt><kbd>1</kbd>–<kbd>0</kbd><kbd>R</kbd><kbd>Esc</kbd></dt>
@@ -154,6 +158,12 @@
                 <span class="res-amount"><b id="hud-tin">0</b><small id="hud-tin-cap">/ 120</small></span>
                 <span class="res-use" id="hud-tin-use"></span>
               </li>
+              <li class="resource-row" id="res-row-bronze" hidden>
+                <span class="ledger-dot dot-bronze" aria-hidden="true"></span>
+                <span class="ledger-name">Bronze</span>
+                <span class="res-amount"><b id="hud-bronze">0</b><small id="hud-bronze-cap">/ 120</small></span>
+                <span class="res-use" id="hud-bronze-use"></span>
+              </li>
             </ul>
             <div class="town-people">
               <div class="people-row">
@@ -166,7 +176,11 @@
               </div>
               <div class="people-row">
                 <span class="people-label">Defence</span>
-                <span class="people-value"><b id="hud-militia">0</b> militia · <b id="hud-wounded">0</b> wounded</span>
+                <span class="people-value"><b id="hud-militia">0</b> militia · <b id="hud-soldiers">0</b> soldiers</span>
+              </div>
+              <div class="people-row">
+                <span class="people-label">Wounded</span>
+                <span class="people-value"><b id="hud-wounded">0</b> wounded</span>
               </div>
             </div>
           </section>
@@ -188,6 +202,10 @@
                 <button type="button" class="follow-btn scout-btn scout-recall" data-action="recall" title="Send the selected scouts home">Recall</button>
               </div>
               <p id="scout-status" class="scout-status" aria-live="polite">Scout idle.</p>
+            </div>
+            <div id="soldier-controls" class="soldier-controls" hidden>
+              <button type="button" class="follow-btn soldier-return-btn" data-action="return-soldiers" title="Send the selected soldiers to the training camp">Return to civilian work (1 day)</button>
+              <p id="soldier-status" class="soldier-status" aria-live="polite"></p>
             </div>
             <div id="building-controls" class="building-controls" hidden></div>
           </section>
@@ -503,6 +521,154 @@
                   <span class="build-note">40 wood · 20 stone</span>
                 </span>
               </button>
+
+              <button type="button" class="build-btn" data-building="trainingCamp" aria-pressed="false" title="Training camp — needs town hall tier 2 and Slings, basic soldiers">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="3" y="20" width="22" height="5" rx="1" fill="#7d7468"/>
+                    <rect x="5" y="12" width="11" height="8" rx="0.8" fill="#a08a66"/>
+                    <polygon points="4,12.5 10.5,6 17,12.5" fill="#5f4d3d"/>
+                    <rect x="8" y="15" width="3" height="5" rx="0.4" fill="#4d3f33"/>
+                    <rect x="19" y="11" width="2" height="9" fill="#6b543b"/>
+                    <rect x="18" y="13" width="4.5" height="2" fill="#c19a66"/>
+                    <rect x="19.4" y="8" width="2.2" height="3" fill="#b29b79"/>
+                    <rect x="18.4" y="15" width="4.4" height="1.2" fill="#a84338"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Training camp</span>
+                  <span class="build-note">45 wood · 20 food</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="bronzeSmith" aria-pressed="false" title="Bronze smith and armoury — needs town hall tier 3 and Bronze working">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="4" y="20" width="20" height="5" rx="1" fill="#8c8274"/>
+                    <rect x="6" y="12" width="13" height="8" rx="0.8" fill="#7d7468"/>
+                    <polygon points="4.5,12.5 12.5,6 20.5,12.5" fill="#5f5a54"/>
+                    <rect x="9" y="15" width="5" height="5" rx="0.6" fill="#2f2c29"/>
+                    <polygon points="9.8,19.5 11.5,14.5 13.2,19.5" fill="#ff8c3a"/>
+                    <rect x="20.5" y="15" width="4.5" height="4" rx="0.6" fill="#c8794a"/>
+                    <rect x="21.2" y="11" width="3" height="3" rx="0.5" fill="#d4a24c"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Bronze smith</span>
+                  <span class="build-note">40 wood · 30 stone</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="stakes" aria-pressed="false" title="Sharpened stakes — blocks and wounds Romans">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="3" y="22" width="22" height="2.5" rx="1" fill="#7d6448"/>
+                    <polygon points="6,22 8.2,8 10.4,22" fill="#9a7d5e"/>
+                    <polygon points="11.8,22 14,6 16.2,22" fill="#8a6c4a"/>
+                    <polygon points="17.6,22 19.8,8 22,22" fill="#9a7d5e"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Sharpened stakes</span>
+                  <span class="build-note">4 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="ditchBank" aria-pressed="false" title="Ditch and bank — needs town hall tier 2; digging gives 20 dirt">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="3" y="21" width="22" height="4" rx="1" fill="#6b5a44"/>
+                    <polygon points="4,21 8,14 12,21" fill="#7a6850"/>
+                    <polygon points="11,21 14,17 17,21" fill="#3b3026"/>
+                    <polygon points="16,21 20,14 24,21" fill="#7a6850"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Ditch and bank</span>
+                  <span class="build-note">Free · gives 20 dirt</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="spikePits" aria-pressed="false" title="Spike pits — needs town hall tier 2; hurts Romans">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="4" y="18" width="20" height="7" rx="1.5" fill="#4b4036"/>
+                    <polygon points="7,20 8.8,9 10.6,20" fill="#9a7d5e"/>
+                    <polygon points="12.6,20 14.4,7 16.2,20" fill="#8a6c4a"/>
+                    <polygon points="18.2,20 20,9 21.8,20" fill="#9a7d5e"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Spike pits</span>
+                  <span class="build-note">5 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="dryStoneWall" aria-pressed="false" title="Dry stone wall — needs town hall tier 2 and Stonework; Romans need ladders to climb it">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="3" y="17" width="10" height="5" rx="1" fill="#8f8b82"/>
+                    <rect x="14" y="17" width="11" height="5" rx="1" fill="#9b978e"/>
+                    <rect x="6" y="11" width="10" height="5" rx="1" fill="#a7a298"/>
+                    <rect x="17" y="11" width="6" height="5" rx="1" fill="#8f8b82"/>
+                    <rect x="9" y="6" width="10" height="5" rx="1" fill="#9b978e"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Dry stone wall</span>
+                  <span class="build-note">8 stone</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="watchtower" aria-pressed="false" title="Watchtower — needs town hall tier 3 and Earth dam, watchtower">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="8" y="11" width="2" height="13" fill="#6b543b"/>
+                    <rect x="18" y="11" width="2" height="13" fill="#6b543b"/>
+                    <rect x="7" y="10" width="14" height="3" rx="0.8" fill="#9a7d5e"/>
+                    <polygon points="14,3 22,10 6,10" fill="#5f4d3d"/>
+                    <rect x="11" y="12" width="6" height="1.2" fill="#7d6448"/>
+                    <polygon points="17,12 20,9 21,12" fill="#ffa23d"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Watchtower</span>
+                  <span class="build-note">20 wood · 15 stone</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="timberPalisade" aria-pressed="false" title="Timber palisade — needs town hall tier 3">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="4" y="10" width="3.4" height="15" rx="1" fill="#7d6448"/>
+                    <rect x="8.4" y="8" width="3.4" height="17" rx="1" fill="#8a6c4a"/>
+                    <rect x="12.8" y="9" width="3.4" height="16" rx="1" fill="#7d6448"/>
+                    <rect x="17.2" y="8" width="3.4" height="17" rx="1" fill="#8a6c4a"/>
+                    <rect x="21.6" y="10" width="3.4" height="15" rx="1" fill="#7d6448"/>
+                    <polygon points="20.2,10 22.4,5 24.6,10" fill="#9a7d5e"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Timber palisade</span>
+                  <span class="build-note">10 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="warningHornPost" aria-pressed="false" title="Warning horn post — needs town hall tier 3; warns 25 seconds earlier before each attack">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="8" y="8" width="2.2" height="17" fill="#6b543b"/>
+                    <rect x="6" y="22" width="9" height="3" rx="1" fill="#7d7468"/>
+                    <polygon points="4,11 23,8 23,16 4,13" fill="#c9a25c"/>
+                    <polygon points="19,8 24,6 24,18 19,16" fill="#b08a45"/>
+                    <polygon points="11,6 14,2 17,6" fill="#5f4d3d"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Warning horn post</span>
+                  <span class="build-note">10 wood</span>
+                </span>
+              </button>
             </div>
           </div>
         </div>
@@ -522,7 +688,7 @@
           <p id="research-summary" class="research-summary"></p>
           <div id="research-upgrade" class="research-upgrade"></div>
           <div id="research-table" class="research-table"></div>
-          <p class="research-note">One research runs at a time. Upgrading the hall needs resources plus 2 of the current tier's 4 research items. “Coming later” marks features not built yet; every tier still has two researchable items.</p>
+          <p class="research-note">One research runs at a time. Upgrading the hall needs resources plus 2 of the current tier's 4 research items. “Coming later” marks the few features not built yet; every tier still has at least two researchable items.</p>
         </div>
       </div>
 

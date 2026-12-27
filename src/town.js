@@ -14,6 +14,7 @@ export class Town {
     this.t = settings.town;
     this.types = settings.buildings.types;
     this.researchCfg = settings.research;
+    this.soldiersCfg = settings.combat.soldiers;
     this.callbacks = callbacks;
 
     this.time = 0;
@@ -48,6 +49,8 @@ export class Town {
     building.maxHealth = this._maxHealthFor(building.type);
     building.health = building.maxHealth;
     building.scoutTraining = null;
+    building.burning = false;
+    building.burnRemaining = 0;
     building.workers = [];
     building.jobOrder = this.types[building.type].jobs.slice();
     building.jobCounts = {};
@@ -286,6 +289,378 @@ export class Town {
     };
   }
 
+  // ---------- Soldiers: training camp, direct command support and returning to work ----------
+
+  hasCompletedBronzeSmith() {
+    return this.buildings.some((b) => b.type === 'bronzeSmith' && b.completed && b.health > 0);
+  }
+
+  soldierDamageBonus() {
+    let bonus = 0;
+    for (const b of this.buildings) {
+      if (b.type === 'bronzeSmith' && b.completed && b.health > 0) {
+        bonus = Math.max(bonus, this.types.bronzeSmith.soldierGearBonus || 0);
+      }
+    }
+    return bonus;
+  }
+
+  hornExtraWarningSeconds() {
+    let extra = 0;
+    for (const b of this.buildings) {
+      if (b.type === 'warningHornPost' && b.completed && b.health > 0) {
+        extra = Math.max(extra, this.types.warningHornPost.hornExtraWarningSeconds || 0);
+      }
+    }
+    return extra;
+  }
+
+  _trainingCandidate() {
+    return this.civilians().find((candidate) =>
+      candidate.employer === null && !candidate.following && !candidate.repairer &&
+      !candidate.militia && !candidate.wounded && !candidate.hiding && !candidate.inTraining,
+    ) || null;
+  }
+
+  _trainingCampFor(unit) {
+    return this.buildings.find((b) => b.uid === unit.trainingCampUid) || null;
+  }
+
+  _goToCampSpot(unit, camp, mode) {
+    const w = this.t.worker;
+    const key = `camp:${mode}:${camp.uid}:${unit.id}`;
+    if (unit.workKey === key && unit.workSpot) {
+      const d = Math.hypot(unit.x - unit.workSpot.x, unit.z - unit.workSpot.z);
+      if (d <= 0.6 || (d <= w.returnThreshold && !unit.goal && !unit.path)) {
+        if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+        return true;
+      }
+      if (!unit.goal && !unit.path) {
+        this.unitSystem.moveToPoint(unit, unit.workSpot.x, unit.workSpot.z, this.nav);
+      }
+      return false;
+    }
+
+    const baseRadius = Math.max(camp.width, camp.depth) / 2 + w.perimeterOffset;
+    const start = (unit.id * 2.399 + (mode === 'return' ? 1.3 : 0)) % TWO_PI;
+    for (let ring = 0; ring < w.maxRings; ring++) {
+      const radius = baseRadius + ring * w.ringStep;
+      for (let k = 0; k < w.angles; k++) {
+        const angle = (start + (k / w.angles) * TWO_PI + ring * 0.37) % TWO_PI;
+        const x = camp.x + Math.cos(angle) * radius;
+        const z = camp.z + Math.sin(angle) * radius;
+        if (this.nav.blockReasonAt(x, z) !== null) continue;
+        if (this.unitSystem.moveToPoint(unit, x, z, this.nav)) {
+          unit.workKey = key;
+          unit.workSpot = { x, z };
+          return false;
+        }
+      }
+    }
+    return false;
+  }
+
+  _promoteToSoldier(unit, typeId) {
+    const type = this.soldiersCfg.types[typeId];
+    if (!type) return false;
+    unit.soldierType = typeId;
+    unit.weapon = null;
+    unit.militia = false;
+    unit.militiaReturnEmployer = null;
+    unit.militiaTargetId = null;
+    unit.militiaChaseKey = null;
+    unit.chaseGoal = null;
+    unit.hiding = false;
+    unit.hideGoal = null;
+    unit.repairer = false;
+    unit.repairTarget = null;
+    unit.repairPathFor = 0;
+    unit.following = false;
+    unit.followReturnEmployer = null;
+    unit.employer = null;
+    unit.maxHealth = type.health;
+    unit.health = unit.maxHealth;
+    unit.speed = type.speed;
+    unit.damage = type.damage;
+    unit.soldierTargetId = null;
+    unit.soldierChaseKey = null;
+    unit.soldierGoal = null;
+    unit.returningToWork = false;
+    unit.returningAt = null;
+    unit.returnCampUid = 0;
+    unit.inTraining = false;
+    unit.trainingCampUid = 0;
+    unit.trainingRemaining = 0;
+    unit.trainingType = null;
+    unit.workKey = null;
+    unit.workSpot = null;
+    unit.wanderPause = null;
+    this.unitSystem.stopUnit(unit);
+    this.unitSystem.setFollowing(unit, false);
+    this.unitSystem.setWeapon(unit, null);
+    this.unitSystem.setSoldier(unit, typeId);
+    return true;
+  }
+
+  _returnToCivilian(unit) {
+    const civilianHealth = this.settings.combat.health.civilian;
+    unit.soldierType = null;
+    unit.returningToWork = false;
+    unit.returningAt = null;
+    unit.returnCampUid = 0;
+    unit.soldierTargetId = null;
+    unit.soldierChaseKey = null;
+    unit.soldierGoal = null;
+    unit.workKey = null;
+    unit.workSpot = null;
+    unit.speed = this.settings.units.moveSpeed;
+    unit.maxHealth = civilianHealth;
+    unit.health = Math.min(unit.health > 0 ? unit.health : civilianHealth, civilianHealth);
+    unit.damage = 0;
+    unit.wanderPause = null;
+    this.unitSystem.stopUnit(unit);
+    this.unitSystem.setSoldier(unit, null);
+    this.callbacks.notify?.(`${unit.name} has returned to civilian work.`, 'info');
+  }
+
+  trainSoldier(building, typeId) {
+    const type = this.soldiersCfg.types[typeId];
+    if (!type) return { ok: false, reason: 'Unknown soldier type.' };
+    if (!building || building.type !== 'trainingCamp') {
+      return { ok: false, reason: 'Not a training camp.' };
+    }
+    if (!building.completed) return { ok: false, reason: 'Finish the training camp first.' };
+    if (this.maxTier < type.tier) return { ok: false, reason: `Needs town hall tier ${type.tier}.` };
+    if (!this.hasResearch(type.research)) {
+      const item = this._researchItem(type.research);
+      return { ok: false, reason: `Needs research: ${item ? item.name : type.research}.` };
+    }
+    if (type.needsBronzeSmith && !this.hasCompletedBronzeSmith()) {
+      return { ok: false, reason: 'Needs a finished bronze smith and armoury.' };
+    }
+    if (this.unitSystem.units.some((u) =>
+      u.inTraining && u.trainingCampUid === building.uid && !u.dead)) {
+      return { ok: false, reason: 'A soldier is already training here.' };
+    }
+    if (!this._canAfford(type.cost)) {
+      return { ok: false, reason: `Not enough resources to train a ${type.label.toLowerCase()}.` };
+    }
+    const unit = this._trainingCandidate();
+    if (!unit) return { ok: false, reason: 'No free civilian to train.' };
+    this._spend(type.cost);
+    unit.hiding = false;
+    unit.hideGoal = null;
+    unit.inTraining = true;
+    unit.trainingCampUid = building.uid;
+    unit.trainingType = typeId;
+    unit.trainingRemaining = type.trainSeconds;
+    unit.workKey = null;
+    unit.workSpot = null;
+    unit.wanderPause = null;
+    this.unitSystem.stopUnit(unit);
+    this.callbacks.notify?.(`${unit.name} starts training as a ${type.label.toLowerCase()}.`, 'info');
+    return { ok: true, unit, type };
+  }
+
+  cancelReturning(units) {
+    for (const unit of units || []) {
+      if (!unit) continue;
+      unit.returningToWork = false;
+      unit.returningAt = null;
+      unit.returnCampUid = 0;
+      unit.workKey = null;
+      unit.workSpot = null;
+    }
+  }
+
+  // Sends selected soldiers back to a finished training camp. After a day there they become civilians again.
+  orderReturnToWork(units) {
+    const list = (units || []).filter((unit) => unit && unit.soldierType && !unit.dead);
+    if (list.length === 0) return { ok: false, reason: 'Select a soldier first.', count: 0 };
+    const camps = this.buildings.filter((b) =>
+      b.type === 'trainingCamp' && b.completed && b.health > 0);
+    if (camps.length === 0) {
+      return { ok: false, reason: 'Build a finished training camp first.', count: 0 };
+    }
+    let changed = 0;
+    for (const unit of list) {
+      let camp = camps[0];
+      let best = Infinity;
+      for (const candidate of camps) {
+        const d = Math.hypot(candidate.x - unit.x, candidate.z - unit.z);
+        if (d < best) {
+          best = d;
+          camp = candidate;
+        }
+      }
+      if (unit.returningToWork && unit.returnCampUid === camp.uid) continue;
+      unit.returningToWork = true;
+      unit.returnCampUid = camp.uid;
+      unit.returningAt = null;
+      unit.soldierTargetId = null;
+      unit.soldierChaseKey = null;
+      unit.soldierGoal = null;
+      unit.workKey = null;
+      unit.workSpot = null;
+      this.unitSystem.stopUnit(unit);
+      changed++;
+    }
+    return { ok: true, count: list.length, changed, daySeconds: this.t.dayLengthSeconds };
+  }
+
+  _updateSoldiers(dt) {
+    for (const unit of this._townUnits()) {
+      if (!unit.soldierType && !unit.inTraining) continue;
+      if (unit.wounded) continue;
+
+      if (unit.inTraining) {
+        const camp = this._trainingCampFor(unit);
+        if (!camp || camp.type !== 'trainingCamp' || !camp.completed || camp.health <= 0) {
+          const name = unit.name;
+          unit.inTraining = false;
+          unit.trainingCampUid = 0;
+          unit.trainingRemaining = 0;
+          unit.trainingType = null;
+          unit.workKey = null;
+          unit.workSpot = null;
+          this.unitSystem.stopUnit(unit);
+          this.callbacks.notify?.(`Training for ${name} was interrupted.`, 'info');
+          continue;
+        }
+        this._goToCampSpot(unit, camp, 'train');
+        unit.trainingRemaining = Math.max(0, unit.trainingRemaining - dt);
+        if (unit.trainingRemaining > 0) continue;
+        const type = this.soldiersCfg.types[unit.trainingType];
+        if (!type) {
+          unit.inTraining = false;
+          unit.trainingCampUid = 0;
+          unit.trainingType = null;
+          unit.workKey = null;
+          unit.workSpot = null;
+          continue;
+        }
+        this._promoteToSoldier(unit, type.id);
+        this.callbacks.notify?.(`${unit.name} is now a ${type.label.toLowerCase()}.`, 'info');
+        continue;
+      }
+
+      if (!unit.returningToWork) continue;
+      const camp = this.buildings.find((b) => b.uid === unit.returnCampUid);
+      if (!camp || camp.type !== 'trainingCamp' || !camp.completed || camp.health <= 0) {
+        this.cancelReturning([unit]);
+        this.callbacks.notify?.(`${unit.name} could not return to work: no training camp.`, 'info');
+        continue;
+      }
+      if (unit.returningAt !== null) {
+        if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+        if (this.time >= unit.returningAt) this._returnToCivilian(unit);
+        continue;
+      }
+      const arrived = this._goToCampSpot(unit, camp, 'return');
+      if (arrived) {
+        unit.returningAt = this.time + this.t.dayLengthSeconds;
+        this.callbacks.notify?.(`${unit.name} will return to civilian work in a day.`, 'info');
+      }
+    }
+  }
+
+  getTrainingCampInfo(building) {
+    if (!building || building.type !== 'trainingCamp') return null;
+    const trainee = this.unitSystem.units.find((u) =>
+      u.inTraining && u.trainingCampUid === building.uid && !u.dead) || null;
+    const hasSmith = this.hasCompletedBronzeSmith();
+    const free = this._trainingCandidate();
+    const options = Object.values(this.soldiersCfg.types).map((type) => {
+      const research = this._researchItem(type.research);
+      const unlocked = this.hasResearch(type.research);
+      const needsSmith = Boolean(type.needsBronzeSmith) && !hasSmith;
+      const affordable = this._canAfford(type.cost);
+      let reason = '';
+      if (!building.completed) reason = 'Finish the training camp first.';
+      else if (!unlocked) reason = `Needs research: ${research ? research.name : type.research}.`;
+      else if (needsSmith) reason = 'Needs a finished bronze smith and armoury.';
+      else if (trainee) reason = `Already training ${trainee.name}.`;
+      else if (!affordable) reason = 'Not enough resources.';
+      else if (!free) reason = 'No free civilian.';
+      return {
+        id: type.id,
+        label: type.label,
+        role: type.role,
+        tier: type.tier,
+        cost: { ...type.cost },
+        costText: Object.entries(type.cost).map(([resource, amount]) => `${amount} ${resource}`).join(' + '),
+        unlocked,
+        needsSmith,
+        affordable,
+        canTrain: reason === '',
+        reason,
+      };
+    });
+    let hint;
+    if (!building.completed) hint = 'Finish the training camp first.';
+    else if (trainee) {
+      const type = this.soldiersCfg.types[trainee.trainingType];
+      hint = `Training ${trainee.name} as a ${type ? type.label.toLowerCase() : 'soldier'} · ${Math.ceil(trainee.trainingRemaining)}s`;
+    } else if (options.some((o) => o.canTrain)) {
+      hint = 'Choose a soldier type to train a free civilian.';
+    } else if (!options.some((o) => o.unlocked)) {
+      hint = 'Research Slings and basic soldiers at the town hall first.';
+    } else {
+      hint = options.find((o) => o.unlocked)?.reason || 'Cannot train a soldier now.';
+    }
+    return {
+      isTrainingCamp: true,
+      training: trainee ? {
+        name: trainee.name,
+        typeId: trainee.trainingType,
+        label: this.soldiersCfg.types[trainee.trainingType]?.label || 'Soldier',
+        remaining: Math.max(0, trainee.trainingRemaining),
+      } : null,
+      options,
+      hasFreeCivilian: Boolean(free),
+      hint,
+    };
+  }
+
+  getSoldierSelectionInfo(units) {
+    const list = (units || []).filter((unit) => unit && unit.soldierType && !unit.dead);
+    if (list.length === 0) return null;
+    const camps = this.buildings.filter((b) =>
+      b.type === 'trainingCamp' && b.completed && b.health > 0);
+    const lines = list.slice(0, 5).map((unit) => {
+      const type = this.soldiersCfg.types[unit.soldierType];
+      let status = '';
+      if (unit.wounded) status = 'wounded';
+      else if (unit.returningToWork) {
+        status = unit.returningAt !== null
+          ? `returning to work · ${Math.max(1, Math.ceil(unit.returningAt - this.time))}s`
+          : 'walking to camp';
+      }
+      return {
+        name: unit.name,
+        label: type ? type.label : unit.soldierType,
+        role: type ? type.role : '',
+        xp: unit.xp || 0,
+        kills: unit.kills || 0,
+        battles: unit.battles || 0,
+        status,
+      };
+    });
+    const anyReturning = list.some((u) => u.returningToWork);
+    const canReturn = camps.length > 0 && list.some((u) => !u.returningToWork);
+    return {
+      count: list.length,
+      lines,
+      hasCamp: camps.length > 0,
+      anyReturning,
+      canReturn,
+      daySeconds: this.t.dayLengthSeconds,
+      returnReason: camps.length === 0
+        ? 'Build a finished training camp to send soldiers back to civilian work.'
+        : 'Sends the selected soldiers to the training camp. After a day there they return to civilian work with their name, stats and experience.',
+    };
+  }
+
   // ---------- People and housing ----------
 
   _townUnits() {
@@ -293,7 +668,16 @@ export class Town {
   }
 
   civilians() {
-    return this.unitSystem.units.filter((unit) => unit.team === 'town' && !unit.isKing && !unit.isScout && !unit.dead);
+    return this.unitSystem.units.filter((unit) =>
+      unit.team === 'town' && !unit.isKing && !unit.isScout && !unit.dead &&
+      !unit.soldierType && !unit.inTraining,
+    );
+  }
+
+  _soldiers() {
+    return this.unitSystem.units.filter((unit) =>
+      unit.team === 'town' && unit.soldierType && !unit.dead,
+    );
   }
 
   freeCivilians() {
@@ -308,7 +692,8 @@ export class Town {
   }
 
   _canWork(unit) {
-    return !unit.wounded && !unit.militia && !unit.repairer && !unit.dead && !unit.hiding;
+    return !unit.wounded && !unit.militia && !unit.repairer && !unit.dead && !unit.hiding &&
+      !unit.soldierType && !unit.inTraining && !unit.returningToWork;
   }
 
   // Short label for who is following, based on their old job before they followed.
@@ -399,8 +784,12 @@ export class Town {
   _updateCaps() {
     const caps = { ...this.t.baseStorage };
     for (const b of this.buildings) {
-      if (b.type !== 'storehouse' || !b.completed || b.workers.length === 0) continue;
-      const bonus = this.types.storehouse.storageBonus;
+      if (!b.completed) continue;
+      const def = this.types[b.type];
+      const bonus = def?.storageBonus;
+      if (!bonus) continue;
+      // A storehouse only adds room while staffed; a finished armoury adds room on its own.
+      if (b.type === 'storehouse' && b.workers.length === 0) continue;
       for (const [resource, amount] of Object.entries(bonus)) caps[resource] += amount;
     }
     this.jobCaps = caps;
@@ -459,7 +848,20 @@ export class Town {
               jobDef.produces &&
               this.resources[jobDef.produces] < caps[jobDef.produces] - 1e-6
             ) {
-              chosen = { jobId, produces: jobDef.produces, perDay: jobDef.perWorkerPerDay };
+              let suppliesOk = true;
+              for (const [resource, amount] of Object.entries(jobDef.consumesPerUnit || {})) {
+                if ((this.resources[resource] || 0) < amount * 0.001) {
+                  suppliesOk = false;
+                  break;
+                }
+              }
+              if (!suppliesOk) continue;
+              chosen = {
+                jobId,
+                produces: jobDef.produces,
+                consumes: jobDef.consumesPerUnit || null,
+                perDay: jobDef.perWorkerPerDay,
+              };
               break;
             }
           }
@@ -505,7 +907,21 @@ export class Town {
         if (alloc.jobId === 'farm' && this.hasResearch('cropPlots')) {
           rate *= this.researchCfg.effects.cropPlotFarmMultiplier;
         }
-        this.resources[alloc.produces] += rate * perDay;
+        let amount = rate * perDay;
+        if (alloc.consumes) {
+          let factor = 1;
+          for (const [resource, need] of Object.entries(alloc.consumes)) {
+            if (need * amount > 0) {
+              factor = Math.min(factor, (this.resources[resource] || 0) / (need * amount));
+            }
+          }
+          factor = Math.max(0, Math.min(1, factor));
+          amount *= factor;
+          for (const [resource, need] of Object.entries(alloc.consumes)) {
+            this.resources[resource] = Math.max(0, (this.resources[resource] || 0) - need * amount);
+          }
+        }
+        this.resources[alloc.produces] += amount;
       }
     }
     for (const resource of Object.keys(this.resources)) {
@@ -532,7 +948,13 @@ export class Town {
       site.builderCount = 0;
       updateConstructionVisual(site, this.settings);
       if (site.type === 'townHall') this._lockDirectControl();
-      this.callbacks.notify?.(`${def.label} finished.`, 'info');
+      if (def.dirtYield) {
+        const cap = this.jobCaps.dirt ?? (this.t.baseStorage.dirt || 150);
+        this.resources.dirt = Math.min(cap, (this.resources.dirt || 0) + def.dirtYield);
+        this.callbacks.notify?.(`${def.label} dug. Gained ${def.dirtYield} dirt.`, 'info');
+      } else {
+        this.callbacks.notify?.(`${def.label} finished.`, 'info');
+      }
       this.callbacks.onMajorEvent?.('buildingFinished', site);
     }
   }
@@ -781,7 +1203,10 @@ export class Town {
   // The King, workers and followers never wander.
   _updateIdleWander(dt) {
     for (const unit of this._townUnits()) {
-      if (unit.isKing || unit.employer || unit.following || unit.repairer || unit.militia || unit.wounded || unit.hiding) {
+      if (
+        unit.isKing || unit.employer || unit.following || unit.repairer || unit.militia ||
+        unit.wounded || unit.hiding || unit.soldierType || unit.inTraining || unit.returningToWork
+      ) {
         unit.wanderPause = null;
         continue;
       }
@@ -1284,6 +1709,7 @@ export class Town {
 
     this._updateCaps();
     this._updateResearch(dt);
+    this._updateSoldiers(dt);
     this._consume(dt);
     this._syncHomes();
     this._updateRaidBehavior(dt);
@@ -1331,6 +1757,23 @@ export class Town {
     }
     if (building.type === 'townHall') this._releaseRepairers();
 
+    if (building.type === 'trainingCamp') {
+      for (const unit of this._townUnits()) {
+        if (unit.inTraining && unit.trainingCampUid === building.uid) {
+          unit.inTraining = false;
+          unit.trainingCampUid = 0;
+          unit.trainingRemaining = 0;
+          unit.trainingType = null;
+          unit.workKey = null;
+          unit.workSpot = null;
+          this.unitSystem.stopUnit(unit);
+        }
+        if (unit.returningToWork && unit.returnCampUid === building.uid) {
+          this.cancelReturning([unit]);
+        }
+      }
+    }
+
     this.buildings.splice(index, 1);
     if (building.group && building.group.parent) building.group.parent.remove(building.group);
     this._syncHomes();
@@ -1359,6 +1802,15 @@ export class Town {
     unit.hideGoal = null;
     unit.militia = false;
     unit.weapon = null;
+    unit.inTraining = false;
+    unit.trainingCampUid = 0;
+    unit.trainingType = null;
+    unit.returningToWork = false;
+    unit.returningAt = null;
+    unit.returnCampUid = 0;
+    unit.soldierTargetId = null;
+    unit.soldierChaseKey = null;
+    unit.soldierGoal = null;
     this.unitSystem.setFollowing(unit, false);
     unit.followReturnEmployer = null;
     unit.militiaReturnEmployer = null;
@@ -1426,6 +1878,11 @@ export class Town {
       housing,
       directControl: this.directControl,
       lodgeReady: this._lodgeReady(),
+      soldiers: {
+        total: this._soldiers().length,
+        training: this.unitSystem.units.filter((u) => u.inTraining && !u.dead).length,
+        returning: this.unitSystem.units.filter((u) => u.returningToWork && !u.dead).length,
+      },
       militia: { count: militia.length, weapon: this.militiaWeapon(), wounded },
       hiding: this.civilians().filter((unit) => unit.hiding).length,
       repairers: this.repairers.length,
@@ -1468,9 +1925,13 @@ export class Town {
     } else if (def.homes > 0) {
       hint = `${healthNote}Homes for ${def.homes} people.`;
       note = 'Homeless people get beds here first.';
+    } else if (building.type === 'trainingCamp') {
+      hint = `${healthNote}Training camp`;
+      note = def.note || '';
     } else if (def.defense || building.type === 'healer') {
       const prefix = building.type === 'healer' ? 'Basic doctor · ' : '';
-      hint = `${prefix}${Math.ceil(health)} / ${maxHealth} health`;
+      const burningText = building.burning ? 'Burning · ' : '';
+      hint = `${burningText}${prefix}${Math.ceil(health)} / ${maxHealth} health`;
       if (building.type === 'healer') {
         const death = this.hasResearch('herbalCare')
           ? this.researchCfg.effects.herbalDeathChance

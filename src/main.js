@@ -215,6 +215,33 @@ function startGame() {
       }
       syncSelection();
     },
+    onTrainSoldier: (typeId) => {
+      if (!state.selectedBuilding) return;
+      const result = town.trainSoldier(state.selectedBuilding, typeId);
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      syncSelection();
+    },
+    onReturnSoldiers: () => {
+      if (state.gameOver) return;
+      const soldiers = selectedSoldierUnits();
+      const result = town.orderReturnToWork(soldiers);
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      if (result.changed > 0) {
+        ui.notify(
+          `${result.changed} ${result.changed === 1 ? 'soldier walks' : 'soldiers walk'} to the training camp to return to work.`,
+          'info',
+        );
+      } else {
+        ui.notify('The selected soldiers are already returning to the camp.', 'info');
+      }
+      syncSelection();
+    },
     onScoutMode: (mode) => {
       const scouts = selectedScouts();
       if (scouts.length === 0) return;
@@ -352,8 +379,9 @@ function startGame() {
     if (!unit || unit.dead || unit.team !== 'town' || unit.wounded) return false;
     if (unit.hiddenByFog) return false;
     if (unit.isKing) return true;
-    // Scouts stay under the player's command even after the King loses direct control.
+    // Scouts and trained soldiers stay under the player's command even after the hall is finished.
     if (unit.isScout) return true;
+    if (unit.soldierType) return true;
     if (unit.following || unit.employer || unit.militia || unit.repairer) return false;
     if (town.directControl) return true;
     return false;
@@ -362,6 +390,11 @@ function startGame() {
   function selectedScouts() {
     return unitSystem.units.filter((unit) =>
       state.selection.has(unit) && unit.isScout && !unit.dead && !unit.wounded);
+  }
+
+  function selectedSoldierUnits() {
+    return unitSystem.units.filter((unit) =>
+      state.selection.has(unit) && unit.soldierType && !unit.dead && !unit.wounded);
   }
 
   function pickUnitAt(clientX, clientY) {
@@ -380,17 +413,35 @@ function startGame() {
     return best;
   }
 
+  function pickEnemyAt(clientX, clientY) {
+    let best = null;
+    let bestDistance = SETTINGS.units.pickRadiusPx * 1.35;
+    for (const unit of unitSystem.units) {
+      if (!unit.isRoman || unit.dead || unit.wounded || unit.hiddenByFog) continue;
+      const point = unitScreenPosition(unit);
+      if (!point.visible) continue;
+      const distance = Math.hypot(point.x - clientX, point.y - clientY);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = unit;
+      }
+    }
+    return best;
+  }
+
   // ---------- Selection ----------
 
   function selectedCounts() {
     let king = 0;
     let people = 0;
+    let soldiers = 0;
     for (const unit of state.selection) {
       if (!canSelectDirectly(unit)) continue;
       if (unit.isKing) king++;
+      else if (unit.soldierType) soldiers++;
       else people++;
     }
-    return { king, people };
+    return { king, people, soldiers };
   }
 
   function selectionInfo() {
@@ -398,6 +449,7 @@ function startGame() {
     const king = town._king();
     const followers = town.followers();
     const selected = unitSystem.units.filter((unit) => state.selection.has(unit) && canSelectDirectly(unit));
+    const selectedSoldiers = selected.filter((unit) => unit.soldierType);
     return {
       ...counts,
       directControl: town.directControl,
@@ -405,6 +457,7 @@ function startGame() {
       followerLabels: followers.map((unit) => town.followerLabel(unit)),
       nearby: king ? town.nearbyCandidates(king).length : 0,
       scout: scouting.getScoutInfo(selected),
+      soldier: town.getSoldierSelectionInfo(selectedSoldiers),
     };
   }
 
@@ -424,6 +477,9 @@ function startGame() {
         };
       } else if (building.type === 'brazier') {
         info = { ...info, hint: 'Brazier', note: SETTINGS.buildings.types.brazier.note };
+      } else if (building.type === 'trainingCamp') {
+        const camp = town.getTrainingCampInfo(building);
+        info = { ...info, trainingCamp: camp, hint: camp ? camp.hint : info.hint };
       }
       ui.showBuilding(info);
     } else {
@@ -442,7 +498,7 @@ function startGame() {
 
   function handleDirectControlLost() {
     for (const unit of unitSystem.units) {
-      if (unit.isKing || unit.isScout || unit.team !== 'town') continue;
+      if (unit.isKing || unit.isScout || unit.soldierType || unit.team !== 'town') continue;
       state.selection.delete(unit);
     }
     syncSelection();
@@ -721,8 +777,30 @@ function startGame() {
     if (state.gameOver) return;
     const selected = unitSystem.units.filter((unit) => state.selection.has(unit) && canSelectDirectly(unit));
     if (selected.length === 0) {
-      ui.notify(town.directControl ? 'Select a free unit or the King first.' : 'Select the King first.', 'info');
+      ui.notify(town.directControl ? 'Select a free unit or the King first.' : 'Select the King or a soldier first.', 'info');
       return;
+    }
+
+    // A right-click on a Roman sends the selected soldiers to attack it.
+    const soldierUnits = selected.filter((unit) => unit.soldierType);
+    if (soldierUnits.length > 0) {
+      const enemy = pickEnemyAt(clientX, clientY);
+      if (enemy) {
+        town.cancelReturning(soldierUnits);
+        for (const unit of soldierUnits) {
+          unit.soldierTargetId = enemy.id;
+          unit.soldierChaseKey = null;
+          unit.soldierGoal = null;
+          unit.thinkTimer = 0;
+          unitSystem.stopUnit(unit);
+        }
+        ui.notify(
+          `${soldierUnits.length} ${soldierUnits.length === 1 ? 'soldier attacks' : 'soldiers attack'} the Roman.`,
+          'info',
+        );
+        syncSelection();
+        return;
+      }
     }
 
     const hit = pickGroundAt(clientX, clientY);
@@ -744,6 +822,16 @@ function startGame() {
     if (blocked) {
       ui.notify(moveBlockedMessage(blocked), 'error');
       return;
+    }
+
+    // A move order cancels a chase or a return to the training camp.
+    for (const unit of others) {
+      if (!unit.soldierType) continue;
+      town.cancelReturning([unit]);
+      unit.soldierTargetId = null;
+      unit.soldierChaseKey = null;
+      unit.soldierGoal = null;
+      unit.thinkTimer = 0;
     }
 
     const kingSelected = others.some((unit) => unit.isKing);
@@ -1329,6 +1417,16 @@ function startGame() {
     reloadBoot({ action: 'new', slot: target.slot });
   }
 
+  function worldToScreenPoint(x, z, lift = 1) {
+    projected.set(x, terrain.heightAt(x, z) + lift, z).project(cameraRig.camera);
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: rect.left + (projected.x * 0.5 + 0.5) * rect.width,
+      y: rect.top + (-projected.y * 0.5 + 0.5) * rect.height,
+      visible: projected.z > -1 && projected.z < 1,
+    };
+  }
+
   // ---------- Resize and frame loop ----------
 
   function onResize() {
@@ -1421,6 +1519,51 @@ function startGame() {
       openResearch: () => ui.openResearch(),
       closeResearch: () => ui.closeResearch(),
       orderScoutLook: (x, z) => scouting.orderLook(selectedScouts(), x, z),
+      worldToScreen: (x, z, lift = 1) => worldToScreenPoint(x, z, lift),
+      unitScreen: (id) => {
+        const unit = unitSystem.units.find((entry) => entry.id === id);
+        return unit ? unitScreenPosition(unit) : null;
+      },
+      getSelection: () => [...state.selection],
+      // Test-only: check a placement at world coordinates through the normal preview path.
+      checkAt: (type, x, z, rot = 0) => {
+        if (!SETTINGS.buildings.types[type]) return { ok: false, reason: 'Unknown building.' };
+        const hallTier = type === 'townHall' ? town.hallBuildTier() : null;
+        if (preview.type !== type) preview.setType(type);
+        const result = preview.update(x, z, state.buildings, town.checkBuild(type, hallTier), rot);
+        preview.hide();
+        return result;
+      },
+      // Test-only: place a building at world coordinates through the normal placement path.
+      placeAt: (type, x, z, rot = 0) => {
+        if (state.gameOver) return { ok: false, reason: 'The game is over.' };
+        if (!SETTINGS.buildings.types[type]) return { ok: false, reason: 'Unknown building.' };
+        const hallTier = type === 'townHall' ? town.hallBuildTier() : null;
+        if (preview.type !== type) preview.setType(type);
+        const result = preview.update(
+          x, z, state.buildings, town.checkBuild(type, hallTier), rot,
+        );
+        preview.hide();
+        state.previewResult = result;
+        if (!result.ok) return result;
+        const building = createPlacedBuilding(type, result, SETTINGS);
+        building.group.userData.building = building;
+        if (type === 'townHall') building.tier = hallTier || 1;
+        town.registerBuilding(building);
+        town.payCost(type, hallTier);
+        scene.add(building.group);
+        state.counts[type] += 1;
+        nav.setBuildings(state.buildings);
+        unitSystem.onBuildingsChanged(state.buildings, nav);
+        refreshBuildCounts();
+        state.selectedBuilding = building;
+        state.selection.clear();
+        syncSelection();
+        return { ok: true, building, uid: building.uid };
+      },
+      selectedSoldiers: () => selectedSoldierUnits(),
+      orderReturnSoldiers: () => town.orderReturnToWork(selectedSoldierUnits()),
+      trainSoldier: (typeId) => (state.selectedBuilding ? town.trainSoldier(state.selectedBuilding, typeId) : null),
       getFps: () => fps,
       dayNight, lights, saveMenu, saveNow,
       getTime: () => ({

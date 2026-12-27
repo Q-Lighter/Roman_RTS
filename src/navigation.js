@@ -86,6 +86,7 @@ export class Navigation {
     // Defense cells are blocked for Romans, but can be crossed at extra cost so they pick a breach.
     this.defenseGrid = new Uint8Array(this.count);
     this.defenseGate = new Uint8Array(this.count);
+    this.defenseClimbable = new Uint8Array(this.count);
     this.defenseUid = new Int32Array(this.count);
     this.buildings = [];
     this._buildBaseGrid();
@@ -121,6 +122,7 @@ export class Navigation {
     this.romanWalkable.set(this.baseWalkable);
     this.defenseGrid.fill(0);
     this.defenseGate.fill(0);
+    this.defenseClimbable.fill(0);
     this.defenseUid.fill(0);
 
     const defs = this.settings.buildings.types;
@@ -128,7 +130,8 @@ export class Navigation {
     for (const building of buildings) {
       const def = defs[building.type] || {};
       const opensForTownsfolk = Boolean(def.opensForTownsfolk);
-      const isDefense = def.defense === 'fence' || def.defense === 'gate';
+      const isDefense = Boolean(def.defense);
+      const climbable = Boolean(def.climbable);
       const rx = building.width / 2 + padding;
       const rz = building.depth / 2 + padding;
       const i0 = Math.max(0, Math.ceil((building.x - rx + this.half) / this.cell - 0.5));
@@ -145,6 +148,7 @@ export class Navigation {
           if (isDefense) {
             this.defenseGrid[index] = 1;
             this.defenseGate[index] = def.defense === 'gate' ? 1 : 0;
+            this.defenseClimbable[index] = climbable ? 1 : 0;
             this.defenseUid[index] = building.uid || 0;
           }
         }

@@ -17,6 +17,9 @@ export class UnitSystem {
     this.scoutLook = settings.units.look.scout;
     this.romanScoutLook = settings.units.look.romanScout;
     this.weaponLook = settings.units.look.weapons;
+    this.gearLook = settings.units.look.soldierGear;
+    this.ladderLook = settings.units.look.ladder;
+    this.names = settings.units.names || [];
     this.units = [];
     this.personIndex = 0;
     this.romanIndex = 0;
@@ -229,6 +232,57 @@ export class UnitSystem {
         flatShading: true,
       }),
     };
+
+    const g = this.gearLook;
+    this.soldierParts = {
+      helmetGeometry: new THREE.CylinderGeometry(
+        g.helmetRadius * 0.82, g.helmetRadius, g.helmetHeight, 8,
+      ),
+      helmetMaterial: new THREE.MeshStandardMaterial({
+        color: g.helmetColor,
+        roughness: 0.55,
+        metalness: 0.2,
+        flatShading: true,
+      }),
+      shieldGeometry: new THREE.BoxGeometry(g.shieldWidth, g.shieldHeight, g.shieldDepth),
+      shieldMaterial: new THREE.MeshStandardMaterial({
+        color: g.shieldColor,
+        roughness: 0.9,
+        metalness: 0,
+        flatShading: true,
+      }),
+      javelinShaftGeometry: new THREE.CylinderGeometry(
+        g.javelinRadius, g.javelinRadius, g.javelinLength, 5,
+      ),
+      javelinShaftMaterial: new THREE.MeshStandardMaterial({
+        color: g.javelinColor,
+        roughness: 0.9,
+        metalness: 0,
+      }),
+      javelinTipGeometry: new THREE.ConeGeometry(0.08, g.javelinTipLength, 5),
+      javelinTipMaterial: new THREE.MeshStandardMaterial({
+        color: g.javelinTipColor,
+        roughness: 0.45,
+        metalness: 0.25,
+        flatShading: true,
+      }),
+    };
+
+    const l = this.ladderLook;
+    this.ladderParts = {
+      railGeometry: new THREE.BoxGeometry(l.railThickness, l.length, l.railThickness),
+      rungGeometry: new THREE.BoxGeometry(l.width, l.rungThickness, l.rungThickness),
+      railMaterial: new THREE.MeshStandardMaterial({
+        color: l.railColor,
+        roughness: 0.95,
+        metalness: 0,
+      }),
+      rungMaterial: new THREE.MeshStandardMaterial({
+        color: l.rungColor,
+        roughness: 0.95,
+        metalness: 0,
+      }),
+    };
   }
 
   spawnInitial() {
@@ -292,6 +346,7 @@ export class UnitSystem {
     let toolMesh = null;
     let spearMesh = null;
     let weaponVisual = null;
+    let soldierGear = null;
 
     if (!isRoman && !isRomanScout) {
       selectionRing = new THREE.Mesh(
@@ -322,6 +377,8 @@ export class UnitSystem {
         visual.add(weaponVisual);
         toolMesh = weaponVisual.userData.tool;
         spearMesh = weaponVisual.userData.spear;
+        soldierGear = this._createSoldierGear();
+        visual.add(soldierGear.group);
       }
     }
 
@@ -417,12 +474,72 @@ export class UnitSystem {
       targetKind: null,
       targetUid: null,
       damage: 0,
+      // Update 6 finish: names, soldiers and Roman ladders.
+      name: '',
+      soldierType: null,
+      xp: 0,
+      kills: 0,
+      battles: 0,
+      inTraining: false,
+      trainingCampUid: 0,
+      trainingRemaining: 0,
+      trainingType: null,
+      returningToWork: false,
+      returnCampUid: 0,
+      returningAt: null,
+      soldierTargetId: null,
+      soldierChaseKey: null,
+      soldierGoal: null,
+      hasLadder: false,
+      climbUid: 0,
+      climbRemaining: -1,
+      ladderMesh: null,
+      soldierGear,
     };
+    if (team === 'town') {
+      if (isKing) unit.name = 'The King';
+      else unit.name = this.names.length
+        ? this.names[index % this.names.length]
+        : `Person ${index + 1}`;
+    }
 
     this._syncTransform(unit);
     this.scene.add(group);
     this.units.push(unit);
     return unit;
+  }
+
+  _createSoldierGear() {
+    const g = this.gearLook;
+    const parts = this.soldierParts;
+    const group = new THREE.Group();
+    group.name = 'soldier-gear';
+    group.visible = false;
+
+    const helmet = new THREE.Mesh(parts.helmetGeometry, parts.helmetMaterial);
+    helmet.position.y = g.helmetY;
+    helmet.castShadow = true;
+    group.add(helmet);
+
+    const shield = new THREE.Mesh(parts.shieldGeometry, parts.shieldMaterial);
+    shield.position.set(g.shieldX, g.shieldY, g.shieldZ);
+    shield.rotation.y = 0.2;
+    shield.castShadow = true;
+    group.add(shield);
+
+    const javelin = new THREE.Group();
+    const shaft = new THREE.Mesh(parts.javelinShaftGeometry, parts.javelinShaftMaterial);
+    shaft.castShadow = true;
+    javelin.add(shaft);
+    const tip = new THREE.Mesh(parts.javelinTipGeometry, parts.javelinTipMaterial);
+    tip.position.y = g.javelinLength / 2 + g.javelinTipLength * 0.3;
+    javelin.add(tip);
+    javelin.position.set(g.javelinX, g.javelinY, 0.05);
+    javelin.rotation.z = -0.25;
+    javelin.visible = false;
+    group.add(javelin);
+
+    return { group, helmet, shield, javelin };
   }
 
   _createWeaponVisual() {
@@ -584,8 +701,56 @@ export class UnitSystem {
 
   setWeapon(unit, weapon) {
     unit.weapon = weapon || null;
-    if (unit.toolMesh) unit.toolMesh.visible = unit.weapon === 'tools';
-    if (unit.spearMesh) unit.spearMesh.visible = unit.weapon === 'spears';
+    this.refreshWeaponVisual(unit);
+  }
+
+  // Shows the right tool or weapon: militia tools/spears, or soldier gear by type.
+  refreshWeaponVisual(unit) {
+    const soldier = Boolean(unit.soldierType);
+    if (unit.toolMesh) {
+      unit.toolMesh.visible = !soldier && unit.weapon === 'tools';
+    }
+    if (unit.spearMesh) {
+      unit.spearMesh.visible = soldier
+        ? (unit.soldierType === 'spearWarrior' || unit.soldierType === 'basicSoldier')
+        : unit.weapon === 'spears';
+    }
+    if (unit.soldierGear) {
+      const gear = unit.soldierGear;
+      gear.group.visible = soldier;
+      const shieldAndHelmet = soldier && (unit.soldierType === 'basicSoldier' || unit.soldierType === 'spearWarrior');
+      gear.helmet.visible = shieldAndHelmet;
+      gear.shield.visible = shieldAndHelmet;
+      gear.javelin.visible = soldier && unit.soldierType === 'javelinThrower';
+    }
+  }
+
+  setSoldier(unit, type) {
+    unit.soldierType = type || null;
+    this.refreshWeaponVisual(unit);
+  }
+
+  // Adds a ladder on the Roman's back. Called when a soldier spawns with one or a save loads.
+  addRomanLadder(unit) {
+    if (!unit || !unit.isRoman || unit.ladderMesh) return;
+    const l = this.ladderLook;
+    const parts = this.ladderParts;
+    const group = new THREE.Group();
+    group.name = 'ladder';
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(parts.railGeometry, parts.railMaterial);
+      rail.position.x = side * (l.width / 2);
+      group.add(rail);
+    }
+    for (let i = 0; i < l.rungs; i++) {
+      const rung = new THREE.Mesh(parts.rungGeometry, parts.rungMaterial);
+      rung.position.y = -l.length / 2 + ((i + 0.5) / l.rungs) * l.length;
+      group.add(rung);
+    }
+    group.position.set(l.x, l.y, l.z);
+    group.rotation.z = l.tilt;
+    unit.visual.add(group);
+    unit.ladderMesh = group;
   }
 
   _syncTransform(unit) {

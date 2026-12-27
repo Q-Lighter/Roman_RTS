@@ -43,6 +43,8 @@ export function summarizeSnapshot(snapshot, settings) {
 }
 
 export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting }) {
+  const liveUnitIds = new Set(unitSystem.units.map((unit) => unit.id));
+  const liveBuildingIds = new Set(state.buildings.map((building) => building.uid));
   const units = unitSystem.units.map((unit) => ({
     id: unit.id,
     personNumber: unit.personNumber,
@@ -81,7 +83,8 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     repairTarget: uidOf(unit.repairTarget),
     repairPathFor: finite(unit.repairPathFor) ? unit.repairPathFor : 0,
     militiaReturnEmployer: uidOf(unit.militiaReturnEmployer),
-    militiaTargetId: finite(unit.militiaTargetId) ? unit.militiaTargetId : null,
+    militiaTargetId: finite(unit.militiaTargetId) && liveUnitIds.has(unit.militiaTargetId)
+      ? unit.militiaTargetId : null,
     militiaChaseKey: unit.militiaChaseKey ?? null,
     chaseGoal: point(unit.chaseGoal),
     attackTimer: finite(unit.attackTimer) ? unit.attackTimer : 0,
@@ -106,6 +109,28 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
       : null,
     chaseScoutId: finite(unit.chaseScoutId) ? unit.chaseScoutId : null,
     scoutAttackTimer: finite(unit.scoutAttackTimer) ? unit.scoutAttackTimer : 0,
+    // Update 6 finish: names, soldiers, training, returning to work and Roman ladders.
+    name: unit.name || '',
+    soldierType: unit.soldierType ?? null,
+    xp: finite(unit.xp) ? unit.xp : 0,
+    kills: finite(unit.kills) ? unit.kills : 0,
+    battles: finite(unit.battles) ? unit.battles : 0,
+    inTraining: Boolean(unit.inTraining),
+    trainingCampUid: finite(unit.trainingCampUid) && liveBuildingIds.has(unit.trainingCampUid)
+      ? unit.trainingCampUid : 0,
+    trainingRemaining: finite(unit.trainingRemaining) ? unit.trainingRemaining : 0,
+    trainingType: unit.trainingType ?? null,
+    returningToWork: Boolean(unit.returningToWork),
+    returnCampUid: finite(unit.returnCampUid) && liveBuildingIds.has(unit.returnCampUid)
+      ? unit.returnCampUid : 0,
+    returningAt: finite(unit.returningAt) ? unit.returningAt : null,
+    soldierTargetId: finite(unit.soldierTargetId) && liveUnitIds.has(unit.soldierTargetId)
+      ? unit.soldierTargetId : null,
+    soldierChaseKey: unit.soldierChaseKey ?? null,
+    soldierGoal: point(unit.soldierGoal),
+    hasLadder: Boolean(unit.hasLadder),
+    climbUid: finite(unit.climbUid) ? unit.climbUid : 0,
+    climbRemaining: finite(unit.climbRemaining) ? unit.climbRemaining : -1,
   }));
 
   const buildings = state.buildings.map((b) => ({
@@ -132,6 +157,8 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     scoutTraining: finite(b.scoutTraining) ? b.scoutTraining : null,
     // Update 6 town hall tier (absent on other buildings and in old saves).
     ...(b.type === 'townHall' ? { tier: b.tier || 1 } : {}),
+    burning: Boolean(b.burning),
+    burnRemaining: finite(b.burnRemaining) ? b.burnRemaining : 0,
   }));
 
   return {
@@ -230,6 +257,8 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     building.health = sb.health;
     building.jobOrder = sb.jobOrder.slice();
     building.scoutTraining = finite(sb.scoutTraining) ? sb.scoutTraining : null;
+    building.burning = Boolean(sb.burning);
+    building.burnRemaining = finite(sb.burnRemaining) ? Math.max(0, sb.burnRemaining) : 0;
     building.jobCounts = {};
     for (const job of building.jobOrder) building.jobCounts[job] = 0;
     building.workers = [];
@@ -295,6 +324,27 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     }
     unit.chaseScoutId = su.chaseScoutId ?? null;
     unit.scoutAttackTimer = finite(su.scoutAttackTimer) ? su.scoutAttackTimer : 0;
+    if (typeof su.name === 'string' && su.name.length > 0) unit.name = su.name;
+    unit.soldierType = (typeof su.soldierType === 'string' && settings.combat.soldiers.types[su.soldierType])
+      ? su.soldierType : null;
+    unit.xp = finite(su.xp) ? su.xp : 0;
+    unit.kills = finite(su.kills) ? su.kills : 0;
+    unit.battles = finite(su.battles) ? su.battles : 0;
+    unit.inTraining = Boolean(su.inTraining);
+    unit.trainingCampUid = finite(su.trainingCampUid) ? su.trainingCampUid : 0;
+    unit.trainingRemaining = finite(su.trainingRemaining) ? Math.max(0, su.trainingRemaining) : 0;
+    unit.trainingType = (typeof su.trainingType === 'string' && settings.combat.soldiers.types[su.trainingType])
+      ? su.trainingType : null;
+    unit.returningToWork = Boolean(su.returningToWork);
+    unit.returnCampUid = finite(su.returnCampUid) ? su.returnCampUid : 0;
+    unit.returningAt = finite(su.returningAt) ? su.returningAt : null;
+    unit.soldierTargetId = finite(su.soldierTargetId) ? su.soldierTargetId : null;
+    unit.soldierChaseKey = su.soldierChaseKey ?? null;
+    unit.soldierGoal = copyPoint(su.soldierGoal);
+    unit.hasLadder = Boolean(su.hasLadder);
+    unit.climbUid = finite(su.climbUid) ? su.climbUid : 0;
+    unit.climbRemaining = finite(su.climbRemaining) ? su.climbRemaining : -1;
+    if (unit.hasLadder && unit.isRoman) unitSystem.addRomanLadder(unit);
     unitsById.set(unit.id, unit);
     unit._savedRefs = su;
   }
@@ -312,6 +362,7 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     unit.repairTarget = su.repairTarget !== null ? buildingsByUid.get(su.repairTarget) || null : null;
     unitSystem.setFollowing(unit, su.following);
     unitSystem.setWeapon(unit, su.weapon);
+    unitSystem.setSoldier(unit, unit.soldierType);
     unitSystem.setSelected(unit, false);
     unitSystem._syncTransform(unit);
   }
@@ -436,6 +487,10 @@ function validateBuilding(sb, settings, index) {
     if (!finite(sb.scoutTraining) || sb.scoutTraining < 0) return `${where}: bad scoutTraining`;
     if (sb.type !== 'scoutLodge') return `${where}: scoutTraining on a non-lodge`;
   }
+  if (sb.burning !== undefined && typeof sb.burning !== 'boolean') return `${where}: bad burning`;
+  if (sb.burnRemaining !== undefined && (!finite(sb.burnRemaining) || sb.burnRemaining < 0)) {
+    return `${where}: bad burnRemaining`;
+  }
   return null;
 }
 
@@ -459,6 +514,54 @@ function validateUnit(su, settings, index) {
   if (!(su.wanderPause === null || finite(su.wanderPause))) return `${where}: bad wanderPause`;
   if (!(su.weapon === null || su.weapon === 'tools' || su.weapon === 'spears')) return `${where}: bad weapon`;
   if ((su.weapon === null) === su.militia) return `${where}: weapon and militia mismatch`;
+  // Update 6 finish fields are optional so older saves still load.
+  if (su.name !== undefined && typeof su.name !== 'string') return `${where}: bad name`;
+  if (su.soldierType !== undefined && su.soldierType !== null) {
+    if (su.kind !== 'person' || !settings.combat.soldiers.types[su.soldierType]) {
+      return `${where}: bad soldierType`;
+    }
+  }
+  for (const key of ['xp', 'kills', 'battles']) {
+    if (su[key] !== undefined && (!finite(su[key]) || su[key] < 0)) return `${where}: bad ${key}`;
+  }
+  for (const key of ['inTraining', 'returningToWork', 'hasLadder']) {
+    if (su[key] !== undefined && typeof su[key] !== 'boolean') return `${where}: bad ${key}`;
+  }
+  if (su.trainingType !== undefined && su.trainingType !== null &&
+    !settings.combat.soldiers.types[su.trainingType]) {
+    return `${where}: bad trainingType`;
+  }
+  if (su.trainingRemaining !== undefined && (!finite(su.trainingRemaining) || su.trainingRemaining < 0)) {
+    return `${where}: bad trainingRemaining`;
+  }
+  if (su.trainingCampUid !== undefined && (!integer(su.trainingCampUid) || su.trainingCampUid < 0)) {
+    return `${where}: bad trainingCampUid`;
+  }
+  if (su.returnCampUid !== undefined && (!integer(su.returnCampUid) || su.returnCampUid < 0)) {
+    return `${where}: bad returnCampUid`;
+  }
+  if (su.returningAt !== undefined && su.returningAt !== null &&
+    (!finite(su.returningAt) || su.returningAt < 0)) {
+    return `${where}: bad returningAt`;
+  }
+  if (su.soldierTargetId !== undefined && su.soldierTargetId !== null &&
+    (!integer(su.soldierTargetId) || su.soldierTargetId < 0)) {
+    return `${where}: bad soldierTargetId`;
+  }
+  if (su.soldierChaseKey !== undefined && su.soldierChaseKey !== null &&
+    typeof su.soldierChaseKey !== 'string') {
+    return `${where}: bad soldierChaseKey`;
+  }
+  if (su.soldierGoal !== undefined) {
+    const errGoal = validatePoint(su.soldierGoal, true, `${where}.soldierGoal`);
+    if (errGoal) return errGoal;
+  }
+  if (su.climbUid !== undefined && (!integer(su.climbUid) || su.climbUid < 0)) {
+    return `${where}: bad climbUid`;
+  }
+  if (su.climbRemaining !== undefined && !finite(su.climbRemaining)) {
+    return `${where}: bad climbRemaining`;
+  }
   if (!(su.militiaTargetId === null || integer(su.militiaTargetId))) return `${where}: bad militiaTargetId`;
   if (!(su.targetKind === null || ['king', 'hall', 'resources', 'building'].includes(su.targetKind))) {
     return `${where}: bad targetKind`;
@@ -687,6 +790,20 @@ export function validateSnapshot(snapshot, settings) {
     if (unit.chaseScoutId !== null && unit.chaseScoutId !== undefined) {
       const chased = unitById.get(unit.chaseScoutId);
       if (!chased || chased.kind !== 'scout') return fail('scout chase link is broken');
+    }
+    if (unit.trainingCampUid) {
+      const camp = buildingsByUid.get(unit.trainingCampUid);
+      if (!camp || camp.type !== 'trainingCamp') return fail('training camp link is broken');
+    }
+    if (unit.returnCampUid) {
+      const camp = buildingsByUid.get(unit.returnCampUid);
+      if (!camp || camp.type !== 'trainingCamp') return fail('training camp link is broken');
+    }
+    if (unit.soldierTargetId !== null && unit.soldierTargetId !== undefined) {
+      const target = unitById.get(unit.soldierTargetId);
+      if (!target || (target.kind !== 'roman' && target.kind !== 'romanScout')) {
+        return fail('soldier target link is broken');
+      }
     }
   }
 

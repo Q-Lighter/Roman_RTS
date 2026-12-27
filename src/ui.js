@@ -46,6 +46,10 @@ export class UI {
     this.buildingControls = document.getElementById('building-controls');
     this.scoutControls = document.getElementById('scout-controls');
     this.scoutStatus = document.getElementById('scout-status');
+    this.soldierControls = document.getElementById('soldier-controls');
+    this.soldierStatus = document.getElementById('soldier-status');
+    this.soldierReturnBtn = this.soldierControls ? this.soldierControls.querySelector('[data-action="return-soldiers"]') : null;
+    this.soldierKey = null;
     this.intelReadout = document.getElementById('intel-readout');
     this.intelBtn = document.querySelector('.test-btn[data-test="intel"]');
     this.followControls = document.getElementById('follow-controls');
@@ -83,6 +87,7 @@ export class UI {
       beds: document.getElementById('hud-beds'),
       homeless: document.getElementById('hud-homeless'),
       militia: document.getElementById('hud-militia'),
+      soldiers: document.getElementById('hud-soldiers'),
       wounded: document.getElementById('hud-wounded'),
     };
     for (const key of Object.keys(this.settings.town.resources)) {
@@ -121,6 +126,7 @@ export class UI {
       else if (action === 'call-spears') this.cb.onCallToArms?.('spears');
       else if (action === 'stand-down') this.cb.onStandDown?.();
       else if (action === 'train-scout') this.cb.onTrainScout?.();
+      else if (action === 'train-soldier') this.cb.onTrainSoldier?.(button.dataset.soldier);
     });
 
     if (this.scoutControls) {
@@ -141,6 +147,15 @@ export class UI {
         button.blur();
         if (button.dataset.action === 'follow') this.cb.onAskFollow?.();
         else if (button.dataset.action === 'dismiss') this.cb.onDismissFollowers?.();
+      });
+    }
+
+    if (this.soldierControls) {
+      this.soldierControls.addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-action]');
+        if (!button || button.disabled) return;
+        button.blur();
+        if (button.dataset.action === 'return-soldiers') this.cb.onReturnSoldiers?.();
       });
     }
 
@@ -255,6 +270,7 @@ export class UI {
     setText(this.hud.homeless, String(info.housing.homeless));
     const militia = info.militia || { count: 0, wounded: 0 };
     setText(this.hud.militia, String(militia.count));
+    setText(this.hud.soldiers, String(info.soldiers?.total || 0));
     setText(this.hud.wounded, String(militia.wounded));
   }
 
@@ -456,7 +472,7 @@ export class UI {
       const note = button.querySelector('.build-note');
       if (note) {
         const costValue = type === 'townHall' && extra.hallCost ? extra.hallCost : def;
-        const cost = formatCost(costValue);
+        const cost = formatCost(costValue) || 'Free';
         let text;
         if (lock) text = lock;
         else if (def.unique) {
@@ -504,7 +520,7 @@ export class UI {
 
   // ---------- Selection card: units or a building ----------
 
-  syncSelection({ king = 0, people = 0, directControl = true, followers = 0, followerLabels = [], nearby = 0, scout = null } = {}) {
+  syncSelection({ king = 0, people = 0, soldiers = 0, directControl = true, followers = 0, followerLabels = [], nearby = 0, scout = null, soldier = null } = {}) {
     this.panelMode = 'units';
     this.controlsKey = null;
     if (!this.buildingControls.hidden) this.buildingControls.hidden = true;
@@ -513,7 +529,13 @@ export class UI {
     const scoutCount = scout ? scout.count : 0;
     const otherPeople = Math.max(0, people - scoutCount);
     let title;
-    if (king > 0 && people > 0) {
+    if (soldiers > 0) {
+      const parts = [];
+      if (king > 0) parts.push('The King');
+      parts.push(`${soldiers} ${soldiers === 1 ? 'soldier' : 'soldiers'}`);
+      if (people > 0) parts.push(`${people} ${people === 1 ? 'person' : 'people'}`);
+      title = parts.join(' + ');
+    } else if (king > 0 && people > 0) {
       title = `King + ${people} ${people === 1 ? 'person' : 'people'}`;
     } else if (king > 0) {
       title = followers > 0
@@ -531,7 +553,11 @@ export class UI {
     if (title === 'No one selected') {
       hint = directControl
         ? 'Click a unit, drag a box, or click a building.'
-        : 'Click the King to select him. Civilians work on their own.';
+        : 'Click the King or a soldier to select them. Civilians work on their own.';
+    } else if (soldiers > 0) {
+      hint = king > 0 || people > 0
+        ? 'Right-click the ground to move the selected units. Soldiers attack a Roman you right-click.'
+        : 'Right-click the ground to move. Right-click a Roman to attack. Return to work sends soldiers to the training camp.';
     } else if (king > 0) {
       if (people > 0) {
         hint = 'Right-click the ground to move the selected units.';
@@ -544,15 +570,38 @@ export class UI {
       hint = 'Click the ground where the scout should look. Careful is slow and harder to spot; quick is fast but easier to spot.';
     } else {
       hint = directControl
-        ? 'Right-click the ground to move. After the town hall is finished, you control only the King.'
+        ? 'Right-click the ground to move. After the town hall is finished, you control only the King and soldiers.'
         : 'Right-click the ground to move. Assigned workers are not selectable.';
     }
 
     setText(this.selectionLabel, 'Selected');
     setText(this.selectionTitle, title);
     setText(this.selectionHint, hint);
-    this.selectionCard.classList.toggle('has-selection', king + people > 0);
+    this.selectionCard.classList.toggle('has-selection', king + people + soldiers > 0);
     this.selectionCard.classList.remove('has-building');
+
+    if (this.soldierControls) {
+      this.soldierControls.hidden = soldiers === 0;
+      if (soldiers > 0 && soldier) {
+        if (this.soldierReturnBtn) {
+          this.soldierReturnBtn.disabled = !soldier.canReturn;
+          this.soldierReturnBtn.title = soldier.canReturn
+            ? soldier.returnReason
+            : (soldier.anyReturning
+              ? 'The selected soldiers are already returning to the camp.'
+              : soldier.returnReason);
+        }
+        const lines = soldier.lines.map((line) =>
+          `${line.name} · ${line.label} (${line.role}) · XP ${line.xp} · Kills ${line.kills} · Battles ${line.battles}${line.status ? ` · ${line.status}` : ''}`,
+        ).join('\n');
+        const extra = soldier.count > soldier.lines.length
+          ? `\n…and ${soldier.count - soldier.lines.length} more` : '';
+        setText(this.soldierStatus, lines + extra);
+        this.soldierKey = `${soldier.count}:${lines}${extra}`;
+      } else {
+        this.soldierKey = null;
+      }
+    }
 
     if (this.scoutControls) {
       this.scoutControls.hidden = scoutCount === 0;
@@ -649,6 +698,9 @@ export class UI {
       info.hall ? 1 : 0,
       info.isLodge ? 1 : 0,
       info.jobs.map((job) => `${job.id}:${job.locked ? 1 : 0}`).join(','),
+      info.trainingCamp
+        ? info.trainingCamp.options.map((o) => `${o.id}:${o.unlocked ? 1 : 0}:${o.needsSmith ? 1 : 0}`).join(',')
+        : '',
     ].join('|');
 
     if (key !== this.controlsKey) {
@@ -703,6 +755,24 @@ export class UI {
           </div>
           <button type="button" class="follow-btn lodge-train-btn" data-action="train-scout">Train scout (${info.costWood} wood)</button>
           <p class="panel-note" data-lodge-note></p>
+        </div>
+      `);
+    }
+
+    if (info.trainingCamp) {
+      const options = info.trainingCamp.options || [];
+      const buttons = options.map((o) =>
+        `<button type="button" class="follow-btn train-btn" data-action="train-soldier" data-soldier="${o.id}">Train ${o.label.toLowerCase()} (${o.costText})</button>`,
+      ).join('');
+      parts.push(`
+        <div class="train-block">
+          <div class="worker-row">
+            <span class="worker-label">Training</span>
+            <span class="worker-spacer"></span>
+            <span class="worker-count"><b data-train-status>Ready</b></span>
+          </div>
+          <p class="panel-note train-role-note" data-train-note></p>
+          <div class="train-list">${buttons}</div>
         </div>
       `);
     }
@@ -764,6 +834,29 @@ export class UI {
       }
       const lodgeNote = this.buildingControls.querySelector('[data-lodge-note]');
       if (lodgeNote) setText(lodgeNote, info.hint || '');
+    }
+
+    if (info.trainingCamp) {
+      const camp = info.trainingCamp;
+      for (const button of this.buildingControls.querySelectorAll('[data-action="train-soldier"]')) {
+        const option = camp.options.find((entry) => entry.id === button.dataset.soldier);
+        if (!option) continue;
+        setText(button, `Train ${option.label.toLowerCase()} (${option.costText})`);
+        button.disabled = !option.canTrain;
+        button.title = option.canTrain
+          ? `${option.role}. Cost: ${option.costText}. Trains a free civilian.`
+          : option.reason;
+      }
+      const status = this.buildingControls.querySelector('[data-train-status]');
+      if (status) {
+        setText(status, camp.training
+          ? `${camp.training.label} · ${Math.ceil(camp.training.remaining || 0)}s`
+          : (camp.options.some((o) => o.canTrain) ? 'Ready' : 'Waiting'));
+      }
+      const roleNote = this.buildingControls.querySelector('[data-train-note]');
+      if (roleNote) {
+        setText(roleNote, camp.options.map((o) => `${o.label}: ${o.role}`).join(' · '));
+      }
     }
 
     if (info.hall) {

@@ -14,6 +14,7 @@ export class CombatSystem {
     this.nav = nav;
     this.cb = callbacks;
     this.c = settings.combat;
+    this.soldierCfg = settings.combat.soldiers;
     this.dayLength = settings.town.dayLengthSeconds;
 
     this.wave = 0;
@@ -151,13 +152,22 @@ export class CombatSystem {
     return { wave: number, count: spawned, strength, gapDays, nextWaveTime: this.nextWaveTime };
   }
 
+  _warningWindow() {
+    const horn = this.town.hornExtraWarningSeconds?.() || 0;
+    return this.c.waves.warningSeconds + horn;
+  }
+
   _updateWaves(now) {
     const lead = this.nextWaveTime - now;
-    const warning = lead > 0 && lead <= this.c.waves.warningSeconds;
+    const window = this._warningWindow();
+    const warning = lead > 0 && lead <= window;
     if (warning && !this.warningWasActive) {
       this.warningWasActive = true;
-      this.cb.notify?.(`Romans are coming! Attack in ${Math.ceil(lead)} seconds.`, 'error');
-    } else if (!warning && lead > this.c.waves.warningSeconds) {
+      const horn = this.town.hornExtraWarningSeconds?.() || 0;
+      this.cb.notify?.(horn > 0
+        ? `The warning horn sounds! Romans are coming! Attack in ${Math.ceil(lead)} seconds.`
+        : `Romans are coming! Attack in ${Math.ceil(lead)} seconds.`, 'error');
+    } else if (!warning && lead > window) {
       this.warningWasActive = false;
     }
     if (now >= this.nextWaveTime) {
@@ -180,7 +190,7 @@ export class CombatSystem {
 
   spawnStressTest() {
     if (this.gameOver) return { ok: false, reason: 'The game is over.' };
-    const count = this._spawnRomans(this.c.stressTest.count, 1, { spreadAll: true });
+    const count = this._spawnRomans(this.c.stressTest.count, 1, { spreadAll: true, ladders: false });
     this.cb.notify?.(`Test: ${count} Roman units spawned.`, 'info');
     return { ok: true, count };
   }
@@ -309,6 +319,10 @@ export class CombatSystem {
       unit.facing = Math.atan2(center.x - pos.x, center.z - pos.z);
       unit.attackTimer = Math.random() * this.c.romans.attackInterval;
       unit.thinkTimer = Math.random() * this.c.romans.thinkInterval;
+      const every = Math.max(1, this.c.romans.ladderEvery || 3);
+      const hasLadder = options.ladders !== false && i % every === 0;
+      unit.hasLadder = hasLadder;
+      if (hasLadder) this.unitSystem.addRomanLadder(unit);
       this._assignInitialTarget(unit, i);
       spawned += 1;
     }
@@ -549,12 +563,13 @@ export class CombatSystem {
     return { x: dx / len, z: dz / len };
   }
 
-  _nearestDefense(unit) {
+  _nearestDefense(unit, allowClimbable = false) {
     let best = null;
     let bestDist = 40;
     for (const b of this.town.buildings) {
       const def = this.settings.buildings.types[b.type];
       if (!def || !def.defense || b.health <= 0) continue;
+      if (def.climbable && !allowClimbable) continue;
       const d = this._buildingEdgeDistance(unit, b);
       if (d < bestDist) {
         bestDist = d;
@@ -581,6 +596,34 @@ export class CombatSystem {
   _romanThink(unit, now) {
     const r = this.c.romans;
     if (this.scouting) this.scouting.soldierSight(unit, now);
+
+    // Stone walls: a Roman with a ladder walks to the wall, climbs it, and drops down the far side.
+    if (unit.climbUid) {
+      const wall = this._buildingByUid(unit.climbUid);
+      const wallDef = wall ? this.settings.buildings.types[wall.type] : null;
+      if (!wall || wall.health <= 0 || !wallDef?.climbable) {
+        unit.climbUid = 0;
+        unit.climbRemaining = -1;
+      } else if (unit.climbRemaining >= 0) {
+        unit.flowDir = null;
+        unit.breachUid = 0;
+        unit.facing = Math.atan2(wall.x - unit.x, wall.z - unit.z);
+        return;
+      } else if (!unit.hasLadder) {
+        unit.climbUid = 0;
+        unit.climbRemaining = -1;
+      } else if (this._buildingEdgeDistance(unit, wall) <= r.attackRange + r.breachReach) {
+        unit.climbRemaining = r.ladderSeconds;
+        unit.flowDir = null;
+        unit.breachUid = 0;
+        return;
+      } else {
+        unit.flowDir = this._dirTowardRect(unit, wall);
+        unit.breachUid = 0;
+        return;
+      }
+    }
+
     const target = this._resolveTarget(unit, true);
     if (!target) {
       unit.flowDir = null;
@@ -603,7 +646,25 @@ export class CombatSystem {
     const step = flow.query(unit.x, unit.z);
     if (step && step.defenseUid) {
       const defense = this._buildingByUid(step.defenseUid);
-      if (defense && defense.health > 0) {
+      const defenseDef = defense ? this.settings.buildings.types[defense.type] : null;
+      if (defense && defense.health > 0 && defenseDef?.defense) {
+        if (defenseDef.climbable) {
+          if (unit.hasLadder) {
+            unit.climbUid = defense.uid;
+            unit.climbRemaining = -1;
+            unit.breachUid = 0;
+            unit.flowDir = this._dirTowardRect(unit, defense);
+          } else {
+            // No ladder: stone cannot be broken by hand, so wait at the wall.
+            unit.breachUid = 0;
+            const pos = this._targetPosition(target);
+            const dx = pos.x - unit.x;
+            const dz = pos.z - unit.z;
+            const len = Math.hypot(dx, dz) || 1;
+            unit.flowDir = { x: dx / len, z: dz / len };
+          }
+          return;
+        }
         unit.breachUid = defense.uid;
         if (this._buildingEdgeDistance(unit, defense) <= r.attackRange + r.breachReach) {
           unit.flowDir = null;
@@ -636,6 +697,71 @@ export class CombatSystem {
     const dz = pos.z - unit.z;
     const len = Math.hypot(dx, dz) || 1;
     unit.flowDir = { x: dx / len, z: dz / len };
+  }
+
+  // Drops the Roman down the far side of a climbed stone wall.
+  _finishClimb(unit, wall) {
+    const r = this.c.romans;
+    let dx = unit.x - wall.x;
+    let dz = unit.z - wall.z;
+    let len = Math.hypot(dx, dz);
+    if (len < 1e-6) {
+      const target = this._resolveTarget(unit, false);
+      const tx = target ? target.ref.x : wall.x;
+      const tz = target ? target.ref.z : wall.z + 1;
+      dx = wall.x - tx;
+      dz = wall.z - tz;
+      len = Math.hypot(dx, dz) || 1;
+    }
+    dx /= len;
+    dz /= len;
+    const hx = wall.width / 2;
+    const hz = wall.depth / 2;
+    const limit = this.terrain.half - 1.4;
+    // Prefer dropping down on the side that faces the target, so a climb always
+    // takes the Roman past the wall instead of back along the same wall line.
+    let gx = dx;
+    let gz = dz;
+    const target = this._resolveTarget(unit, false);
+    if (target) {
+      const pos = this._targetPosition(target);
+      const fx = pos.x - wall.x;
+      const fz = pos.z - wall.z;
+      const fl = Math.hypot(fx, fz);
+      if (fl > 1e-6) {
+        gx = fx / fl;
+        gz = fz / fl;
+      }
+    }
+    const tries = [[gx, gz], [dx, dz], [-dz, dx], [dz, -dx], [-gx, -gz], [-dx, -dz]];
+    let ex = wall.x;
+    let ez = wall.z;
+    for (const [tx, tz] of tries) {
+      const l = Math.hypot(tx, tz);
+      if (l < 1e-6) continue;
+      const ndx = tx / l;
+      const ndz = tz / l;
+      const sx = Math.abs(ndx) > 1e-6 ? hx / Math.abs(ndx) : Infinity;
+      const sz = Math.abs(ndz) > 1e-6 ? hz / Math.abs(ndz) : Infinity;
+      const reach = Math.min(sx, sz) + unit.radius + r.ladderCrossMargin;
+      const cx = wall.x - ndx * reach;
+      const cz = wall.z - ndz * reach;
+      if (cx < -limit || cx > limit || cz < -limit || cz > limit) continue;
+      ex = cx;
+      ez = cz;
+      const cell = this.nav.cellAt(cx, cz);
+      if (cell >= 0 && this.nav.romanWalkable[cell] === 1) break;
+    }
+    unit.x = Math.max(-limit, Math.min(limit, ex));
+    unit.z = Math.max(-limit, Math.min(limit, ez));
+    unit.climbUid = 0;
+    unit.climbRemaining = -1;
+    unit.flowDir = null;
+    unit.breachUid = 0;
+    unit.searchPath = null;
+    unit.searchTarget = null;
+    unit.thinkTimer = 0;
+    this.cb.notify?.(`A Roman soldier climbed the ${wall.label.toLowerCase()} with a ladder.`, 'info');
   }
 
   _romanTryAttack(unit) {
@@ -673,7 +799,46 @@ export class CombatSystem {
     if (unit.attackTimer > 0) return;
     const r = this.c.romans;
     unit.attackTimer = r.attackInterval * (0.85 + Math.random() * 0.3);
+    const def = this.settings.buildings.types[building.type];
+    // Stone walls cannot be pulled down by hand; soldiers must climb them with ladders.
+    if (def?.climbable) return;
     this.damageBuilding(building, unit.damage, unit);
+    if (building.destroyed || building.health <= 0) return;
+    // Sharpened stakes and spike pits hurt the Romans who strike them.
+    if (def?.thorns) {
+      this.damageUnit(unit, def.thorns, building);
+      if (unit.dead || unit.wounded) return;
+    }
+    // Wooden defences can catch fire when Romans attack them.
+    if (def?.material === 'wood' && def.defense && !building.burning) {
+      if (Math.random() < r.fire.igniteChance) {
+        building.burning = true;
+        building.burnRemaining = r.fire.burnSeconds;
+        this.cb.notify?.(`The Romans set fire to the ${building.label.toLowerCase()}!`, 'error');
+        this.cb.onMajorEvent?.('fire', building);
+      }
+    }
+  }
+
+  // Burning wooden defences lose health until the fire dies down or the defence falls.
+  _updateFires(now, dt) {
+    const r = this.c.romans;
+    for (const building of this.town.buildings.slice()) {
+      if (!building.burning || building.health <= 0) continue;
+      const def = this.settings.buildings.types[building.type];
+      if (def?.material !== 'wood') {
+        building.burning = false;
+        building.burnRemaining = 0;
+        continue;
+      }
+      building.burnRemaining = Math.max(0, building.burnRemaining - dt);
+      this.damageBuilding(building, r.fire.damagePerSecond * dt, null);
+      if (building.destroyed || building.health <= 0) continue;
+      if (building.burnRemaining <= 0) {
+        building.burning = false;
+        this.cb.notify?.(`The fire on the ${building.label.toLowerCase()} dies down.`, 'info');
+      }
+    }
   }
 
   _updateRomans(now, dt) {
@@ -682,6 +847,22 @@ export class CombatSystem {
       if (!unit.isRoman || unit.dead || unit.wounded) continue;
       if (unit.attackTimer > 0) unit.attackTimer = Math.max(0, unit.attackTimer - dt);
       unit.thinkTimer -= dt;
+
+      // While climbing a stone wall the soldier holds still until the ladder timer ends.
+      if (unit.climbUid) {
+        const wall = this._buildingByUid(unit.climbUid);
+        if (!wall || wall.health <= 0) {
+          unit.climbUid = 0;
+          unit.climbRemaining = -1;
+        } else if (unit.climbRemaining >= 0) {
+          unit.flowDir = null;
+          unit.breachUid = 0;
+          unit.facing = Math.atan2(wall.x - unit.x, wall.z - unit.z);
+          unit.climbRemaining -= dt;
+          if (unit.climbRemaining <= 0) this._finishClimb(unit, wall);
+          continue;
+        }
+      }
 
       // A soldier who spots a player scout breaks off to chase and catch the scout.
       if (unit.chaseScoutId !== null && unit.chaseScoutId !== undefined) {
@@ -850,6 +1031,145 @@ export class CombatSystem {
     }
   }
 
+  // ---------- Town soldiers ----------
+
+  _soldierType(unit) {
+    return this.soldierCfg.types[unit.soldierType] || null;
+  }
+
+  _nearestSoldierTarget(unit, radius) {
+    let best = null;
+    let bestDist = radius;
+    for (const roman of this._romanMap.values()) {
+      if (roman.dead || roman.wounded) continue;
+      const d = Math.hypot(roman.x - unit.x, roman.z - unit.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = roman;
+      }
+    }
+    return best;
+  }
+
+  _soldierAttackDamage(unit, type) {
+    let damage = type.damage * (1 + (unit.xp || 0) * this.soldierCfg.xpDamagePerPoint);
+    damage *= 1 + (this.town.soldierDamageBonus?.() || 0);
+    return damage;
+  }
+
+  _soldierThink(unit, type) {
+    const cfg = this.soldierCfg;
+    let target = unit.soldierTargetId !== null && unit.soldierTargetId !== undefined
+      ? this._romanMap.get(unit.soldierTargetId) : null;
+    if (target && (target.dead || target.wounded)) target = null;
+    if (!target && unit.soldierTargetId !== null && unit.soldierTargetId !== undefined) {
+      unit.soldierTargetId = null;
+      unit.soldierChaseKey = null;
+      unit.soldierGoal = null;
+    }
+
+    // A player move order keeps them walking; they fight once they arrive.
+    if (!target && (unit.goal || unit.path)) {
+      unit.soldierChaseKey = null;
+      unit.soldierGoal = null;
+      return;
+    }
+    if (!target) {
+      target = this._nearestSoldierTarget(unit, cfg.defendRadius);
+      if (target) unit.soldierTargetId = target.id;
+    }
+    if (!target) {
+      if (unit.soldierChaseKey) this.unitSystem.stopUnit(unit);
+      unit.soldierChaseKey = null;
+      unit.soldierGoal = null;
+      return;
+    }
+    unit.soldierTargetId = target.id;
+    const d = Math.hypot(target.x - unit.x, target.z - unit.z);
+    if (d <= type.range) {
+      if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+      unit.soldierChaseKey = null;
+      unit.soldierGoal = null;
+      return;
+    }
+    const goalKey = `${target.id}:${Math.floor(target.x * 2)}:${Math.floor(target.z * 2)}`;
+    if (unit.soldierChaseKey === goalKey && unit.goal && unit.soldierGoal &&
+      Math.hypot(unit.soldierGoal.x - target.x, unit.soldierGoal.z - target.z) <= 1) return;
+
+    let gx = target.x;
+    let gz = target.z;
+    if (!this.nav.isWalkableWorld(gx, gz, 'town')) {
+      const dx = target.x - unit.x;
+      const dz = target.z - unit.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const back = Math.max(0.2, len - 1.0);
+      gx = unit.x + (dx / len) * back;
+      gz = unit.z + (dz / len) * back;
+      if (!this.nav.isWalkableWorld(gx, gz, 'town')) {
+        unit.soldierChaseKey = null;
+        unit.soldierGoal = null;
+        return;
+      }
+    }
+    if (this.unitSystem.moveToPoint(unit, gx, gz, this.nav)) {
+      unit.soldierChaseKey = goalKey;
+      unit.soldierGoal = { x: target.x, z: target.z };
+    } else {
+      unit.soldierChaseKey = null;
+      unit.soldierGoal = null;
+    }
+  }
+
+  _updateSoldiers(now, dt) {
+    const cfg = this.soldierCfg;
+    for (const unit of this.town._soldiers()) {
+      if (unit.dead || unit.wounded || unit.inTraining || unit.returningToWork) continue;
+      const type = this._soldierType(unit);
+      if (!type) continue;
+      if (unit.attackTimer > 0) unit.attackTimer = Math.max(0, unit.attackTimer - dt);
+      unit.thinkTimer -= dt;
+      if (unit.thinkTimer <= 0) {
+        unit.thinkTimer = 0.25 * (0.8 + Math.random() * 0.4);
+        this._soldierThink(unit, type);
+      }
+      let target = unit.soldierTargetId !== null && unit.soldierTargetId !== undefined
+        ? this._romanMap.get(unit.soldierTargetId) : null;
+      if (target && (target.dead || target.wounded)) {
+        target = null;
+        unit.soldierTargetId = null;
+        unit.soldierChaseKey = null;
+        unit.soldierGoal = null;
+      } else if (!target && unit.soldierTargetId !== null && unit.soldierTargetId !== undefined) {
+        unit.soldierTargetId = null;
+        unit.soldierChaseKey = null;
+        unit.soldierGoal = null;
+      }
+      if (!target) continue;
+      const d = Math.hypot(target.x - unit.x, target.z - unit.z);
+      if (d > type.range) continue;
+      if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+      unit.soldierChaseKey = null;
+      unit.soldierGoal = null;
+      unit.facing = Math.atan2(target.x - unit.x, target.z - unit.z);
+      if (unit.attackTimer > 0) continue;
+      unit.attackTimer = type.attackInterval * (0.85 + Math.random() * 0.3);
+      let damage = this._soldierAttackDamage(unit, type);
+      if (type.cavalryBonus && target.cavalry) damage *= type.cavalryBonus;
+      unit.xp = (unit.xp || 0) + cfg.xpPerAttack;
+      this.damageUnit(target, damage, unit);
+      if (target.dead || target.wounded) {
+        unit.xp += cfg.xpPerKill;
+        unit.battles = (unit.battles || 0) + 1;
+        if (target.dead) unit.kills = (unit.kills || 0) + 1;
+        const outcome = target.dead ? 'killed' : 'wounded';
+        this.cb.notify?.(`${unit.name || 'A soldier'} ${outcome} a Roman.`, 'info');
+        unit.soldierTargetId = null;
+        unit.soldierChaseKey = null;
+        unit.soldierGoal = null;
+      }
+    }
+  }
+
   // ---------- Damage, wounds and death ----------
 
   damageUnit(unit, amount, source = null) {
@@ -873,6 +1193,13 @@ export class CombatSystem {
   _woundUnit(unit) {
     const w = this.c.wounds;
     unit.wounded = true;
+    unit.climbUid = 0;
+    unit.climbRemaining = -1;
+    unit.searchPath = null;
+    unit.searchTarget = null;
+    unit.soldierTargetId = null;
+    unit.soldierChaseKey = null;
+    unit.soldierGoal = null;
     unit.health = Math.max(1, Math.round(unit.maxHealth * w.woundedHealthFraction));
     const care = unit.team === 'town' && this.careAvailable();
     unit.recoverAt = this._now() + (care ? w.healerRecoverSeconds : w.recoverSeconds);
@@ -890,7 +1217,8 @@ export class CombatSystem {
     this.unitSystem.setSelected(unit, false);
     if (unit.isKing) this.cb.notify?.('The King is wounded!', 'error');
     else if (unit.team === 'town') {
-      this.cb.notify?.(unit.militia ? 'A militia fighter was wounded.' : 'A civilian was wounded.', 'info');
+      if (unit.soldierType) this.cb.notify?.(`${unit.name || 'A soldier'} was wounded.`, 'info');
+      else this.cb.notify?.(unit.militia ? 'A militia fighter was wounded.' : 'A civilian was wounded.', 'info');
     }
   }
 
@@ -904,6 +1232,8 @@ export class CombatSystem {
         this.cb.notify?.('The King has fallen!', 'error');
       } else if (unit.isScout) {
         this.cb.notify?.('A scout has been killed.', 'error');
+      } else if (unit.soldierType) {
+        this.cb.notify?.(`${unit.name || 'A soldier'} has died.`, 'error');
       } else {
         this.cb.notify?.(unit.militia ? 'A militia fighter has died.' : 'A civilian has died.', 'error');
       }
@@ -933,9 +1263,16 @@ export class CombatSystem {
         unit.militiaChaseKey = null;
         unit.chaseGoal = null;
         unit.wanderPause = null;
+        unit.soldierTargetId = null;
+        unit.soldierChaseKey = null;
+        unit.soldierGoal = null;
       }
       if (unit.isKing) this.cb.notify?.('The King has recovered.', 'info');
-      else if (unit.team === 'town') this.cb.notify?.('A wounded civilian has recovered.', 'info');
+      else if (unit.team === 'town') {
+        this.cb.notify?.(unit.soldierType
+          ? `${unit.name || 'A soldier'} has recovered.`
+          : 'A wounded civilian has recovered.', 'info');
+      }
     }
   }
 
@@ -949,12 +1286,17 @@ export class CombatSystem {
 
   damageBuilding(building, amount, source = null) {
     if (!building || building.destroyed || building.health <= 0 || amount <= 0) return;
+    const def = this.settings.buildings.types[building.type];
+    // Stone walls need siege weapons; Roman foot soldiers cannot pull them down by hand.
+    if (def?.climbable && source && source.isRoman) return;
     building.health = Math.max(0, building.health - amount);
     building.lastDamagedAt = this._now();
     this._lootBuilding(building);
     if (building.health > 0) return;
 
     building.destroyed = true;
+    building.burning = false;
+    building.burnRemaining = 0;
     const wasCompletedHall = building.type === 'townHall' && building.completed;
     const label = building.label.toLowerCase();
     this.scouting?.onBuildingRemoved(building);
@@ -979,9 +1321,14 @@ export class CombatSystem {
         unit.breachUid = 0;
         unit.searchPath = null;
         unit.searchTarget = null;
+        unit.climbUid = 0;
+        unit.climbRemaining = -1;
       }
       unit.militiaTargetId = null;
       unit.militiaChaseKey = null;
+      unit.soldierTargetId = null;
+      unit.soldierChaseKey = null;
+      unit.soldierGoal = null;
     }
     this.cb.onGameOver?.(reason);
   }
@@ -1044,7 +1391,9 @@ export class CombatSystem {
 
     this._updateWaves(now);
     this._updateWounded(now);
+    this._updateFires(now, dt);
     this._updateMilitia(now, dt);
+    this._updateSoldiers(now, dt);
     this._updateRomans(now, dt);
     const raidNow = this._aliveRomans().length > 0;
     this.town.setRaidActive?.(raidNow);
@@ -1060,7 +1409,7 @@ export class CombatSystem {
   getStatus() {
     const now = this._now();
     const lead = this.nextWaveTime - now;
-    const warning = !this.gameOver && lead > 0 && lead <= this.c.waves.warningSeconds;
+    const warning = !this.gameOver && lead > 0 && lead <= this._warningWindow();
     const romansAlive = this._aliveRomans().length;
     const hallDeadline = this.hallLostAt !== null
       ? Math.max(0, Math.ceil(this.hallLostAt + this.c.gameOver.hallRebuildDays * this.dayLength - now))
