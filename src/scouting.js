@@ -31,6 +31,7 @@ export class ScoutingSystem {
     this.waveScoutsSent = 0;
     this._lastReportNotifyAt = -Infinity;
     this._lastReportNotifyKey = '';
+    this._seenCamps = new Map();
     this.testReveal = false;
 
     this.markers = new THREE.Group();
@@ -64,6 +65,7 @@ export class ScoutingSystem {
     this.waveScoutsSent = 0;
     this._lastReportNotifyAt = -Infinity;
     this._lastReportNotifyKey = '';
+    this._seenCamps = new Map();
     this._markerDirty = true;
   }
 
@@ -464,6 +466,18 @@ export class ScoutingSystem {
     }
   }
 
+  // Update 7: scouts who see a camp report where it is and how big it is.
+  _updateCampSighting(scout, sightRadius, now) {
+    const camps = this.combat.camps;
+    if (!camps) return;
+    for (const camp of camps.living()) {
+      if (this._seenCamps.get(camp.id) === camp.stage) continue;
+      if (Math.hypot(camp.x - scout.x, camp.z - scout.z) > sightRadius + camps.stageOf(camp).radius * 0.5) continue;
+      this._seenCamps.set(camp.id, camp.stage);
+      this.notify(`Scout report: a Roman ${camps.stageOf(camp).label.toLowerCase()} at the ${camp.siteName} site.`, 'info');
+    }
+  }
+
   _updatePlayerScouts(dt, now) {
     const s = this.cfg;
     for (const scout of this.unitSystem.units) {
@@ -499,6 +513,18 @@ export class ScoutingSystem {
         else if (other.isRomanScout) scouts++;
       }
       this._updateArmyReport(scout, soldiers, scouts, now);
+      this._updateCampSighting(scout, sightRadius, now);
+      // Update 7: a scout looking out while the Romans rest reports them regrouping.
+      const restUntil = this.combat.restUntil || 0;
+      if (restUntil > now && !this.combat.regroupReported && scout.scoutState === 'observe') {
+        this.combat.regroupReported = true;
+        const days = Math.max(1, Math.ceil((restUntil - now) / this.settings.town.dayLengthSeconds));
+        this.playerReport = {
+          soldiers: 0, scouts: 0, total: 0, at: now, wave: this.combat.wave, by: scout.id,
+          regrouping: true, restDays: days,
+        };
+        this.notify(`Scout report: the Romans are regrouping after a heavy defeat. No attack for about ${days} ${days === 1 ? 'day' : 'days'}.`, 'info');
+      }
     }
   }
 
@@ -737,11 +763,15 @@ export class ScoutingSystem {
     let text = `Romans know: ${known.length} ${known.length === 1 ? 'building' : 'buildings'}${names.length ? ` (${names.join(', ')})` : ''} · ${kingText}`;
     if (this.playerReport) {
       const r = this.playerReport;
-      text += ` · Scout report: ${r.soldiers} soldiers, ${r.scouts} scouts`;
+      text += r.regrouping
+        ? ` · Scout report: Romans regrouping, next attack in about ${r.restDays || 1} ${(r.restDays || 1) === 1 ? 'day' : 'days'}`
+        : ` · Scout report: ${r.soldiers} soldiers, ${r.scouts} scouts`;
     }
     const mine = this.unitSystem.units.filter((u) => u.isScout && !u.dead).length;
     const theirs = this.unitSystem.units.filter((u) => u.isRomanScout && !u.dead).length;
     text += ` · Scouts: ${mine} yours, ${theirs} Roman`;
+    const campsText = this.combat.camps?.readoutText?.();
+    if (campsText) text += ` · ${campsText}`;
     return text;
   }
 

@@ -18,10 +18,10 @@
         <section class="brand panel" aria-label="About and controls">
           <div class="brand-kicker">
             <span class="kicker">South West Devon</span>
-            <span class="tag">Update 6</span>
+            <span class="tag">Update 7</span>
           </div>
           <h1>First Romans</h1>
-          <p class="brand-copy">Gather, build and grow the town through day and night. Upgrade the town hall, research tier 1 to 3, train soldiers and raise defences to keep the tribe alive against the Romans.</p>
+          <p class="brand-copy">Gather, build and grow the town through day and night. Upgrade the town hall, research tier 1 to 3, train soldiers, raid Roman camps for supplies or burn them, and hold the tribe against waves that grow in number, armour and tactics.</p>
           <div class="rule" aria-hidden="true"></div>
           <dl class="controls">
             <div class="control-row">
@@ -58,7 +58,11 @@
             </div>
             <div class="control-row">
               <dt>Soldier</dt>
-              <dd>Right-click ground to move <span class="or">/</span> Roman to attack</dd>
+              <dd>Right-click ground to move <span class="or">/</span> Roman, camp or cart to attack</dd>
+            </div>
+            <div class="control-row">
+              <dt>Raid camp</dt>
+              <dd>Attack, steal supplies or burn <span class="or">/</span> retreat</dd>
             </div>
             <div class="control-row">
               <dt><kbd>1</kbd>–<kbd>0</kbd><kbd>R</kbd><kbd>Esc</kbd></dt>
@@ -80,8 +84,11 @@
             <button type="button" class="test-btn" data-test="spawn300" title="Spawn 300 Roman units for the stress test">Spawn 300 units</button>
             <button type="button" class="test-btn" data-test="resources" title="Fill the town stores with resources for testing">Give resources</button>
             <button type="button" class="test-btn" data-test="intel" aria-pressed="false" title="Reveal the whole map and show what the Romans know (M)">Show intel</button>
+            <button type="button" class="test-btn" data-test="showCamps" aria-pressed="false" title="Show every Roman camp on the map and list what each one holds">Show camps</button>
+            <button type="button" class="test-btn" data-test="campStage" title="Move every living Roman camp on to its next stage">Grow camps</button>
           </div>
           <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
+          <p id="camps-readout" class="intel-readout" aria-live="polite" hidden></p>
         </section>
         <section class="time-panel panel" aria-label="Time controls">
           <div class="time-head">
@@ -182,6 +189,14 @@
                 <span class="people-label">Wounded</span>
                 <span class="people-value"><b id="hud-wounded">0</b> wounded</span>
               </div>
+              <div class="people-row">
+                <span class="people-label">Camps</span>
+                <span class="people-value"><b id="hud-camps">1 camp · room 4</b></span>
+              </div>
+              <div class="people-row">
+                <span class="people-label">Roman anger</span>
+                <span class="people-value anger-value"><span class="anger-bar" id="hud-anger-bar" data-level="low" title="Roman anger. Raids and attacks raise it; it cools over time. At 100 the Romans strike early."><span class="anger-fill" id="hud-anger-fill"></span></span><b id="hud-anger">0</b></span>
+              </div>
             </div>
           </section>
 
@@ -204,6 +219,12 @@
               <p id="scout-status" class="scout-status" aria-live="polite">Scout idle.</p>
             </div>
             <div id="soldier-controls" class="soldier-controls" hidden>
+              <div class="soldier-raid-row" role="group" aria-label="Raid Roman camps">
+                <button type="button" class="follow-btn soldier-raid-btn" data-action="raid" data-mode="attack" title="Attack the nearest Roman camp: fight its guards and destroy it">Attack camp</button>
+                <button type="button" class="follow-btn soldier-raid-btn" data-action="raid" data-mode="steal" title="Steal supplies from the nearest Roman camp for the town stores">Steal supplies</button>
+                <button type="button" class="follow-btn soldier-raid-btn" data-action="raid" data-mode="burn" title="Burn the nearest Roman camp. It loses supplies, structures and health">Burn camp</button>
+                <button type="button" class="follow-btn soldier-raid-btn soldier-return-btn" data-action="retreat" title="Pull raiding soldiers back to the town">Retreat</button>
+              </div>
               <button type="button" class="follow-btn soldier-return-btn" data-action="return-soldiers" title="Send the selected soldiers to the training camp">Return to civilian work (1 day)</button>
               <p id="soldier-status" class="soldier-status" aria-live="polite"></p>
             </div>

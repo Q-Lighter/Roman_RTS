@@ -3,8 +3,11 @@
 
 export const SETTINGS = {
   map: {
-    size: 140,
-    segments: 120,
+    // Update 7 enlarged the map to 200 so four Roman camps fit at the edges.
+    size: 200,
+    // Old saves used a smaller map; their explored-land grid is stretched to the new size.
+    legacySizes: [140],
+    segments: 150,
     baseHeight: 0,
     slopeSampleEps: 0.35,
     pickStep: 0.6,
@@ -27,6 +30,16 @@ export const SETTINGS = {
       { name: 'Far North East', x: 47, z: -40, height: 9, radius: 17 },
       { name: 'Far South East', x: 47, z: 47, height: 10, radius: 19 },
       { name: 'Far South West', x: -45, z: 45, height: 8, radius: 16 },
+      // Update 7: steep ridge hills at the map edges. Camps form on these slopes, where the
+      // town cannot build, and the camps stay inside the map near the edges.
+      { name: 'North West Edge', x: -77.8, z: -77.8, height: 28, radius: 40 },
+      { name: 'North Edge', x: 0, z: -110, height: 28, radius: 40 },
+      { name: 'North East Edge', x: 77.8, z: -77.8, height: 28, radius: 40 },
+      { name: 'East Edge', x: 110, z: 0, height: 28, radius: 40 },
+      { name: 'South East Edge', x: 77.8, z: 77.8, height: 28, radius: 40 },
+      { name: 'South Edge', x: 0, z: 110, height: 28, radius: 40 },
+      { name: 'South West Edge', x: -77.8, z: 77.8, height: 28, radius: 40 },
+      { name: 'West Edge', x: -110, z: 0, height: 28, radius: 40 },
     ],
   },
 
@@ -1492,6 +1505,121 @@ export const SETTINGS = {
     ],
   },
 
+  // Update 7: Roman camps, raiding, supplies, anger, carts and heavy-defeat rests.
+  camps: {
+    sitesPerGame: 4,
+    // Camp sites sit on the steep lower slopes of the edge hills (about 14 units in from the
+    // map edge), on ground the town cannot build on. Their inner side reaches flat ground, so
+    // after a camp falls the town can raise a building on the site (where allowed) to hold it.
+    // A game picks sitesPerGame of these at random, so camp places vary between games.
+    candidates: [
+      { id: 'n1', name: 'North West', x: -17.9, z: -84.1 },
+      { id: 'n2', name: 'North East', x: 17.9, z: -84.1 },
+      { id: 'e1', name: 'East North', x: 84.1, z: -17.9 },
+      { id: 'e2', name: 'East South', x: 84.1, z: 17.9 },
+      { id: 's1', name: 'South East', x: 17.9, z: 84.1 },
+      { id: 's2', name: 'South West', x: -17.9, z: 84.1 },
+      { id: 'w1', name: 'West South', x: -84.1, z: 17.9 },
+      { id: 'w2', name: 'West North', x: -84.1, z: -17.9 },
+    ],
+    siteMaxStage: 3,
+    // Camps grow from stage 0 to 3. Capacity is the most soldiers a camp can house and send.
+    // Siege weapons are not part of Update 7 (they come in Update 11).
+    stages: [
+      {
+        id: 'scout', label: 'Scout camp', capacity: 4, radius: 6, health: 120, garrison: 2,
+        sendsWaves: false, upgradeDays: 1.0, upgradeSupplies: 15, supplyPerDay: 14,
+        maxStructures: 2, maxRoads: 2, troops: { legionary: 1 }, carts: false,
+      },
+      {
+        id: 'marching', label: 'Marching camp', capacity: 14, radius: 8.5, health: 260, garrison: 5,
+        sendsWaves: true, upgradeDays: 1.5, upgradeSupplies: 30, supplyPerDay: 18,
+        maxStructures: 5, maxRoads: 4, troops: { legionary: 0.8, auxiliary: 0.2 }, carts: false,
+      },
+      {
+        id: 'large', label: 'Large camp', capacity: 34, radius: 11, health: 520, garrison: 8,
+        sendsWaves: true, upgradeDays: 2.0, upgradeSupplies: 45, supplyPerDay: 24,
+        maxStructures: 8, maxRoads: 8,
+        troops: { legionary: 0.55, auxiliary: 0.15, slinger: 0.15, cavalry: 0.15 },
+        carts: true, cartEveryDays: 0.7,
+      },
+      {
+        id: 'encampment', label: 'Military encampment', capacity: 80, radius: 14, health: 900, garrison: 12,
+        sendsWaves: true, upgradeDays: 0, upgradeSupplies: 0, supplyPerDay: 30,
+        maxStructures: 12, maxRoads: 12, hasGeneral: true,
+        troops: { legionary: 0.4, auxiliary: 0.12, slinger: 0.16, cavalry: 0.16, veteran: 0.16 },
+        carts: true, cartEveryDays: 0.6,
+      },
+    ],
+    growth: {
+      startSupplies: 30,
+      maxSupplies: 100,
+      minSupplies: 12,
+      structureEveryDays: 0.5,
+      roadEveryDays: 0.4,
+      starvingCapacityFactor: 0.25,
+      foundingDelayDays: 1.25,
+      seedStructuresByStage: [1, 2, 3, 4],
+      seedRoadsByStage: [0, 1, 2, 4],
+    },
+    raid: {
+      range: 2.4,
+      reach: 1.2,
+      stealIntervalSeconds: 0.7,
+      stealPerSecond: 7,
+      lootFoodPerSupply: 1,
+      lootWoodPerSupply: 0.6,
+      burnSeconds: 10,
+      burnDamagePerSecond: 22,
+      burnSupplyPerSecond: 1.2,
+    },
+    cart: {
+      speed: 1.7,
+      health: 45,
+      cargo: 20,
+      deliveredSupplies: 12,
+      travelDistance: 26,
+      maxCarts: 1,
+      spawnOffsetFactor: 0.4,
+      pickupRange: 1.4,
+    },
+    alarm: {
+      seconds: 7,
+      cartSeconds: 4,
+      retreatSeconds: 1.5,
+    },
+    anger: {
+      max: 100,
+      coolPerDay: 9,
+      raidStart: 4,
+      stealPerSupply: 0.25,
+      burnStart: 12,
+      destroyCamp: 22,
+      ambushCart: 12,
+      killDefender: 1.5,
+      warning: 12,
+      earlyAttackAt: 100,
+      dropAfterEarly: 45,
+    },
+    earlyAttack: { delaySeconds: 18, countFactor: 0.55, strengthFactor: 0.75 },
+    heavyDefeat: {
+      minSoldiers: 8,
+      killFraction: 0.8,
+      restDaysBase: 2.5,
+      restDaysPerSoldier: 0.05,
+      restDaysMax: 6,
+      preparedStrengthBonus: 0.15,
+      maxPreparedBonus: 0.3,
+    },
+    campReturn: { delayDays: 2, forceMarchDelayDays: 0.75, garrisonPad: 2.5, buildingPad: 1.5 },
+    test: {
+      markerColor: 0xff5a4a,
+      markerLift: 0.45,
+      markerOpacity: 0.9,
+      ringSegments: 32,
+    },
+  },
+
   combat: {
     health: {
       king: 180,
@@ -1632,6 +1760,48 @@ export const SETTINGS = {
         igniteChance: 0.22,
         burnSeconds: 14,
         damagePerSecond: 6,
+      },
+      // Update 7: Roman troop types. Camps add types as they grow; after the unit limit
+      // is reached, waves also gain armour and tactics from postCap below.
+      types: {
+        legionary: {
+          label: 'Legionary', healthMult: 1, damageMult: 1, speedMult: 1, armour: 0, range: 0,
+          attackIntervalMult: 1, buildingDamageMult: 1, ladder: true,
+        },
+        auxiliary: {
+          label: 'Auxiliary', healthMult: 0.8, damageMult: 0.85, speedMult: 1.2, armour: 0, range: 0,
+          attackIntervalMult: 1, buildingDamageMult: 1, ladder: true, scale: 0.93,
+        },
+        slinger: {
+          label: 'Slinger', healthMult: 0.7, damageMult: 0.8, speedMult: 1.08, armour: 0, range: 7.5,
+          attackIntervalMult: 1.5, buildingDamageMult: 0.6, ladder: false, noShield: true,
+        },
+        cavalry: {
+          label: 'Cavalry', healthMult: 1.45, damageMult: 1.35, speedMult: 1.45, armour: 0.05, range: 0,
+          attackIntervalMult: 1, buildingDamageMult: 1, ladder: false, cavalry: true,
+        },
+        veteran: {
+          label: 'Veteran', healthMult: 1.55, damageMult: 1.3, speedMult: 0.98, armour: 0.2, range: 0,
+          attackIntervalMult: 0.95, buildingDamageMult: 1, ladder: true,
+        },
+        general: {
+          label: 'General', healthMult: 3.6, damageMult: 1.8, speedMult: 1.05, armour: 0.25, range: 0,
+          attackIntervalMult: 0.9, buildingDamageMult: 1, ladder: false, general: true, scale: 1.08,
+        },
+      },
+      postCap: {
+        armourPerWave: 0.015,
+        maxArmour: 0.35,
+        tacticEveryWaves: 4,
+        maxTacticLevel: 3,
+        tacticBlockPerLevel: 0.12,
+        tacticBlockMax: 0.36,
+        tacticBuildingDamagePerLevel: 0.12,
+        auxiliarySuppress: 0.3,
+        extraVeteran: 0.25,
+        extraCavalry: 0.12,
+        extraSlinger: 0.08,
+        rampWaves: 8,
       },
     },
     waves: {

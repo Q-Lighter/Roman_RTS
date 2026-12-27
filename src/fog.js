@@ -24,6 +24,33 @@ export function decodeBytes(text) {
   }
 }
 
+// Update 7: the 200-unit map has a 400 x 400 fog grid, so explored land is stored as
+// packed bits with a 'b1.' prefix to keep saves small. Raw base64 from older saves still loads.
+export function encodeExplored(bytes) {
+  const length = bytes.length;
+  const packed = new Uint8Array(4 + Math.ceil(length / 8));
+  packed[0] = length & 255;
+  packed[1] = (length >> 8) & 255;
+  packed[2] = (length >> 16) & 255;
+  packed[3] = (length >>> 24) & 255;
+  for (let i = 0; i < length; i++) {
+    if (bytes[i]) packed[4 + (i >> 3)] |= 1 << (i & 7);
+  }
+  return `b1.${encodeBytes(packed)}`;
+}
+
+export function decodeExplored(text) {
+  if (typeof text !== 'string') return null;
+  if (!text.startsWith('b1.')) return decodeBytes(text);
+  const packed = decodeBytes(text.slice(3));
+  if (!packed || packed.length < 4) return null;
+  const length = (packed[0] | (packed[1] << 8) | (packed[2] << 16) | (packed[3] << 24)) >>> 0;
+  if (length === 0 || packed.length < 4 + Math.ceil(length / 8)) return null;
+  const out = new Uint8Array(length);
+  for (let i = 0; i < length; i++) out[i] = (packed[4 + (i >> 3)] >> (i & 7)) & 1;
+  return out;
+}
+
 export class FogOfWar {
   constructor(scene, terrain, nav, settings) {
     this.scene = scene;
@@ -138,18 +165,30 @@ export class FogOfWar {
     this._writeTexture();
   }
 
+  // Accepts this grid, or an older smaller map grid which is scaled onto the new map.
   restoreExplored(bytes) {
-    if (!bytes || bytes.length !== this.count) {
-      this.explored.fill(0);
-    } else {
+    this.explored.fill(0);
+    if (bytes && bytes.length === this.count) {
       this.explored.set(bytes);
+    } else if (bytes && bytes.length > 0) {
+      const colsOld = Math.round(Math.sqrt(bytes.length));
+      if (colsOld * colsOld === bytes.length && colsOld !== this.cols) {
+        const ratio = this.cols / colsOld;
+        for (let iz = 0; iz < this.cols; iz++) {
+          const oz = Math.min(colsOld - 1, Math.floor((iz + 0.5) / ratio));
+          for (let ix = 0; ix < this.cols; ix++) {
+            const ox = Math.min(colsOld - 1, Math.floor((ix + 0.5) / ratio));
+            if (bytes[oz * colsOld + ox]) this.explored[iz * this.cols + ix] = 1;
+          }
+        }
+      }
     }
     this.dirty = true;
     this.timeSince = this.cfg.refreshSeconds;
   }
 
   exportExplored() {
-    return encodeBytes(this.explored);
+    return encodeExplored(this.explored);
   }
 
   setTestReveal(value, town, unitSystem) {

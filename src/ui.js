@@ -49,9 +49,13 @@ export class UI {
     this.soldierControls = document.getElementById('soldier-controls');
     this.soldierStatus = document.getElementById('soldier-status');
     this.soldierReturnBtn = this.soldierControls ? this.soldierControls.querySelector('[data-action="return-soldiers"]') : null;
+    this.soldierRetreatBtn = this.soldierControls ? this.soldierControls.querySelector('[data-action="retreat"]') : null;
     this.soldierKey = null;
     this.intelReadout = document.getElementById('intel-readout');
     this.intelBtn = document.querySelector('.test-btn[data-test="intel"]');
+    this.campsReadout = document.getElementById('camps-readout');
+    this.showCampsBtn = document.querySelector('.test-btn[data-test="showCamps"]');
+    this.campStageBtn = document.querySelector('.test-btn[data-test="campStage"]');
     this.followControls = document.getElementById('follow-controls');
     this.followBtn = this.followControls ? this.followControls.querySelector('[data-action="follow"]') : null;
     this.dismissBtn = this.followControls ? this.followControls.querySelector('[data-action="dismiss"]') : null;
@@ -89,6 +93,10 @@ export class UI {
       militia: document.getElementById('hud-militia'),
       soldiers: document.getElementById('hud-soldiers'),
       wounded: document.getElementById('hud-wounded'),
+      camps: document.getElementById('hud-camps'),
+      anger: document.getElementById('hud-anger'),
+      angerFill: document.getElementById('hud-anger-fill'),
+      angerBar: document.getElementById('hud-anger-bar'),
     };
     for (const key of Object.keys(this.settings.town.resources)) {
       this.hud.resources[key] = {
@@ -156,6 +164,8 @@ export class UI {
         if (!button || button.disabled) return;
         button.blur();
         if (button.dataset.action === 'return-soldiers') this.cb.onReturnSoldiers?.();
+        else if (button.dataset.action === 'raid') this.cb.onRaidSoldiers?.(button.dataset.mode);
+        else if (button.dataset.action === 'retreat') this.cb.onRetreatSoldiers?.();
       });
     }
 
@@ -166,6 +176,8 @@ export class UI {
         else if (button.dataset.test === 'spawn300') this.cb.onSpawnStress?.();
         else if (button.dataset.test === 'resources') this.cb.onGiveResources?.();
         else if (button.dataset.test === 'intel') this.cb.onToggleIntel?.();
+        else if (button.dataset.test === 'showCamps') this.cb.onShowCamps?.();
+        else if (button.dataset.test === 'campStage') this.cb.onAdvanceCampStage?.();
       });
     }
 
@@ -291,6 +303,36 @@ export class UI {
   updateTestInfo({ fps = 0, units = 0 } = {}) {
     setText(this.testFps, String(fps));
     setText(this.testUnits, String(units));
+  }
+
+  // Update 7: camp count, army room and the Roman anger meter.
+  updateCamps(summary) {
+    if (!summary || !this.hud) return;
+    if (this.hud.camps) {
+      const label = summary.count === 1 ? 'camp' : 'camps';
+      setText(this.hud.camps, `${summary.count} ${label} · room ${summary.capacity}`);
+    }
+    setText(this.hud.anger, String(summary.anger));
+    if (this.hud.angerFill) {
+      const pct = Math.max(0, Math.min(100, (summary.anger / Math.max(1, summary.angerMax)) * 100));
+      this.hud.angerFill.style.width = `${pct.toFixed(0)}%`;
+    }
+    if (this.hud.angerBar) {
+      const level = summary.anger >= 80 ? 'high' : summary.anger >= 40 ? 'mid' : 'low';
+      if (this.hud.angerBar.dataset.level !== level) this.hud.angerBar.dataset.level = level;
+    }
+  }
+
+  updateCampsReadout(active = false, text = '') {
+    if (this.showCampsBtn) {
+      this.showCampsBtn.classList.toggle('is-active', active);
+      this.showCampsBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      setText(this.showCampsBtn, active ? 'Hide camps' : 'Show camps');
+    }
+    if (this.campsReadout) {
+      this.campsReadout.hidden = !active;
+      if (active) setText(this.campsReadout, text);
+    }
   }
 
   updateIntel({ active = false, text = '' } = {}) {
@@ -556,8 +598,8 @@ export class UI {
         : 'Click the King or a soldier to select them. Civilians work on their own.';
     } else if (soldiers > 0) {
       hint = king > 0 || people > 0
-        ? 'Right-click the ground to move the selected units. Soldiers attack a Roman you right-click.'
-        : 'Right-click the ground to move. Right-click a Roman to attack. Return to work sends soldiers to the training camp.';
+        ? 'Right-click the ground to move the selected units. Soldiers attack a Roman or camp you right-click.'
+        : 'Right-click the ground to move. Right-click a Roman, camp or cart to attack. Raid buttons attack, steal, burn or retreat.';
     } else if (king > 0) {
       if (people > 0) {
         hint = 'Right-click the ground to move the selected units.';
@@ -591,13 +633,19 @@ export class UI {
               ? 'The selected soldiers are already returning to the camp.'
               : soldier.returnReason);
         }
+        if (this.soldierRetreatBtn) {
+          this.soldierRetreatBtn.disabled = !soldier.anyRaid;
+          this.soldierRetreatBtn.title = soldier.anyRaid
+            ? 'Pull the selected raiders back to the town'
+            : 'No selected soldiers are raiding a camp.';
+        }
         const lines = soldier.lines.map((line) =>
           `${line.name} · ${line.label} (${line.role}) · XP ${line.xp} · Kills ${line.kills} · Battles ${line.battles}${line.status ? ` · ${line.status}` : ''}`,
         ).join('\n');
         const extra = soldier.count > soldier.lines.length
           ? `\n…and ${soldier.count - soldier.lines.length} more` : '';
         setText(this.soldierStatus, lines + extra);
-        this.soldierKey = `${soldier.count}:${lines}${extra}`;
+        this.soldierKey = `${soldier.count}:${soldier.anyRaid ? 1 : 0}:${lines}${extra}`;
       } else {
         this.soldierKey = null;
       }
@@ -627,7 +675,12 @@ export class UI {
         if (scout.spotted) statusText += ' · spotted by Romans!';
         if (scout.armyReport) {
           const r = scout.armyReport;
-          statusText += ` · Roman army seen: ${r.soldiers} ${r.soldiers === 1 ? 'soldier' : 'soldiers'}, ${r.scouts} ${r.scouts === 1 ? 'scout' : 'scouts'}`;
+          if (r.regrouping) {
+            const days = r.restDays || 1;
+            statusText += ` · Romans regrouping, next attack in about ${days} ${days === 1 ? 'day' : 'days'}`;
+          } else {
+            statusText += ` · Roman army seen: ${r.soldiers} ${r.soldiers === 1 ? 'soldier' : 'soldiers'}, ${r.scouts} ${r.scouts === 1 ? 'scout' : 'scouts'}`;
+          }
         } else {
           statusText += ' · no Roman army seen yet';
         }

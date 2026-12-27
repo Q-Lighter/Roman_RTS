@@ -10,6 +10,7 @@ import { Town } from './town.js';
 import { CombatSystem } from './combat.js';
 import { FogOfWar } from './fog.js';
 import { ScoutingSystem } from './scouting.js';
+import { CampSystem } from './camps.js';
 import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
 import { DayNight } from './dayNight.js';
@@ -113,7 +114,9 @@ function startGame() {
   let ui;
   let combat;
   let scouting;
+  let camps;
   let intelTestOn = false;
+  let showCampsOn = false;
   const fog = new FogOfWar(scene, terrain, nav, SETTINGS);
   town = new Town(SETTINGS, terrain, unitSystem, nav, state.buildings, {
     notify: (message, tone) => ui.notify(message, tone),
@@ -139,6 +142,13 @@ function startGame() {
     notify: (message, tone) => ui.notify(message, tone),
   });
   combat.attachScouting(scouting);
+  camps = new CampSystem({
+    scene, terrain, nav, settings: SETTINGS, unitSystem, town, combat,
+    notify: (message, tone) => ui?.notify(message, tone),
+    onMajorEvent: (kind) => handleMajorEvent(kind),
+  });
+  combat.attachCamps(camps);
+  town.camps = camps;
   wasDirectControl = town.directControl;
   ui = new UI(SETTINGS, {
     onBuildSelect: (type) => toggleBuildMode(type),
@@ -262,6 +272,14 @@ function startGame() {
       const result = combat.spawnStressTest();
       if (!result.ok) ui.notify(result.reason, 'info');
     },
+    onRaidSoldiers: (mode) => orderRaidSelected(mode),
+    onRetreatSoldiers: () => orderRetreatSelected(),
+    onShowCamps: () => toggleCampsTest(),
+    onAdvanceCampStage: () => {
+      camps.advanceAllStage();
+      ui.updateCamps(camps.getSummary());
+      if (showCampsOn) ui.updateCampsReadout(true, camps.readoutText());
+    },
     onGiveResources: () => {
       town.giveTestResources();
       ui.notify('Test resources added to the stores.', 'info');
@@ -297,6 +315,8 @@ function startGame() {
     onSetSpeed: (speed) => setGameSpeed(speed),
     onOpenMenu: () => handleOpenMenu(),
   });
+
+  camps.resetNewGame();
 
   const input = new Input(canvas, SETTINGS, {
     onKeyDown: handleKeyDown,
@@ -427,6 +447,72 @@ function startGame() {
       }
     }
     return best;
+  }
+
+  function campKnownAt(camp) {
+    return showCampsOn || intelTestOn || fog.isExploredAt(camp.x, camp.z);
+  }
+
+  function pickCartAt(clientX, clientY) {
+    let best = null;
+    let bestDist = 26;
+    for (const camp of camps.living()) {
+      if (camp.carts.length === 0 || !campKnownAt(camp)) continue;
+      for (const cart of camp.carts) {
+        const pt = worldToScreenPoint(cart.x, cart.z, 0.9);
+        if (!pt.visible) continue;
+        const d = Math.hypot(pt.x - clientX, pt.y - clientY);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = { camp, cart };
+        }
+      }
+    }
+    return best;
+  }
+
+  function pickCampAt(clientX, clientY) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const camp of camps.living()) {
+      if (!campKnownAt(camp)) continue;
+      const stage = camps.stageOf(camp);
+      const center = worldToScreenPoint(camp.x, camp.z, 1.4);
+      if (!center.visible) continue;
+      const edge = worldToScreenPoint(camp.x + stage.radius, camp.z, 1.4);
+      const radiusPx = Math.max(34, Math.hypot(edge.x - center.x, edge.y - center.y));
+      const d = Math.hypot(center.x - clientX, center.y - clientY);
+      if (d <= radiusPx && d < bestDist) {
+        bestDist = d;
+        best = camp;
+      }
+    }
+    return best;
+  }
+
+  function orderRaidSelected(mode, campId = null) {
+    if (state.gameOver) return { ok: false, message: 'The game is over.' };
+    const soldiers = selectedSoldierUnits();
+    const result = camps.orderRaid(soldiers, mode, campId);
+    if (!result.ok) ui.notify(result.message || 'Cannot raid now.', 'info');
+    syncSelection();
+    return result;
+  }
+
+  function orderRetreatSelected() {
+    if (state.gameOver) return { ok: false, message: 'The game is over.' };
+    const soldiers = selectedSoldierUnits().filter((unit) => unit.campTask);
+    const result = camps.orderRetreat(soldiers);
+    if (!result.ok) ui.notify(result.message || 'No selected soldiers are raiding a camp.', 'info');
+    syncSelection();
+    return result;
+  }
+
+  function syncCampVisibility() {
+    for (const camp of camps.camps) {
+      const show = campKnownAt(camp);
+      if (camp.group && camp.group.visible !== show) camp.group.visible = show;
+    }
   }
 
   // ---------- Selection ----------
@@ -770,7 +856,16 @@ function startGame() {
     intelTestOn = force === undefined ? !intelTestOn : Boolean(force);
     fog.setTestReveal(intelTestOn, town, unitSystem);
     scouting.setTestReveal(intelTestOn);
+    syncCampVisibility();
     ui.updateIntel({ active: intelTestOn, text: scouting.readoutText() });
+  }
+
+  // Test button: show every Roman camp on the map and report what each one holds.
+  function toggleCampsTest(force) {
+    showCampsOn = force === undefined ? !showCampsOn : Boolean(force);
+    camps.setTestReveal(showCampsOn);
+    syncCampVisibility();
+    ui.updateCampsReadout(showCampsOn, camps.readoutText());
   }
 
   function orderMove(clientX, clientY) {
@@ -801,6 +896,18 @@ function startGame() {
         syncSelection();
         return;
       }
+      const cartHit = pickCartAt(clientX, clientY);
+      if (cartHit) {
+        town.cancelReturning(soldierUnits);
+        const result = camps.orderCartRaid(soldierUnits, cartHit.cart.id);
+        if (!result.ok) ui.notify(result.message || 'That supply cart is gone.', 'info');
+        syncSelection();
+        return;
+      }
+      if (pickCampAt(clientX, clientY)) {
+        orderRaidSelected('attack', pickCampAt(clientX, clientY).id);
+        return;
+      }
     }
 
     const hit = pickGroundAt(clientX, clientY);
@@ -824,13 +931,15 @@ function startGame() {
       return;
     }
 
-    // A move order cancels a chase or a return to the training camp.
+    // A move order cancels a chase, a camp raid or a return to the training camp.
     for (const unit of others) {
       if (!unit.soldierType) continue;
       town.cancelReturning([unit]);
       unit.soldierTargetId = null;
       unit.soldierChaseKey = null;
       unit.soldierGoal = null;
+      unit.campTask = null;
+      unit.campGoalKey = null;
       unit.thinkTimer = 0;
     }
 
@@ -1071,7 +1180,7 @@ function startGame() {
       trailingSaveAt = null;
       return { ok: false, reason: 'no game' };
     }
-    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting });
+    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps });
     const summary = buildSummary(SETTINGS, snapshot);
     const record = makeRecord(SETTINGS, activeSlot, summary, snapshot);
     const result = writeSlot(SETTINGS, activeSlot, record);
@@ -1179,6 +1288,8 @@ function startGame() {
     saveMenu.hide();
     ui.closeResearch();
     toggleIntelTest(false);
+    toggleCampsTest(false);
+    ui.updateCamps(camps.getSummary());
     refreshBuildCounts();
     ui.setBuildMode(null);
     syncSelection();
@@ -1193,7 +1304,7 @@ function startGame() {
   }
 
   function applyLoadedRecord(record, slotId) {
-    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting });
+    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps });
     finishStart(slotId);
   }
 
@@ -1444,6 +1555,7 @@ function startGame() {
   ui.updateResearch(town.getResearchInfo());
   ui.updateCombat(combat.getStatus());
   ui.updateTestInfo({ fps: 0, units: unitSystem.units.length });
+  ui.updateCamps(camps.getSummary());
   ui.updateTime({ paused: timePaused, speed: gameSpeed });
   syncSelection();
   updateCursor();
@@ -1497,10 +1609,13 @@ function startGame() {
     } else {
       fog.update(0, town.time, dayNightInfo.phase, town, unitSystem);
     }
+    syncCampVisibility();
     if (intelTestOn) ui.updateIntel({ active: true, text: scouting.readoutText() });
+    if (showCampsOn) ui.updateCampsReadout(true, camps.readoutText());
     ui.updateTown({ ...town.getSummary(), phase: dayNightInfo.phase });
     ui.updateResearch(town.getResearchInfo());
     ui.updateCombat(combat.getStatus());
+    ui.updateCamps(camps.getSummary());
     ui.updateTestInfo({ fps, units: unitSystem.units.length });
     refreshPanel();
     combat.updateHealthBars(cameraRig.camera);
@@ -1515,7 +1630,7 @@ function startGame() {
     window.__rts = {
       state, unitSystem, town, combat, nav, terrain, cameraRig, preview, buildGrid, input,
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
-      fog,       scouting, toggleIntelTest,
+      fog, scouting, toggleIntelTest, camps, toggleCampsTest,
       openResearch: () => ui.openResearch(),
       closeResearch: () => ui.closeResearch(),
       orderScoutLook: (x, z) => scouting.orderLook(selectedScouts(), x, z),
@@ -1574,7 +1689,13 @@ function startGame() {
       openMenu: () => handleOpenMenu(),
       loadSlot: (slotId) => loadSlot(slotId),
       currentDay: () => currentDay(),
-      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting }),
+      raidSoldiers: (mode, campId = null) => orderRaidSelected(mode, campId),
+      retreatSoldiers: () => orderRetreatSelected(),
+      showCamps: () => toggleCampsTest(),
+      advanceCampStage: () => camps.advanceAllStage(),
+      provokeEarlyAttack: (reason) => combat.provokeEarlyAttack(reason),
+      pickCampAt,
+      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps }),
     };
   }
 }

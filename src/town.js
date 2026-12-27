@@ -25,6 +25,8 @@ export class Town {
     this.uidCounter = 1;
     this.repairers = [];
     this.raidActive = false;
+    // Update 7: Roman camps, set by main once they exist.
+    this.camps = null;
     // Update 6: completed research, one active project, and the highest hall tier reached.
     this.research = { completed: {}, activeId: null, remaining: 0 };
     this.maxTier = 1;
@@ -154,7 +156,13 @@ export class Town {
         return { ok: false, reason: `Not enough ${resource} (need ${amount}).` };
       }
     }
-    return { ok: true, reason: null, tier };
+    return {
+      ok: true,
+      reason: null,
+      tier,
+      campBlock: (x, z) => this.camps?.blocksBuildAt(x, z) ?? false,
+      campBlockReason: 'A Roman camp is in the way.',
+    };
   }
 
   payCost(typeId, hallTier = null) {
@@ -392,6 +400,8 @@ export class Town {
     unit.trainingCampUid = 0;
     unit.trainingRemaining = 0;
     unit.trainingType = null;
+    unit.campTask = null;
+    unit.campGoalKey = null;
     unit.workKey = null;
     unit.workSpot = null;
     unit.wanderPause = null;
@@ -411,6 +421,8 @@ export class Town {
     unit.soldierTargetId = null;
     unit.soldierChaseKey = null;
     unit.soldierGoal = null;
+    unit.campTask = null;
+    unit.campGoalKey = null;
     unit.workKey = null;
     unit.workSpot = null;
     unit.speed = this.settings.units.moveSpeed;
@@ -500,6 +512,8 @@ export class Town {
       unit.soldierTargetId = null;
       unit.soldierChaseKey = null;
       unit.soldierGoal = null;
+      unit.campTask = null;
+      unit.campGoalKey = null;
       unit.workKey = null;
       unit.workSpot = null;
       this.unitSystem.stopUnit(unit);
@@ -631,7 +645,14 @@ export class Town {
       const type = this.soldiersCfg.types[unit.soldierType];
       let status = '';
       if (unit.wounded) status = 'wounded';
-      else if (unit.returningToWork) {
+      else if (unit.campTask) {
+        const task = unit.campTask;
+        const verb = task.mode === 'attack' ? 'attacking'
+          : task.mode === 'steal' ? 'stealing supplies from'
+            : task.mode === 'burn' ? 'burning'
+              : 'ambushing a cart from';
+        status = `${verb} ${task.siteName || 'the Romans'}`;
+      } else if (unit.returningToWork) {
         status = unit.returningAt !== null
           ? `returning to work · ${Math.max(1, Math.ceil(unit.returningAt - this.time))}s`
           : 'walking to camp';
@@ -648,12 +669,15 @@ export class Town {
     });
     const anyReturning = list.some((u) => u.returningToWork);
     const canReturn = camps.length > 0 && list.some((u) => !u.returningToWork);
+    const raidCount = list.filter((u) => u.campTask).length;
     return {
       count: list.length,
       lines,
       hasCamp: camps.length > 0,
       anyReturning,
       canReturn,
+      anyRaid: raidCount > 0,
+      raidCount,
       daySeconds: this.t.dayLengthSeconds,
       returnReason: camps.length === 0
         ? 'Build a finished training camp to send soldiers back to civilian work.'

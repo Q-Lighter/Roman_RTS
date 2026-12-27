@@ -207,6 +207,24 @@ export class UnitSystem {
         roughness: 0.9,
         metalness: 0,
       }),
+      // Update 7 troop types: a crest for generals and a simple horse for cavalry.
+      crestGeometry: new THREE.BoxGeometry(r.shieldWidth * 0.9, r.shieldWidth * 0.55, r.shieldDepth * 2.2),
+      crestMaterial: new THREE.MeshStandardMaterial({
+        color: 0xd8432f,
+        roughness: 0.9,
+        metalness: 0,
+        flatShading: true,
+      }),
+      horseBodyGeometry: new THREE.BoxGeometry(0.55, 0.5, 1.35),
+      horseNeckGeometry: new THREE.BoxGeometry(0.26, 0.6, 0.28),
+      horseHeadGeometry: new THREE.BoxGeometry(0.28, 0.3, 0.55),
+      horseLegGeometry: new THREE.BoxGeometry(0.14, 0.62, 0.14),
+      horseMaterial: new THREE.MeshStandardMaterial({
+        color: 0x6b4a2f,
+        roughness: 0.95,
+        metalness: 0,
+        flatShading: true,
+      }),
     };
 
     const w = this.weaponLook;
@@ -495,6 +513,25 @@ export class UnitSystem {
       climbRemaining: -1,
       ladderMesh: null,
       soldierGear,
+      // Update 7: Roman troop types, camp guards and camp raid tasks.
+      romanType: null,
+      armour: 0,
+      tacticBlock: 0,
+      attackRange: 0,
+      attackIntervalBase: 0,
+      buildingDamageMult: 1,
+      cavalry: false,
+      isGeneral: false,
+      isCampGarrison: false,
+      campId: 0,
+      waveId: null,
+      guardSpot: null,
+      guardFacing: 0,
+      campTask: null,
+      campGoalKey: null,
+      repathTimer: 0,
+      mount: null,
+      mountOffset: 0,
     };
     if (team === 'town') {
       if (isKing) unit.name = 'The King';
@@ -600,8 +637,57 @@ export class UnitSystem {
     spear.rotation.z = -0.2;
     visual.add(spear);
 
+    const crest = new THREE.Mesh(parts.crestGeometry, parts.crestMaterial);
+    crest.position.y = look.helmetY + look.helmetRadius * 0.6;
+    crest.visible = false;
+    visual.add(crest);
+
+    visual.userData.romanRefs = { shield, spear, crest };
     visual.scale.setScalar(look.scale);
     return visual;
+  }
+
+  // Changes how a Roman looks and moves for its troop type (shield, horse, crest, size).
+  setRomanType(unit, typeId) {
+    if (!unit || !unit.isRoman) return;
+    const types = this.settings.combat.romans.types || {};
+    const type = types[typeId] || types.legionary || {};
+    unit.romanType = types[typeId] ? typeId : 'legionary';
+    const refs = unit.visual?.userData?.romanRefs;
+    if (refs) {
+      if (refs.shield) refs.shield.visible = !type.noShield;
+      if (refs.spear) refs.spear.visible = !(type.ranged || (type.range || 0) > 3);
+      if (refs.crest) refs.crest.visible = Boolean(type.general);
+    }
+    if (unit.visual) unit.visual.scale.setScalar(this.romanLook.scale * (type.scale || 1));
+    if (type.cavalry && !unit.mount && unit.group) {
+      unit.mount = this._createHorse();
+      unit.group.add(unit.mount);
+    }
+    unit.mountOffset = type.cavalry ? 0.82 : 0;
+    if (unit.mount) unit.mount.visible = Boolean(type.cavalry) && !unit.wounded;
+  }
+
+  _createHorse() {
+    const group = new THREE.Group();
+    group.name = 'horse';
+    const parts = this.romanParts;
+    const body = new THREE.Mesh(parts.horseBodyGeometry, parts.horseMaterial);
+    body.position.set(0, 0.78, 0);
+    group.add(body);
+    const neck = new THREE.Mesh(parts.horseNeckGeometry, parts.horseMaterial);
+    neck.position.set(0, 1.08, 0.42);
+    neck.rotation.x = 0.5;
+    group.add(neck);
+    const head = new THREE.Mesh(parts.horseHeadGeometry, parts.horseMaterial);
+    head.position.set(0, 1.3, 0.68);
+    group.add(head);
+    for (const [x, z] of [[-0.2, 0.38], [0.2, 0.38], [-0.2, -0.38], [0.2, -0.38]]) {
+      const leg = new THREE.Mesh(parts.horseLegGeometry, parts.horseMaterial);
+      leg.position.set(x, 0.31, z);
+      group.add(leg);
+    }
+    return group;
   }
 
   // Town scouts wear a green hood; Roman scouts wear a dull brown hood.
@@ -761,7 +847,12 @@ export class UnitSystem {
     );
     unit.visual.rotation.y = unit.facing;
     unit.visual.rotation.z = unit.wounded ? Math.PI / 2 : 0;
-    unit.visual.position.y = unit.bobOffset + (unit.wounded ? 0.18 : 0);
+    unit.visual.position.y = unit.bobOffset + (unit.mountOffset || 0) + (unit.wounded ? 0.18 : 0);
+    if (unit.mount) {
+      unit.mount.visible = unit.mountOffset > 0 && !unit.wounded;
+      unit.mount.rotation.y = unit.facing;
+      unit.mount.position.y = unit.bobOffset * 0.5;
+    }
   }
 
   // Clamps to the map, pushes out of building rectangles and rejects very steep ground.

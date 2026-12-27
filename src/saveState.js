@@ -1,5 +1,5 @@
 import { createPlacedBuilding, updateConstructionVisual } from './buildings.js';
-import { decodeBytes } from './fog.js';
+import { decodeExplored } from './fog.js';
 
 // Capture, restore and validate a complete game snapshot.
 // Everything needed to carry on exactly is here: buildings and rotation, every person
@@ -42,7 +42,7 @@ export function summarizeSnapshot(snapshot, settings) {
   };
 }
 
-export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting }) {
+export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps }) {
   const liveUnitIds = new Set(unitSystem.units.map((unit) => unit.id));
   const liveBuildingIds = new Set(state.buildings.map((building) => building.uid));
   const units = unitSystem.units.map((unit) => ({
@@ -131,6 +131,29 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     hasLadder: Boolean(unit.hasLadder),
     climbUid: finite(unit.climbUid) ? unit.climbUid : 0,
     climbRemaining: finite(unit.climbRemaining) ? unit.climbRemaining : -1,
+    // Update 7: Roman troop types, camp guards and camp raid tasks.
+    romanType: unit.romanType ?? null,
+    armour: finite(unit.armour) ? unit.armour : 0,
+    tacticBlock: finite(unit.tacticBlock) ? unit.tacticBlock : 0,
+    attackRange: finite(unit.attackRange) ? unit.attackRange : 0,
+    attackIntervalBase: finite(unit.attackIntervalBase) ? unit.attackIntervalBase : 0,
+    buildingDamageMult: finite(unit.buildingDamageMult) ? unit.buildingDamageMult : 1,
+    cavalry: Boolean(unit.cavalry),
+    isGeneral: Boolean(unit.isGeneral),
+    isCampGarrison: Boolean(unit.isCampGarrison),
+    campId: finite(unit.campId) ? unit.campId : 0,
+    waveId: finite(unit.waveId) ? unit.waveId : null,
+    guardSpot: point(unit.guardSpot),
+    guardFacing: finite(unit.guardFacing) ? unit.guardFacing : 0,
+    campTask: unit.campTask
+      ? {
+        mode: unit.campTask.mode,
+        campId: unit.campTask.campId,
+        cartId: unit.campTask.cartId ?? 0,
+        label: unit.campTask.label ?? '',
+        siteName: unit.campTask.siteName ?? '',
+      }
+      : null,
   }));
 
   const buildings = state.buildings.map((b) => ({
@@ -196,16 +219,25 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
       hadCompletedHall: Boolean(combat.hadCompletedHall),
       hallLostAt: finite(combat.hallLostAt) ? combat.hallLostAt : null,
       prevHallExists: Boolean(combat.prevHallExists),
+      // Update 7: early attacks, heavy-defeat rests and prepared next waves.
+      restUntil: finite(combat.restUntil) ? combat.restUntil : 0,
+      restDays: finite(combat.restDays) ? combat.restDays : 0,
+      preparedBonus: finite(combat.preparedBonus) ? combat.preparedBonus : 0,
+      earlyPending: Boolean(combat.earlyPending),
+      regroupReported: Boolean(combat.regroupReported),
+      attackInProgress: Boolean(combat.attackInProgress),
+      waveStats: combat.waveStats ? { ...combat.waveStats } : null,
     },
     sight: {
       explored: fog ? fog.exportExplored() : '',
     },
     scouting: scouting ? scouting.captureState() : null,
+    camps: camps ? camps.captureState() : null,
     settingsDayLength: settings.town.dayLengthSeconds,
   };
 }
 
-export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting }) {
+export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps }) {
   // Empty the current world.
   for (const unit of unitSystem.units.slice()) unitSystem.removeUnit(unit);
   unitSystem.personIndex = 0;
@@ -344,6 +376,33 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     unit.hasLadder = Boolean(su.hasLadder);
     unit.climbUid = finite(su.climbUid) ? su.climbUid : 0;
     unit.climbRemaining = finite(su.climbRemaining) ? su.climbRemaining : -1;
+    if (unit.isRoman) {
+      const romanType = (typeof su.romanType === 'string' && settings.combat.romans.types[su.romanType])
+        ? su.romanType : 'legionary';
+      combat.setRomanTypeFields(unit, romanType);
+      if (finite(su.armour)) unit.armour = Math.max(0, Math.min(0.85, su.armour));
+      if (finite(su.tacticBlock)) unit.tacticBlock = Math.max(0, Math.min(0.8, su.tacticBlock));
+      if (finite(su.attackRange) && su.attackRange > 0) unit.attackRange = su.attackRange;
+      if (finite(su.attackIntervalBase) && su.attackIntervalBase > 0) unit.attackIntervalBase = su.attackIntervalBase;
+      if (finite(su.buildingDamageMult) && su.buildingDamageMult > 0) unit.buildingDamageMult = su.buildingDamageMult;
+      unit.cavalry = Boolean(su.cavalry);
+      unit.isGeneral = Boolean(su.isGeneral);
+      unit.isCampGarrison = Boolean(su.isCampGarrison);
+      unit.campId = finite(su.campId) ? su.campId : 0;
+      unit.waveId = finite(su.waveId) ? su.waveId : null;
+      unit.guardSpot = copyPoint(su.guardSpot);
+      unit.guardFacing = finite(su.guardFacing) ? su.guardFacing : unit.facing;
+    }
+    if (plainObject(su.campTask) && typeof su.campTask.mode === 'string' && integer(su.campTask.campId)) {
+      unit.campTask = {
+        mode: su.campTask.mode,
+        campId: su.campTask.campId,
+        cartId: finite(su.campTask.cartId) ? su.campTask.cartId : 0,
+        label: typeof su.campTask.label === 'string' ? su.campTask.label : '',
+        siteName: typeof su.campTask.siteName === 'string' ? su.campTask.siteName : '',
+      };
+      unit.campGoalKey = null;
+    }
     if (unit.hasLadder && unit.isRoman) unitSystem.addRomanLadder(unit);
     unitsById.set(unit.id, unit);
     unit._savedRefs = su;
@@ -423,6 +482,14 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
   combat._romanMap.clear();
   combat._resourceTargets = [];
   combat.raidWasActive = snapshot.town.raidActive;
+  // Update 7 fields (absent in older saves).
+  combat.restUntil = finite(sc.restUntil) ? sc.restUntil : 0;
+  combat.restDays = finite(sc.restDays) ? sc.restDays : 0;
+  combat.preparedBonus = finite(sc.preparedBonus) ? sc.preparedBonus : 0;
+  combat.earlyPending = Boolean(sc.earlyPending);
+  combat.regroupReported = Boolean(sc.regroupReported);
+  combat.attackInProgress = Boolean(sc.attackInProgress);
+  combat.waveStats = plainObject(sc.waveStats) ? { ...sc.waveStats } : null;
 
   // Update 5: explored land, Roman knowledge and scout orders. Old saves have neither.
   if (scouting) {
@@ -432,11 +499,17 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
   if (fog) {
     let bytes = null;
     if (snapshot.sight && typeof snapshot.sight.explored === 'string') {
-      bytes = decodeBytes(snapshot.sight.explored);
+      bytes = decodeExplored(snapshot.sight.explored);
     }
-    fog.restoreExplored(bytes && bytes.length === fog.count ? bytes : null);
+    fog.restoreExplored(bytes);
     fog.testReveal = false;
     fog.mesh.visible = true;
+  }
+  // Update 7: camps. Older saves have none, so a camp is founded for the wave already reached.
+  if (camps) {
+    if (snapshot.camps) camps.applyState(snapshot.camps);
+    else camps.restoreLegacy();
+    if (camps.testReveal) camps.setTestReveal(true);
   }
 
   return { ok: true };
@@ -562,6 +635,42 @@ function validateUnit(su, settings, index) {
   if (su.climbRemaining !== undefined && !finite(su.climbRemaining)) {
     return `${where}: bad climbRemaining`;
   }
+  // Update 7 fields are optional so older saves still load.
+  if (su.romanType !== undefined && su.romanType !== null &&
+    (typeof su.romanType !== 'string' || !settings.combat.romans.types[su.romanType])) {
+    return `${where}: bad romanType`;
+  }
+  if (su.armour !== undefined && (!finite(su.armour) || su.armour < 0 || su.armour > 1)) {
+    return `${where}: bad armour`;
+  }
+  if (su.tacticBlock !== undefined && (!finite(su.tacticBlock) || su.tacticBlock < 0 || su.tacticBlock > 1)) {
+    return `${where}: bad tacticBlock`;
+  }
+  for (const key of ['attackRange', 'attackIntervalBase', 'buildingDamageMult']) {
+    if (su[key] !== undefined && (!finite(su[key]) || su[key] < 0)) return `${where}: bad ${key}`;
+  }
+  // A guard facing is an angle in radians, so it may be negative.
+  if (su.guardFacing !== undefined && (!finite(su.guardFacing) || Math.abs(su.guardFacing) > Math.PI * 4)) {
+    return `${where}: bad guardFacing`;
+  }
+  for (const key of ['cavalry', 'isGeneral', 'isCampGarrison']) {
+    if (su[key] !== undefined && typeof su[key] !== 'boolean') return `${where}: bad ${key}`;
+  }
+  if (su.campId !== undefined && (!integer(su.campId) || su.campId < 0)) return `${where}: bad campId`;
+  if (su.waveId !== undefined && su.waveId !== null && (!integer(su.waveId) || su.waveId < 0)) {
+    return `${where}: bad waveId`;
+  }
+  if (su.guardSpot !== undefined) {
+    const errGuard = validatePoint(su.guardSpot, true, `${where}.guardSpot`);
+    if (errGuard) return errGuard;
+  }
+  if (su.campTask !== undefined && su.campTask !== null) {
+    if (!plainObject(su.campTask) || typeof su.campTask.mode !== 'string' ||
+      !['attack', 'steal', 'burn', 'cart'].includes(su.campTask.mode) ||
+      !integer(su.campTask.campId) || su.campTask.campId < 0) {
+      return `${where}: bad campTask`;
+    }
+  }
   if (!(su.militiaTargetId === null || integer(su.militiaTargetId))) return `${where}: bad militiaTargetId`;
   if (!(su.targetKind === null || ['king', 'hall', 'resources', 'building'].includes(su.targetKind))) {
     return `${where}: bad targetKind`;
@@ -670,6 +779,51 @@ function validateScoutingState(sc, settings, buildingIds) {
     if (!finite(r.at) || !integer(r.wave) || r.wave < 0 || !integer(r.by) || r.by < 0) {
       return 'army report is not valid';
     }
+  }
+  return null;
+}
+
+function validateCampsState(camps, settings) {
+  if (!plainObject(camps)) return 'camps are not valid';
+  if (!Array.isArray(camps.sites) || camps.sites.length > 32) return 'camp sites are not valid';
+  if (!Array.isArray(camps.camps) || camps.camps.length > 64) return 'camps are not valid';
+  const stages = settings.camps.stages;
+  const siteIds = new Set();
+  for (const site of camps.sites) {
+    if (!plainObject(site) || typeof site.id !== 'string' || typeof site.name !== 'string') {
+      return 'camp site is not valid';
+    }
+    if (!finite(site.x) || !finite(site.z)) return 'camp site is not valid';
+    if (site.foundAt !== null && site.foundAt !== undefined && !finite(site.foundAt)) {
+      return 'camp site is not valid';
+    }
+    if (siteIds.has(site.id)) return 'duplicate camp site';
+    siteIds.add(site.id);
+  }
+  for (const camp of camps.camps) {
+    if (!plainObject(camp)) return 'camp is not valid';
+    if (!integer(camp.id) || camp.id <= 0) return 'camp id is not valid';
+    if (!siteIds.has(camp.siteId)) return 'camp site link is broken';
+    if (!finite(camp.x) || !finite(camp.z)) return 'camp position is not valid';
+    if (!integer(camp.stage) || camp.stage < 0 || camp.stage >= stages.length) return 'camp stage is not valid';
+    for (const key of ['hp', 'maxHp', 'supplies', 'structures', 'roads']) {
+      if (!finite(camp[key]) || camp[key] < 0) return 'camp state is not valid';
+    }
+    if (typeof camp.destroyed !== 'boolean') return 'camp flag is not valid';
+    if (camp.carts !== undefined) {
+      if (!Array.isArray(camp.carts) || camp.carts.length > 16) return 'camp carts are not valid';
+      for (const cart of camp.carts) {
+        if (!plainObject(cart) || !finite(cart.x) || !finite(cart.z) || !finite(cart.health)) {
+          return 'camp cart is not valid';
+        }
+      }
+    }
+  }
+  for (const key of ['anger', 'nextCampId', 'nextCartId']) {
+    if (camps[key] !== undefined && (!finite(camps[key]) || camps[key] < 0)) return 'camp state is not valid';
+  }
+  if (camps.forceMarchAt !== undefined && camps.forceMarchAt !== null && !finite(camps.forceMarchAt)) {
+    return 'camp state is not valid';
   }
   return null;
 }
@@ -817,6 +971,15 @@ export function validateSnapshot(snapshot, settings) {
   if (!integer(c.spawnSideIndex)) return fail('spawn side is not valid');
   if (!integer(c.spawnOffset) || c.spawnOffset < 0) return fail('spawn offset is not valid');
   if (!(c.hallLostAt === null || (finite(c.hallLostAt) && c.hallLostAt >= 0))) return fail('hall deadline is not valid');
+  for (const key of ['restUntil', 'restDays', 'preparedBonus']) {
+    if (c[key] !== undefined && (!finite(c[key]) || c[key] < 0)) return fail('Roman rest state is not valid');
+  }
+  for (const key of ['earlyPending', 'regroupReported', 'attackInProgress']) {
+    if (c[key] !== undefined && typeof c[key] !== 'boolean') return fail('Roman attack flag is not valid');
+  }
+  if (c.waveStats !== undefined && c.waveStats !== null && !plainObject(c.waveStats)) {
+    return fail('wave stats are not valid');
+  }
   if (snapshot.settingsDayLength !== undefined && snapshot.settingsDayLength !== settings.town.dayLengthSeconds) {
     return fail('save uses a different day length');
   }
@@ -825,15 +988,27 @@ export function validateSnapshot(snapshot, settings) {
     if (!plainObject(snapshot.sight) || typeof snapshot.sight.explored !== 'string') {
       return fail('explored land is not valid');
     }
-    const cols = Math.floor(settings.map.size / settings.scouting.fog.cellSize);
-    const bytes = decodeBytes(snapshot.sight.explored);
-    if (!bytes || bytes.length !== cols * cols) return fail('explored land is not valid');
+    const cell = settings.scouting.fog.cellSize;
+    const cols = Math.floor(settings.map.size / cell);
+    const bytes = decodeExplored(snapshot.sight.explored);
+    if (!bytes) return fail('explored land is not valid');
+    const oldCols = Math.round(Math.sqrt(bytes.length));
+    const isNewGrid = bytes.length === cols * cols;
+    const legacySizes = Array.isArray(settings.map.legacySizes) ? settings.map.legacySizes : [];
+    const isOldGrid = oldCols * oldCols === bytes.length &&
+      legacySizes.some((size) => Math.floor(size / cell) === oldCols);
+    if (!isNewGrid && !isOldGrid) return fail('explored land is not valid');
     for (let i = 0; i < bytes.length; i++) {
       if (bytes[i] > 1) return fail('explored land is not valid');
     }
   }
   if (snapshot.scouting !== undefined) {
     const err = validateScoutingState(snapshot.scouting, settings, buildingIds);
+    if (err) return fail(err);
+  }
+  // Update 7 camps are optional so older saves still load (a camp is founded for them).
+  if (snapshot.camps !== undefined && snapshot.camps !== null) {
+    const err = validateCampsState(snapshot.camps, settings);
     if (err) return fail(err);
   }
   return { ok: true, error: null };

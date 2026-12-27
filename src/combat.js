@@ -37,12 +37,25 @@ export class CombatSystem {
     this._resourceTargets = [];
     this.raidWasActive = false;
     this.scouting = null;
+    this.camps = null;
+    // Update 7: early attacks, heavy-defeat rests and prepared next waves.
+    this.earlyPending = false;
+    this.restUntil = 0;
+    this.restDays = 0;
+    this.preparedBonus = 0;
+    this.regroupReported = false;
+    this.waveStats = null;
+    this.attackInProgress = false;
 
     this.healthBars = new HealthBars(scene, settings);
   }
 
   attachScouting(scouting) {
     this.scouting = scouting;
+  }
+
+  attachCamps(camps) {
+    this.camps = camps;
   }
 
   _buildingKnown(building) {
@@ -95,6 +108,12 @@ export class CombatSystem {
     return this.unitSystem.units.filter((unit) => unit.isRoman && !unit.dead && !unit.wounded);
   }
 
+  // Romans attacking the town, not the guards who stay at the camps.
+  _attackingRomans() {
+    return this.unitSystem.units.filter((unit) =>
+      unit.isRoman && !unit.isCampGarrison && !unit.dead && !unit.wounded);
+  }
+
   careAvailable() {
     return this.town.buildings.some((building) => building.type === 'healer' && building.completed);
   }
@@ -132,24 +151,101 @@ export class CombatSystem {
     return Math.min(r.maxStrength, 1 + (number - 1) * r.strengthPerWave);
   }
 
+  // Wave number at which the count reaches the unit limit. After that, waves gain armour,
+  // tactics and stronger troop types instead of more soldiers.
+  _capWaveNumber() {
+    const w = this.c.waves;
+    if (w.countGrowth <= 0) return 1;
+    return Math.max(1, Math.ceil((w.countCap - w.baseCount) / w.countGrowth) + 1);
+  }
+
+  _waveProfile(number) {
+    const w = this.c.waves;
+    const r = this.c.romans;
+    const pc = r.postCap || {};
+    const capWave = this._capWaveNumber();
+    const overCap = Math.max(0, number - capWave + 1);
+    const tacticLevel = Math.min(pc.maxTacticLevel || 0, Math.floor(overCap / Math.max(1, pc.tacticEveryWaves || 1)));
+    const rawCount = w.baseCount + w.countGrowth * (number - 1);
+    return {
+      overCap,
+      capWave,
+      atCap: rawCount >= w.countCap,
+      armour: Math.min(pc.maxArmour || 0, overCap * (pc.armourPerWave || 0)),
+      tacticLevel,
+      tacticBlock: Math.min(pc.tacticBlockMax || 0, tacticLevel * (pc.tacticBlockPerLevel || 0)),
+      buildingDamageMult: 1 + Math.max(0, tacticLevel - 1) * (pc.tacticBuildingDamagePerLevel || 0),
+      extraWeights: {
+        veteran: pc.extraVeteran || 0,
+        cavalry: pc.extraCavalry || 0,
+        slinger: pc.extraSlinger || 0,
+      },
+    };
+  }
+
   _nextGapDays() {
     const w = this.c.waves;
     return w.gapDaysMin + Math.random() * (w.gapDaysMax - w.gapDaysMin);
   }
 
-  _startWave(now) {
+  // Starts a wave from the Roman camps. Camps limit the count to what they can house.
+  // When every camp is gone, the new force marches in from the map edge instead.
+  _startWave(now, options = {}) {
     this.wave += 1;
     const number = this.wave;
-    const strength = this._waveStrength(number);
+    const w = this.c.waves;
+    const r = this.c.romans;
     const wanted = this._waveCount(number);
-    const alive = this._aliveRomans().length;
-    const count = Math.max(0, Math.min(wanted, this.c.waves.countCap - alive));
-    const spawned = this._spawnRomans(count, strength, { spreadAll: false });
+    const profile = this._waveProfile(number);
+    const early = Boolean(options.early);
+    let strength = this._waveStrength(number);
+    if (this.preparedBonus > 0) {
+      strength = Math.min(r.maxStrength, strength * (1 + this.preparedBonus));
+      this.preparedBonus = 0;
+    }
+    if (early) {
+      strength *= this.settings.camps.earlyAttack.strengthFactor;
+    }
+    // Camp guards do not take up room in an attacking wave: the cap is the wave size limit.
+    const alive = this.unitSystem.units.filter((unit) =>
+      unit.isRoman && !unit.isCampGarrison && !unit.isRomanScout && !unit.dead).length;
+    const room = Math.max(0, w.countCap - alive);
+    const targetCount = early
+      ? Math.max(1, Math.floor(wanted * this.settings.camps.earlyAttack.countFactor))
+      : wanted;
+    let spawned = 0;
+    let capacity = null;
+    let fromCamps = false;
+    const camps = this.camps;
+    if (camps && camps.livingCount() > 0 && !options.fromEdge) {
+      capacity = camps.waveCapacity();
+      if (capacity > 0) {
+        const count = Math.min(targetCount, room, capacity);
+        const result = camps.spawnWave(count, { waveNumber: number, strength, profile, early });
+        spawned = result.spawned;
+        fromCamps = true;
+        if (wanted > capacity) camps.noteShortfall(wanted, capacity, now);
+      } else if (early) {
+        // A scout-only camp or a survivor warning: the small force marches in from the edge.
+        spawned = this._spawnRomans(Math.min(targetCount, room), strength, { spreadAll: false, profile, waveId: number });
+      } else {
+        camps.noteShortfall(wanted, 0, now);
+      }
+    } else {
+      // Every camp is destroyed: new forces march in from the map edge.
+      spawned = this._spawnRomans(Math.min(targetCount, room), strength, { spreadAll: false, profile, waveId: number });
+    }
     const gapDays = this._nextGapDays();
     this.nextWaveTime = now + gapDays * this.dayLength;
     this.nextGapDays = gapDays;
     this.warningWasActive = false;
-    return { wave: number, count: spawned, strength, gapDays, nextWaveTime: this.nextWaveTime };
+    this.earlyPending = false;
+    this.waveStats = { wave: number, spawned, defeated: 0, early, wanted, capacity };
+    if (spawned > 0) this.attackInProgress = true;
+    return {
+      wave: number, count: spawned, strength, gapDays, nextWaveTime: this.nextWaveTime,
+      early, wanted, capacity, fromCamps,
+    };
   }
 
   _warningWindow() {
@@ -164,16 +260,20 @@ export class CombatSystem {
     if (warning && !this.warningWasActive) {
       this.warningWasActive = true;
       const horn = this.town.hornExtraWarningSeconds?.() || 0;
+      const earlyText = this.earlyPending ? 'Early Roman attack! ' : '';
       this.cb.notify?.(horn > 0
-        ? `The warning horn sounds! Romans are coming! Attack in ${Math.ceil(lead)} seconds.`
-        : `Romans are coming! Attack in ${Math.ceil(lead)} seconds.`, 'error');
+        ? `${earlyText}The warning horn sounds! Romans are coming! Attack in ${Math.ceil(lead)} seconds.`
+        : `${earlyText}Romans are coming! Attack in ${Math.ceil(lead)} seconds.`, 'error');
     } else if (!warning && lead > window) {
       this.warningWasActive = false;
     }
     if (now >= this.nextWaveTime) {
-      const result = this._startWave(now);
+      const early = this.earlyPending;
+      const result = this._startWave(now, early ? { early: true } : {});
       if (result.count > 0) {
-        this.cb.notify?.(`Roman attack! ${result.count} soldiers are coming.`, 'error');
+        this.cb.notify?.(`${early ? 'Early Roman attack!' : 'Roman attack!'} ${result.count} soldiers are coming.`, 'error');
+      } else if (this.camps && this.camps.livingCount() > 0) {
+        this.cb.notify?.('The Roman camps are too small to send their army.', 'error');
       } else {
         this.cb.notify?.('Roman attack! More soldiers are gathering.', 'error');
       }
@@ -183,14 +283,55 @@ export class CombatSystem {
   startAttackNow() {
     if (this.gameOver) return { ok: false, reason: 'The game is over.' };
     const now = this._now();
-    const result = this._startWave(now);
-    this.cb.notify?.(`Test attack: ${result.count} Romans are attacking.`, 'error');
+    if (this.camps) this.camps.ensureTestCapacity(now);
+    const result = this._startWave(now, {});
+    if (result.count > 0) {
+      this.cb.notify?.(`Test attack: ${result.count} Romans are attacking.`, 'error');
+    } else {
+      this.cb.notify?.('Test attack: the Roman camps cannot send soldiers yet.', 'error');
+    }
     return { ok: true, ...result };
+  }
+
+  // Called when every camp is destroyed: new forces march in from the map edge.
+  forceMarchWave(now) {
+    if (this.gameOver) return { ok: false };
+    const result = this._startWave(now, { fromEdge: true });
+    if (result.count > 0) {
+      this.cb.notify?.(`New Roman forces! ${result.count} soldiers march in from the map edge.`, 'error');
+    }
+    return { ok: true, ...result };
+  }
+
+  // Survivors, cart guards, camp messengers or full anger can stir an early, under-strength attack.
+  provokeEarlyAttack(reason = 'warning') {
+    if (this.gameOver || this.earlyPending) return false;
+    const now = this._now();
+    const cfg = this.settings.camps.earlyAttack;
+    this.earlyPending = true;
+    if (this.restUntil > now) {
+      this.restUntil = 0;
+      this.regroupReported = false;
+    }
+    const at = now + cfg.delaySeconds;
+    if (this.nextWaveTime > at) {
+      this.nextWaveTime = at;
+      this.nextGapDays = cfg.delaySeconds / this.dayLength;
+    }
+    this.warningWasActive = false;
+    const lead = reason === 'anger' ? 'Roman anger boils over!'
+      : reason === 'survivors' ? 'Roman survivors warned the army!'
+        : reason === 'cart' ? 'A cart guard warned the army!'
+          : 'A Roman messenger warned the army!';
+    this.cb.notify?.(`${lead} An early, under-strength attack is coming in ${Math.ceil(cfg.delaySeconds)} seconds.`, 'error');
+    return true;
   }
 
   spawnStressTest() {
     if (this.gameOver) return { ok: false, reason: 'The game is over.' };
-    const count = this._spawnRomans(this.c.stressTest.count, 1, { spreadAll: true, ladders: false });
+    const count = this._spawnRomans(this.c.stressTest.count, 1, {
+      spreadAll: true, ladders: false, waveId: null, typeId: 'legionary',
+    });
     this.cb.notify?.(`Test: ${count} Roman units spawned.`, 'info');
     return { ok: true, count };
   }
@@ -308,19 +449,35 @@ export class CombatSystem {
     if (count <= 0) return 0;
     const positions = this._spawnPositions(count, Boolean(options.spreadAll));
     const center = this._hall() || { x: 0, z: 4 };
+    const rc = this.c.romans;
+    const types = rc.types || {};
+    const every = Math.max(1, rc.ladderEvery || 3);
+    const profile = options.profile || null;
+    const waveId = 'waveId' in options ? options.waveId : (this.wave > 0 ? this.wave : null);
+    const order = ['legionary', 'auxiliary', 'slinger', 'cavalry', 'veteran'];
     let spawned = 0;
     for (let i = 0; i < positions.length && spawned < count; i++) {
       const pos = positions[i];
+      let typeId = options.typeId || 'legionary';
+      if (!options.typeId && profile) {
+        // Edge-marching waves after every camp is gone still use the living camp troop mix.
+        const weights = this.camps?.waveTroopMix(profile) || { legionary: 1 };
+        let total = 0;
+        for (const value of Object.values(weights)) total += Math.max(0, value || 0);
+        let left = Math.random() * total;
+        for (const id of order) {
+          left -= Math.max(0, weights[id] || 0);
+          if (left <= 0 && types[id]) { typeId = id; break; }
+        }
+      }
       const unit = this.unitSystem.addRoman(pos.x, pos.z);
-      unit.maxHealth = this.c.health.roman * strength;
-      unit.health = unit.maxHealth;
-      unit.damage = this.c.romans.damage * strength;
-      unit.speed = this.c.romans.speed;
+      this.applyRomanStats(unit, typeId, strength, profile);
+      unit.waveId = waveId;
       unit.facing = Math.atan2(center.x - pos.x, center.z - pos.z);
-      unit.attackTimer = Math.random() * this.c.romans.attackInterval;
-      unit.thinkTimer = Math.random() * this.c.romans.thinkInterval;
-      const every = Math.max(1, this.c.romans.ladderEvery || 3);
-      const hasLadder = options.ladders !== false && i % every === 0;
+      unit.attackTimer = Math.random() * (unit.attackIntervalBase || rc.attackInterval);
+      unit.thinkTimer = Math.random() * rc.thinkInterval;
+      const type = types[typeId] || {};
+      const hasLadder = options.ladders !== false && type.ladder !== false && i % every === 0;
       unit.hasLadder = hasLadder;
       if (hasLadder) this.unitSystem.addRomanLadder(unit);
       this._assignInitialTarget(unit, i);
@@ -333,6 +490,33 @@ export class CombatSystem {
       );
     }
     return spawned;
+  }
+
+  // Sets the type-driven fields of a Roman. Stats can be kept (save load) or set from strength.
+  setRomanTypeFields(unit, typeId) {
+    const types = this.c.romans.types || {};
+    const type = types[typeId] || types.legionary || {};
+    unit.romanType = types[typeId] ? typeId : 'legionary';
+    unit.attackRange = Math.max(this.c.romans.attackRange, type.range || 0);
+    unit.attackIntervalBase = this.c.romans.attackInterval * (type.attackIntervalMult || 1);
+    unit.buildingDamageMult = type.buildingDamageMult || 1;
+    unit.cavalry = Boolean(type.cavalry);
+    unit.isGeneral = Boolean(type.general);
+    this.unitSystem.setRomanType?.(unit, unit.romanType);
+    return type;
+  }
+
+  applyRomanStats(unit, typeId, strength, profile = null, options = {}) {
+    const type = this.setRomanTypeFields(unit, typeId);
+    unit.maxHealth = this.c.health.roman * strength * (type.healthMult || 1);
+    unit.health = unit.maxHealth;
+    unit.damage = this.c.romans.damage * strength * (type.damageMult || 1);
+    unit.speed = this.c.romans.speed * (type.speedMult || 1);
+    unit.armour = Math.min(0.85, (type.armour || 0) + (profile?.armour || 0));
+    unit.tacticBlock = profile?.tacticBlock || 0;
+    if (profile && profile.buildingDamageMult) unit.buildingDamageMult *= profile.buildingDamageMult;
+    unit.isCampGarrison = Boolean(options.garrison);
+    return unit;
   }
 
   // ---------- Targets and flow fields ----------
@@ -581,12 +765,23 @@ export class CombatSystem {
 
   // ---------- Roman AI ----------
 
+  _romanRange(unit) {
+    return unit.attackRange || this.c.romans.attackRange;
+  }
+
+  // Ranged Romans keep their distance; melee Romans use the close breach reach.
+  _romanBreachRange(unit) {
+    const base = this.c.romans.attackRange;
+    const range = this._romanRange(unit);
+    return range > base ? range : range + this.c.romans.breachReach;
+  }
+
   _romanInRange(unit, target) {
-    const r = this.c.romans;
+    const range = this._romanRange(unit);
     if (target.kind === 'king') {
-      return Math.hypot(target.ref.x - unit.x, target.ref.z - unit.z) <= r.attackRange + 0.35;
+      return Math.hypot(target.ref.x - unit.x, target.ref.z - unit.z) <= range + 0.35;
     }
-    return this._buildingEdgeDistance(unit, target.ref) <= r.attackRange;
+    return this._buildingEdgeDistance(unit, target.ref) <= range;
   }
 
   _targetPosition(target) {
@@ -612,7 +807,7 @@ export class CombatSystem {
       } else if (!unit.hasLadder) {
         unit.climbUid = 0;
         unit.climbRemaining = -1;
-      } else if (this._buildingEdgeDistance(unit, wall) <= r.attackRange + r.breachReach) {
+      } else if (this._buildingEdgeDistance(unit, wall) <= this._romanBreachRange(unit)) {
         unit.climbRemaining = r.ladderSeconds;
         unit.flowDir = null;
         unit.breachUid = 0;
@@ -666,7 +861,7 @@ export class CombatSystem {
           return;
         }
         unit.breachUid = defense.uid;
-        if (this._buildingEdgeDistance(unit, defense) <= r.attackRange + r.breachReach) {
+        if (this._buildingEdgeDistance(unit, defense) <= this._romanBreachRange(unit)) {
           unit.flowDir = null;
         } else {
           unit.flowDir = this._dirTowardRect(unit, defense);
@@ -685,7 +880,7 @@ export class CombatSystem {
     const defense = this._nearestDefense(unit);
     if (defense) {
       unit.breachUid = defense.uid;
-      if (this._buildingEdgeDistance(unit, defense) <= r.attackRange + r.breachReach) {
+      if (this._buildingEdgeDistance(unit, defense) <= this._romanBreachRange(unit)) {
         unit.flowDir = null;
       } else {
         unit.flowDir = this._dirTowardRect(unit, defense);
@@ -769,7 +964,7 @@ export class CombatSystem {
     if (unit.breachUid) {
       const breach = this._buildingByUid(unit.breachUid);
       if (breach && breach.health > 0) {
-        if (this._buildingEdgeDistance(unit, breach) <= r.attackRange + r.breachReach) {
+        if (this._buildingEdgeDistance(unit, breach) <= this._romanBreachRange(unit)) {
           unit.flowDir = null;
           unit.facing = Math.atan2(breach.x - unit.x, breach.z - unit.z);
           this._attackBuilding(unit, breach);
@@ -788,7 +983,7 @@ export class CombatSystem {
     unit.facing = Math.atan2(pos.x - unit.x, pos.z - unit.z);
     if (target.kind === 'king') {
       if (unit.attackTimer > 0) return;
-      unit.attackTimer = r.attackInterval * (0.85 + Math.random() * 0.3);
+      unit.attackTimer = (unit.attackIntervalBase || r.attackInterval) * (0.85 + Math.random() * 0.3);
       this.damageUnit(target.ref, unit.damage, unit);
     } else {
       this._attackBuilding(unit, target.ref);
@@ -798,11 +993,11 @@ export class CombatSystem {
   _attackBuilding(unit, building) {
     if (unit.attackTimer > 0) return;
     const r = this.c.romans;
-    unit.attackTimer = r.attackInterval * (0.85 + Math.random() * 0.3);
+    unit.attackTimer = (unit.attackIntervalBase || r.attackInterval) * (0.85 + Math.random() * 0.3);
     const def = this.settings.buildings.types[building.type];
     // Stone walls cannot be pulled down by hand; soldiers must climb them with ladders.
     if (def?.climbable) return;
-    this.damageBuilding(building, unit.damage, unit);
+    this.damageBuilding(building, unit.damage * (unit.buildingDamageMult || 1), unit);
     if (building.destroyed || building.health <= 0) return;
     // Sharpened stakes and spike pits hurt the Romans who strike them.
     if (def?.thorns) {
@@ -847,6 +1042,12 @@ export class CombatSystem {
       if (!unit.isRoman || unit.dead || unit.wounded) continue;
       if (unit.attackTimer > 0) unit.attackTimer = Math.max(0, unit.attackTimer - dt);
       unit.thinkTimer -= dt;
+
+      // Camp guards stay near their camp and fight town soldiers who come close.
+      if (unit.isCampGarrison) {
+        this._updateGarrison(unit, dt);
+        continue;
+      }
 
       // While climbing a stone wall the soldier holds still until the ladder timer ends.
       if (unit.climbUid) {
@@ -907,6 +1108,64 @@ export class CombatSystem {
       }
       this._romanTryAttack(unit);
     }
+  }
+
+  _updateGarrison(unit, dt) {
+    const r = this.c.romans;
+    const camp = this.camps ? this.camps.getCamp(unit.campId) : null;
+    unit.flowDir = null;
+    unit.breachUid = 0;
+    unit.searchPath = null;
+    unit.searchTarget = null;
+    unit.chaseScoutId = null;
+    if (!camp || camp.destroyed) {
+      this.unitSystem.stopUnit(unit);
+      return;
+    }
+    const radius = this.camps.stageOf(camp).radius;
+    const aggro = Math.max(8, radius + 6);
+    let target = null;
+    let best = Infinity;
+    for (const other of this.unitSystem.units) {
+      if (other.dead || other.wounded || other.team !== 'town' || other.hiding || other.inTraining) continue;
+      if (Math.hypot(other.x - camp.x, other.z - camp.z) > radius + aggro) continue;
+      const d = Math.hypot(other.x - unit.x, other.z - unit.z);
+      if (d < best) {
+        best = d;
+        target = other;
+      }
+    }
+    if (target) {
+      const range = this._romanRange(unit);
+      if (best <= range + 0.35) {
+        if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+        unit.facing = Math.atan2(target.x - unit.x, target.z - unit.z);
+        if (unit.attackTimer <= 0) {
+          unit.attackTimer = (unit.attackIntervalBase || r.attackInterval) * (0.85 + Math.random() * 0.3);
+          this.damageUnit(target, unit.damage, unit);
+        }
+      } else {
+        unit.repathTimer = (unit.repathTimer || 0) - dt;
+        if (unit.repathTimer <= 0 || !unit.goal) {
+          unit.repathTimer = 0.5;
+          if (!this.unitSystem.moveToPoint(unit, target.x, target.z, this.nav)) {
+            unit.facing = Math.atan2(target.x - unit.x, target.z - unit.z);
+          }
+        }
+      }
+      return;
+    }
+    const post = unit.guardSpot;
+    if (post && Math.hypot(post.x - unit.x, post.z - unit.z) > 1.4) {
+      unit.repathTimer = (unit.repathTimer || 0) - dt;
+      if (unit.repathTimer <= 0 || (!unit.goal && !unit.path)) {
+        unit.repathTimer = 1.2;
+        this.unitSystem.moveToPoint(unit, post.x, post.z, this.nav);
+      }
+    } else if (unit.goal || unit.path) {
+      this.unitSystem.stopUnit(unit);
+    }
+    if (unit.mount && unit.attackTimer <= 0) unit.facing = unit.guardFacing ?? unit.facing;
   }
 
   // ---------- Militia AI ----------
@@ -1123,7 +1382,7 @@ export class CombatSystem {
   _updateSoldiers(now, dt) {
     const cfg = this.soldierCfg;
     for (const unit of this.town._soldiers()) {
-      if (unit.dead || unit.wounded || unit.inTraining || unit.returningToWork) continue;
+      if (unit.dead || unit.wounded || unit.inTraining || unit.returningToWork || unit.campTask) continue;
       const type = this._soldierType(unit);
       if (!type) continue;
       if (unit.attackTimer > 0) unit.attackTimer = Math.max(0, unit.attackTimer - dt);
@@ -1174,13 +1433,28 @@ export class CombatSystem {
 
   damageUnit(unit, amount, source = null) {
     if (!unit || unit.dead || unit.wounded || amount <= 0) return;
-    unit.health = Math.max(0, unit.health - amount);
+    let dmg = amount;
+    if (unit.isRoman) {
+      // Armour of the Roman troop type and post-cap waves, and tactics against town ranged fire.
+      if (unit.armour > 0) dmg *= 1 - Math.min(0.85, unit.armour);
+      if (unit.tacticBlock > 0 && source && source.soldierType) {
+        const st = this.soldierCfg.types[source.soldierType];
+        if (st && st.range > 3) dmg *= 1 - Math.min(0.8, unit.tacticBlock);
+      }
+    }
+    unit.health = Math.max(0, unit.health - dmg);
     unit.lastDamagedAt = this._now();
     if (unit.health <= 0) this._defeatUnit(unit);
   }
 
   _defeatUnit(unit) {
     if (!unit || unit.dead) return;
+    // Count wave soldiers (not camp guards) who fall, for the heavy-defeat check.
+    if (unit.isRoman && !unit.isCampGarrison && !unit.isRomanScout) {
+      if (this.waveStats && unit.waveId !== null && unit.waveId !== undefined && unit.waveId === this.waveStats.wave) {
+        this.waveStats.defeated = (this.waveStats.defeated || 0) + 1;
+      }
+    }
     // Scouts are killed outright when caught, on either side.
     if (unit.isScout || unit.isRomanScout) {
       this._killUnit(unit);
@@ -1200,6 +1474,10 @@ export class CombatSystem {
     unit.soldierTargetId = null;
     unit.soldierChaseKey = null;
     unit.soldierGoal = null;
+    unit.campTask = null;
+    unit.campGoalKey = null;
+    unit.campId = unit.campId || 0;
+    unit.repathTimer = 0;
     unit.health = Math.max(1, Math.round(unit.maxHealth * w.woundedHealthFraction));
     const care = unit.team === 'town' && this.careAvailable();
     unit.recoverAt = this._now() + (care ? w.healerRecoverSeconds : w.recoverSeconds);
@@ -1395,11 +1673,34 @@ export class CombatSystem {
     this._updateMilitia(now, dt);
     this._updateSoldiers(now, dt);
     this._updateRomans(now, dt);
-    const raidNow = this._aliveRomans().length > 0;
+    this.camps?.update(dt);
+    const raidNow = this._attackingRomans().length > 0;
     this.town.setRaidActive?.(raidNow);
+    // Wounded wave soldiers count as defeated, so an attack ends when nobody is left standing.
+    const anyAttacker = this._attackingRomans().length > 0;
+    if (this.attackInProgress && !anyAttacker) this._evaluateAttackEnd(now);
+    else if (anyAttacker) this.attackInProgress = true;
     if (this.raidWasActive && !raidNow) this.cb.onMajorEvent?.('attackOver');
     this.raidWasActive = raidNow;
     this._updateGameState(now);
+  }
+
+  // A wave that is almost wiped out gives the Romans a longer rest and makes the next wave stronger.
+  _evaluateAttackEnd(now) {
+    this.attackInProgress = false;
+    const stats = this.waveStats;
+    const hd = this.settings.camps.heavyDefeat;
+    if (!stats || stats.spawned < hd.minSoldiers) return;
+    if (stats.defeated < Math.ceil(stats.spawned * hd.killFraction)) return;
+    const restDays = Math.min(hd.restDaysMax, hd.restDaysBase + stats.spawned * hd.restDaysPerSoldier);
+    this.restDays = restDays;
+    this.restUntil = now + restDays * this.dayLength;
+    this.regroupReported = false;
+    this.nextWaveTime = Math.max(this.nextWaveTime, this.restUntil);
+    this.nextGapDays = Math.max(this.nextGapDays || 0, restDays);
+    this.preparedBonus = Math.min(hd.maxPreparedBonus, this.preparedBonus + hd.preparedStrengthBonus);
+    this.cb.notify?.(`The Romans are badly beaten! It may be ${Math.ceil(restDays)} days before they attack again.`, 'info');
+    this.cb.onMajorEvent?.('heavyDefeat');
   }
 
   updateHealthBars(camera) {
@@ -1410,7 +1711,9 @@ export class CombatSystem {
     const now = this._now();
     const lead = this.nextWaveTime - now;
     const warning = !this.gameOver && lead > 0 && lead <= this._warningWindow();
-    const romansAlive = this._aliveRomans().length;
+    const romansAlive = this._attackingRomans().length;
+    const resting = !this.gameOver && this.restUntil > now;
+    const restDaysLeft = resting ? Math.max(0, (this.restUntil - now) / this.dayLength) : 0;
     const hallDeadline = this.hallLostAt !== null
       ? Math.max(0, Math.ceil(this.hallLostAt + this.c.gameOver.hallRebuildDays * this.dayLength - now))
       : null;
@@ -1419,11 +1722,15 @@ export class CombatSystem {
     let warningTone = 'warning';
     if (!this.gameOver) {
       if (warning) {
-        warningText = `Romans are coming! Attack in ${Math.max(1, Math.ceil(lead))}s.`;
+        warningText = `${this.earlyPending ? 'Early Roman attack' : 'Romans are coming'}! Attack in ${Math.max(1, Math.ceil(lead))}s.`;
         warningTone = 'warning';
       } else if (romansAlive > 0) {
         warningText = `Romans attack! ${romansAlive} in town.`;
         warningTone = 'attack';
+      } else if (resting) {
+        const days = Math.max(1, Math.ceil(restDaysLeft));
+        warningText = `Romans regroup after a heavy defeat. Next attack in about ${days} ${days === 1 ? 'day' : 'days'}.`;
+        warningTone = 'warning';
       } else if (hallDeadline !== null) {
         const days = Math.max(1, Math.ceil(hallDeadline / this.dayLength));
         warningText = `Town hall lost! Start a new hall within ${days} ${days === 1 ? 'day' : 'days'}.`;
@@ -1437,6 +1744,11 @@ export class CombatSystem {
       nextWaveDay: 1 + Math.floor(this.nextWaveTime / this.dayLength),
       secondsToNext: Math.max(0, Math.ceil(lead)),
       romansAlive,
+      resting,
+      restDays: restDaysLeft,
+      earlyPending: this.earlyPending,
+      preparedBonus: this.preparedBonus,
+      capWave: this._capWaveNumber(),
       warningActive: Boolean(warningText),
       warningText,
       warningTone,

@@ -258,6 +258,10 @@ export function validatePlacement({ terrain, buildings, typeId, x, z, settings, 
     }
   }
 
+  if (extra && typeof extra.campBlock === 'function' && extra.campBlock(block.x, block.z)) {
+    return { ...context, ok: false, reason: extra.campBlockReason || 'A Roman camp is in the way.' };
+  }
+
   if (extra && !extra.ok) {
     return { ...context, ok: false, reason: extra.reason };
   }
