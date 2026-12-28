@@ -121,18 +121,52 @@ export class CombatSystem {
   }
 
   careAvailable() {
-    return this.town.buildings.some((building) => building.type === 'healer' && building.completed);
+    return this.town.buildings.some((building) =>
+      (building.type === 'healer' || building.type === 'hospital') &&
+      building.completed && building.health > 0);
   }
 
   // A wounded townsperson dies 50% of the time without care, 30% with a healer's hut,
-  // or 20% with a healer's hut and Herbal care research.
+  // 20% with a healer's hut and Herbal care research, or 10% with a hospital.
   deathChanceFor(unitOrTeam) {
     const team = typeof unitOrTeam === 'string' ? unitOrTeam : unitOrTeam.team;
-    if (team === 'town' && this.careAvailable()) {
-      if (this.town.hasResearch?.('herbalCare')) return this.settings.research.effects.herbalDeathChance;
-      return this.c.wounds.deathChanceWithHealer;
+    if (team === 'town') {
+      if (this.town.hasCompletedHospital?.()) return this.c.wounds.deathChanceWithHospital;
+      if (this.careAvailable()) {
+        if (this.town.hasResearch?.('herbalCare')) return this.settings.research.effects.herbalDeathChance;
+        return this.c.wounds.deathChanceWithHealer;
+      }
     }
     return this.c.wounds.deathChanceNoCare;
+  }
+
+  // Update 11A: rare lasting injury chance. Better care lowers it; hospital upgrades lower it further.
+  injuryChanceFor(unit) {
+    const cfg = this.settings.combat.injuries;
+    if (!cfg || !unit || unit.team !== 'town' || unit.isScout || unit.isRomanScout) return 0;
+    let chance = cfg.baseChance;
+    if (this.town.hasCompletedHospital?.()) {
+      const level = this.town.hospitalUpgradeLevel?.() || 0;
+      const reduction = Math.min(cfg.maxHospitalReduction, cfg.hospitalReductionPerLevel * level);
+      chance *= cfg.hospitalChanceMult * (1 - reduction);
+    } else if (this.town.hasCompletedHealer?.()) {
+      chance *= cfg.healerChanceMult;
+      if (this.town.hasResearch?.('herbalCare')) chance *= cfg.herbalChanceMult;
+    }
+    return Math.max(cfg.minChance, chance);
+  }
+
+  rollInjury(unit) {
+    const cfg = this.settings.combat.injuries;
+    if (!cfg || !unit || unit.injury || unit.team !== 'town' || unit.isScout || unit.isRomanScout) return null;
+    if (Math.random() >= this.injuryChanceFor(unit)) return null;
+    const types = cfg.types || [];
+    if (types.length === 0) return null;
+    const pick = types[Math.floor(Math.random() * types.length) % types.length];
+    unit.injury = pick.id;
+    const who = unit.isKing ? 'The King' : (unit.name || (unit.soldierType ? 'A soldier' : 'A civilian'));
+    this.cb.notify?.(`${who} now has a lasting ${pick.label.toLowerCase()}.`, 'error');
+    return pick;
   }
 
   rollWoundDeath(unitOrTeam) {
@@ -926,7 +960,7 @@ export class CombatSystem {
         unit.climbUid = 0;
         unit.climbRemaining = -1;
       } else if (this._buildingEdgeDistance(unit, wall) <= this._romanBreachRange(unit)) {
-        unit.climbRemaining = r.ladderSeconds;
+        unit.climbRemaining = r.ladderSeconds * (wallDef?.ladderSecondsMult || 1);
         unit.flowDir = null;
         unit.breachUid = 0;
         return;
@@ -1156,13 +1190,17 @@ export class CombatSystem {
     // Stone walls cannot be pulled down by hand; soldiers must climb them with ladders.
     if (def?.climbable) return;
     let dmg = unit.damage * (unit.buildingDamageMult || 1) * (cm ? cm.damageMult(unit) : 1);
+    if (def?.romanDamageTakenMult !== undefined) dmg *= def.romanDamageTakenMult;
     if ((unit.attackRange || 0) > r.attackRange + 0.01 && this.weather) dmg *= this.weather.rangedMult();
     if (this.land?.highGroundAt(unit.x, unit.z)) dmg *= 1 + this.settings.land.mound.highGroundDamageBonus;
     this.damageBuilding(building, dmg, unit);
     if (building.destroyed || building.health <= 0) return;
     // Sharpened stakes and spike pits hurt the Romans who strike them.
     if (def?.thorns) {
-      this.damageUnit(unit, def.thorns, building);
+      const cfg = this.town._byTypeCfg?.(building.type) || {};
+      const level = this.town.buildingLevel?.(building) || 0;
+      const thorns = (def.thorns || 0) + (cfg.thornsPerLevel || 0) * level;
+      this.damageUnit(unit, thorns, building);
       if (unit.dead || unit.wounded) return;
     }
     // Wooden defences and wooden bridges can catch fire when Romans attack them.
@@ -1207,6 +1245,29 @@ export class CombatSystem {
         building.fireCause = null;
         this.cb.notify?.(`The fire on the ${building.label.toLowerCase()} dies down.`, 'info');
       }
+    }
+  }
+
+  // Update 11A: rolling log traps hit nearby Romans, and upgrades make them stronger.
+  _updateDefenceEffects(now, dt) {
+    for (const building of this.town.buildings) {
+      const def = this.settings.buildings.types[building.type];
+      if (!def || !def.trapDamage || !building.completed || building.health <= 0) continue;
+      building.trapCooldown = Math.max(0, (building.trapCooldown || 0) - dt);
+      if (building.trapCooldown > 0) continue;
+      const cfg = this.town._byTypeCfg?.(building.type) || {};
+      const level = this.town.buildingLevel?.(building) || 0;
+      const range = def.trapRange || 3;
+      const targets = [];
+      for (const roman of this.unitSystem.units) {
+        if (!roman.isRoman || roman.dead || roman.wounded || roman.isCampGarrison) continue;
+        if (this._buildingEdgeDistance(roman, building) <= range) targets.push(roman);
+      }
+      if (targets.length === 0) continue;
+      building.trapCooldown = def.trapInterval || 3;
+      const damage = (def.trapDamage || 0) + (cfg.trapDamagePerLevel || 0) * level;
+      for (const roman of targets) this.damageUnit(roman, damage, building);
+      this.cb.notify?.('The rolling log trap hits the Romans.', 'info');
     }
   }
 
@@ -1484,6 +1545,8 @@ export class CombatSystem {
       if (unit.weapon === 'spears' && this.town.hasResearch?.('sharpenedSpears')) {
         damage *= this.settings.research.effects.sharpenedSpearDamageMultiplier;
       }
+      // Update 11A: a staffed workshop improves tools and simple weapons.
+      damage *= this.town.militiaDamageMultiplier?.() || 1;
       this.damageUnit(target, damage, unit);
       if (target.dead || target.wounded) {
         unit.militiaTargetId = null;
@@ -1513,9 +1576,14 @@ export class CombatSystem {
 
   _soldierAttackDamage(unit, type) {
     let damage = type.damage * (1 + (unit.xp || 0) * this.soldierCfg.xpDamagePerPoint);
-    damage *= 1 + (this.town.soldierDamageBonus?.() || 0);
+    // Update 11A: gear quality pays while the soldier holds the gear picked up at the armoury or stable.
+    const gearBonus = this.town.soldierGearBonus ? this.town.soldierGearBonus(unit) : (this.town.soldierDamageBonus?.() || 0);
+    damage *= 1 + (gearBonus || 0);
+    damage *= 1 + (this.town.rangedGearBonus?.(unit) || 0);
     // Update 8: rain weakens slings and any bows.
     if (type.range > 3 && this.weather) damage *= this.weather.rangedMult();
+    // Update 11A: archers near a finished wall walkway shoot harder.
+    if (type.range > 3) damage *= 1 + (this.town.wallWalkwayBonusAt?.(unit.x, unit.z) || 0);
     // Update 9: shaken groups fight worse; chaos after the King falls weakens attacks.
     if (this.morale?.courage) damage *= this.morale.courage.damageMult(unit);
     return damage;
@@ -1653,6 +1721,11 @@ export class CombatSystem {
       }
       if (this.land.highGroundAt(unit.x, unit.z)) dmg *= this.settings.land.mound.highGroundTakenMult;
     }
+    // Update 11A: a lasting weak arm weakens the blows of the injured fighter.
+    if (source && source.injury === 'weakArm') {
+      const inj = (this.settings.combat.injuries?.types || []).find((t) => t.id === 'weakArm');
+      if (inj && inj.damageMult) dmg *= inj.damageMult;
+    }
     if (unit.isRoman) {
       // Armour of the Roman troop type and post-cap waves, and tactics against town ranged fire.
       if (unit.armour > 0) dmg *= 1 - Math.min(0.85, unit.armour);
@@ -1699,7 +1772,12 @@ export class CombatSystem {
     unit.repathTimer = 0;
     unit.health = Math.max(1, Math.round(unit.maxHealth * w.woundedHealthFraction));
     const care = unit.team === 'town' && this.careAvailable();
-    unit.recoverAt = this._now() + (care ? w.healerRecoverSeconds : w.recoverSeconds);
+    const hospital = unit.team === 'town' && this.town.hasCompletedHospital?.();
+    unit.recoverAt = this._now() + (hospital ? w.hospitalRecoverSeconds : care ? w.healerRecoverSeconds : w.recoverSeconds);
+    // Update 11A: a wounded rider's horse bolts back to the stable.
+    if (unit.team === 'town' && unit.hasHorse) {
+      this.town.sendHorseHome([unit], { silent: true });
+    }
     unit.path = null;
     unit.pathIndex = 0;
     unit.goal = null;
@@ -1718,6 +1796,8 @@ export class CombatSystem {
       if (unit.soldierType) this.cb.notify?.(`${unit.name || 'A soldier'} was wounded.`, 'info');
       else this.cb.notify?.(unit.militia ? 'A militia fighter was wounded.' : 'A civilian was wounded.', 'info');
     }
+    // Update 11A: rare lasting injury. Care lowers the chance.
+    if (unit.team === 'town') this.rollInjury(unit);
   }
 
   // `causeMessage` lets a shortage, illness or fire name the cause of death.
@@ -1901,6 +1981,7 @@ export class CombatSystem {
     this._updateWaves(now);
     this._updateWounded(now);
     this._updateFires(now, dt);
+    this._updateDefenceEffects(now, dt);
     // Update 9: group courage, flanking, breaking, rallying and election timers.
     this.morale?.updateCombat(now, dt);
     this._updateMilitia(now, dt);

@@ -15,6 +15,12 @@ export class Town {
     this.types = settings.buildings.types;
     this.researchCfg = settings.research;
     this.soldiersCfg = settings.combat.soldiers;
+    this.upgradeCfg = settings.buildings.upgrade || {};
+    this.housingCfg = settings.town.housing || { homesByLevel: [4, 5, 6, 8], warmthPerLevel: 0.05, warmthMinMult: 0.65 };
+    this.gearCfg = settings.combat.gear || {};
+    this.injuryCfg = settings.combat.injuries || {};
+    this.horseCfg = settings.combat.horses || {};
+    this.horseTimers = { food: 0, water: 0 };
     this.callbacks = callbacks;
 
     this.time = 0;
@@ -48,6 +54,8 @@ export class Town {
     building.builders = 0;
     building.builderCount = 0;
     building.finishedAt = null;
+    building.upgradeLevel = 0;
+    building.trapCooldown = 0;
     if (building.type === 'townHall') {
       const tier = Number.isInteger(building.tier) ? building.tier : 1;
       building.tier = Math.max(1, Math.min(this.researchCfg.maxTier, tier));
@@ -67,13 +75,15 @@ export class Town {
     return building;
   }
 
-  _maxHealthFor(type) {
+  _maxHealthFor(type, level = 0) {
     const def = this.types[type];
     const base = def?.health ?? 100;
+    let mult = 1;
     if ((type === 'fence' || type === 'gate') && this.hasResearch('fencesGates')) {
-      return base * this.researchCfg.effects.fenceGateHealthMultiplier;
+      mult *= this.researchCfg.effects.fenceGateHealthMultiplier;
     }
-    return base;
+    mult *= 1 + (this.upgradeCfg.healthPerLevel || 0) * level;
+    return base * mult;
   }
 
   _canAfford(cost) {
@@ -133,7 +143,7 @@ export class Town {
     const needs = [];
     const testTier = Boolean(def.testTier && this.land?.stoneUnlocked);
     if (this.maxTier < (def.tier || 1) && !testTier) needs.push(`tier ${def.tier}`);
-    if (def.research && !this.hasResearch(def.research)) {
+    if (def.research && !testTier && !this.hasResearch(def.research)) {
       const item = this._researchItem(def.research);
       needs.push(item ? item.name : def.research);
     }
@@ -178,6 +188,177 @@ export class Town {
       ? (Number.isInteger(hallTier) ? hallTier : this.hallBuildTier())
       : 1;
     this._spend(this._costFor(typeId, tier));
+  }
+
+  // ---------- Building upgrades (Update 11A): 3 levels for every building but the town hall ----------
+
+  buildingLevel(building) {
+    if (!building) return 0;
+    const max = this.upgradeCfg.maxLevel || 3;
+    return Math.max(0, Math.min(max, Number.isInteger(building.upgradeLevel) ? building.upgradeLevel : 0));
+  }
+
+  upgradeCostFor(building) {
+    if (!building) return null;
+    const def = this.types[building.type];
+    if (!def) return null;
+    const max = this.upgradeCfg.maxLevel || 3;
+    const level = this.buildingLevel(building);
+    if (level >= max) return null;
+    const mult = (this.upgradeCfg.costMult || [0.6, 0.9, 1.25])[level] ?? 1;
+    const cost = {};
+    for (const [resource, amount] of Object.entries(def.cost || {})) {
+      const value = Math.ceil(amount * mult);
+      if (value > 0) cost[resource] = value;
+    }
+    if (Object.keys(cost).length === 0) {
+      cost.wood = (this.upgradeCfg.fallbackWoodCost || [6, 10, 14])[level] ?? 6;
+    }
+    return cost;
+  }
+
+  _refreshBuildingLevelStats(building, oldMax, healDelta = true) {
+    const level = this.buildingLevel(building);
+    const newMax = this._maxHealthFor(building.type, level);
+    if (Math.abs(newMax - (oldMax ?? newMax)) < 1e-6) {
+      building.maxHealth = newMax;
+      return;
+    }
+    building.maxHealth = newMax;
+    if (building.completed && healDelta) {
+      building.health = Math.min(newMax, (building.health || 0) + Math.max(0, newMax - (oldMax || 0)));
+    } else if (!building.completed) {
+      building.health = newMax;
+    } else {
+      building.health = Math.min(newMax, building.health || newMax);
+    }
+  }
+
+  getBuildingUpgradeInfo(building) {
+    if (!building || building.type === 'townHall') return null;
+    const def = this.types[building.type];
+    if (!def) return null;
+    const maxLevel = this.upgradeCfg.maxLevel || 3;
+    const level = this.buildingLevel(building);
+    const cost = this.upgradeCostFor(building);
+    const affordable = cost ? this._canAfford(cost) : false;
+    let reason = '';
+    if (!building.completed) reason = 'Finish building it first.';
+    else if (level >= maxLevel) reason = 'Fully upgraded.';
+    else if (!affordable) reason = 'Not enough resources.';
+    const costText = cost ? Object.entries(cost).map(([r, a]) => `${a} ${r}`).join(' + ') : '';
+    return { level, maxLevel, cost, costText, affordable, canUpgrade: reason === '', reason };
+  }
+
+  upgradeBuilding(building) {
+    if (!building || !this.buildings.includes(building)) {
+      return { ok: false, reason: 'No building selected.' };
+    }
+    if (building.type === 'townHall') {
+      return { ok: false, reason: 'Upgrade the town hall by tier in the research screen.' };
+    }
+    const info = this.getBuildingUpgradeInfo(building);
+    if (!info) return { ok: false, reason: 'This building cannot be upgraded.' };
+    if (!info.canUpgrade) return { ok: false, reason: info.reason };
+    const oldMax = building.maxHealth;
+    this._spend(info.cost);
+    building.upgradeLevel = info.level + 1;
+    this._refreshBuildingLevelStats(building, oldMax, true);
+    building.trapCooldown = 0;
+    this._updateCaps();
+    if (building.type === 'house') this._syncHomes();
+    const def = this.types[building.type];
+    this.callbacks.notify?.(`${def.label} upgraded to level ${building.upgradeLevel}.`, 'info');
+    this.callbacks.onMajorEvent?.('buildingUpgraded', building);
+    return { ok: true, level: building.upgradeLevel, cost: info.cost };
+  }
+
+  _byTypeCfg(type) {
+    return this.upgradeCfg.byType?.[type] || {};
+  }
+
+  productionMult(building) {
+    return 1 + (this.upgradeCfg.productionPerLevel || 0) * this.buildingLevel(building);
+  }
+
+  houseHomes(building) {
+    const list = this.housingCfg.homesByLevel || [4, 5, 6, 8];
+    const level = this.buildingLevel(building);
+    return list[Math.min(level, list.length - 1)] ?? this.types.house.homes;
+  }
+
+  houseFirewoodMult() {
+    let reduction = 0;
+    for (const b of this.buildings) {
+      if (b.type === 'house' && b.completed) {
+        reduction += (this.housingCfg.warmthPerLevel || 0) * this.buildingLevel(b);
+      }
+    }
+    return Math.max(this.housingCfg.warmthMinMult ?? 0.65, 1 - reduction);
+  }
+
+  workshopBuildBonus() {
+    const cfg = this._byTypeCfg('workshop');
+    let best = 0;
+    for (const b of this.buildings) {
+      if (b.type !== 'workshop' || !b.completed || b.workers.length === 0) continue;
+      best = Math.max(best, (cfg.buildSpeedBonus || 0) + (cfg.buildSpeedPerLevel || 0) * this.buildingLevel(b));
+    }
+    return best;
+  }
+
+  militiaDamageMultiplier() {
+    const cfg = this._byTypeCfg('workshop');
+    let best = 1;
+    for (const b of this.buildings) {
+      if (b.type !== 'workshop' || !b.completed || b.workers.length === 0) continue;
+      best = Math.max(best, 1 + (cfg.militiaDamageBonus || 0) + (cfg.militiaDamagePerLevel || 0) * this.buildingLevel(b));
+    }
+    return best;
+  }
+
+  wallWalkwayBonusAt(x, z) {
+    const cfg = this._byTypeCfg('wallWalkway');
+    let best = 0;
+    for (const b of this.buildings) {
+      if (b.type !== 'wallWalkway' || !b.completed || b.health <= 0) continue;
+      const pad = Math.max(b.width, b.depth) / 2 + (cfg.range || 6);
+      if (Math.abs(x - b.x) <= pad && Math.abs(z - b.z) <= pad) {
+        best = Math.max(best, (cfg.archerBonus || 0) + (cfg.archerBonusPerLevel || 0) * this.buildingLevel(b));
+      }
+    }
+    return best;
+  }
+
+  trainingSpeedMult(building) {
+    const cfg = this._byTypeCfg(building.type);
+    return 1 - Math.min(cfg.maxTrainSpeedBonus || 0.3, (cfg.trainSpeedPerLevel || 0) * this.buildingLevel(building));
+  }
+
+  testJumpTier(tier) {
+    const target = tier >= 5 ? 5 : 4;
+    const hall = this._hall();
+    if (!hall) return { ok: false, reason: 'Place a town hall first.' };
+    if (!hall.completed) {
+      hall.buildProgress = this.types.townHall.buildWork;
+      hall.completed = true;
+      hall.finishedAt = this.time;
+      hall.builderCount = 0;
+      hall.builders = 0;
+      updateConstructionVisual(hall, this.settings);
+      if (hall.type === 'townHall') this._lockDirectControl();
+    }
+    for (const item of this.researchCfg.items) {
+      if (item.tier < target && !item.later) this.research.completed[item.id] = true;
+    }
+    this._applyResearchEffects('fencesGates');
+    hall.tier = Math.max(hall.tier || 1, target);
+    this.maxTier = Math.max(this.maxTier, target);
+    this._updateCaps();
+    this.giveTestResources();
+    this.callbacks.notify?.(`Test jump: town hall tier ${hall.tier} and resources granted.`, 'info');
+    this.callbacks.onMajorEvent?.('hallUpgrade', hall);
+    return { ok: true, tier: hall.tier, maxTier: this.maxTier };
   }
 
   // ---------- Research and town hall upgrades ----------
@@ -311,24 +492,93 @@ export class Town {
     return this.buildings.some((b) => b.type === 'bronzeSmith' && b.completed && b.health > 0);
   }
 
+  hasCompletedHealer() {
+    return this.buildings.some((b) => b.type === 'healer' && b.completed && b.health > 0);
+  }
+
+  hasCompletedHospital() {
+    return this.buildings.some((b) => b.type === 'hospital' && b.completed && b.health > 0);
+  }
+
+  hospitalUpgradeLevel() {
+    let level = 0;
+    for (const b of this.buildings) {
+      if (b.type === 'hospital' && b.completed && b.health > 0) level = Math.max(level, this.buildingLevel(b));
+    }
+    return level;
+  }
+
+  hasCompletedBuilding(type) {
+    return this.buildings.some((b) => b.type === type && b.completed && b.health > 0);
+  }
+
   soldierDamageBonus() {
     let bonus = 0;
     for (const b of this.buildings) {
       if (b.type === 'bronzeSmith' && b.completed && b.health > 0) {
         bonus = Math.max(bonus, this.types.bronzeSmith.soldierGearBonus || 0);
       }
+      if (b.type === 'ironMineForge' && b.completed && b.health > 0) {
+        const cfg = this._byTypeCfg('ironMineForge');
+        bonus = Math.max(bonus, (cfg.soldierGearBonus || 0) + (cfg.gearPerLevel || 0) * this.buildingLevel(b));
+      }
+    }
+    return bonus;
+  }
+
+  // Gear quality counts only while the soldier holds the gear it picked up.
+  soldierGearBonus(unit) {
+    const type = unit && unit.soldierType ? this.soldiersCfg.types[unit.soldierType] : null;
+    if (!type || !Array.isArray(type.gear) || type.gear.length === 0) return 0;
+    if (unit.hasGear === false) return 0;
+    let bonus = 0;
+    for (const req of type.gear) {
+      if (req.item === 'bronze') {
+        const cfg = this._byTypeCfg('bronzeSmith');
+        for (const b of this.buildings) {
+          if (b.type !== 'bronzeSmith' || !b.completed || b.health <= 0) continue;
+          bonus = Math.max(bonus, (this.types.bronzeSmith.soldierGearBonus || 0) + (cfg.gearPerLevel || 0) * this.buildingLevel(b));
+        }
+      } else if (req.item === 'iron') {
+        const cfg = this._byTypeCfg('ironMineForge');
+        for (const b of this.buildings) {
+          if (b.type !== 'ironMineForge' || !b.completed || b.health <= 0) continue;
+          bonus = Math.max(bonus, (cfg.soldierGearBonus || 0) + (cfg.gearPerLevel || 0) * this.buildingLevel(b));
+        }
+      }
+    }
+    return bonus;
+  }
+
+  rangedGearBonus(unit) {
+    const type = unit && unit.soldierType ? this.soldiersCfg.types[unit.soldierType] : null;
+    if (!type || !(type.range > 3) || unit.hasGear === false) return 0;
+    const cfg = this._byTypeCfg('stable');
+    let bonus = 0;
+    if (type.id !== 'archer') return 0;
+    for (const b of this.buildings) {
+      if (b.type !== 'stable' || !b.completed || b.health <= 0) continue;
+      bonus = Math.max(bonus, (cfg.archerDamagePerLevel || 0) * this.buildingLevel(b));
     }
     return bonus;
   }
 
   hornExtraWarningSeconds() {
     let extra = 0;
+    const cfg = this._byTypeCfg('warningHornPost');
     for (const b of this.buildings) {
       if (b.type === 'warningHornPost' && b.completed && b.health > 0) {
-        extra = Math.max(extra, this.types.warningHornPost.hornExtraWarningSeconds || 0);
+        extra = Math.max(extra, (this.types.warningHornPost.hornExtraWarningSeconds || 0) + (cfg.hornExtraWarningPerLevel || 0) * this.buildingLevel(b));
       }
     }
     return extra;
+  }
+
+  _missingGearBuilding(type) {
+    for (const req of (type?.gear || [])) {
+      if (!this.hasCompletedBuilding(req.building)) return req.building;
+    }
+    return null;
   }
 
   _trainingCandidate() {
@@ -380,6 +630,11 @@ export class Town {
     const type = this.soldiersCfg.types[typeId];
     if (!type) return false;
     unit.soldierType = typeId;
+    unit.gearQueue = Array.isArray(type.gear) ? type.gear.map((req) => ({ ...req })) : [];
+    unit.hasGear = unit.gearQueue.length === 0;
+    unit.hasHorse = false;
+    unit.horseDismissed = false;
+    unit.gearNote = null;
     unit.weapon = null;
     unit.militia = false;
     unit.militiaReturnEmployer = null;
@@ -419,11 +674,19 @@ export class Town {
     this.unitSystem.setFollowing(unit, false);
     this.unitSystem.setWeapon(unit, null);
     this.unitSystem.setSoldier(unit, typeId);
+    this.unitSystem.setMounted(unit, false);
+    this._syncUnitGear(unit);
     return true;
   }
 
   _returnToCivilian(unit) {
     const civilianHealth = this.settings.combat.health.civilian;
+    this._returnHorseToStore(unit);
+    unit.hasHorse = false;
+    unit.horseDismissed = false;
+    unit.gearQueue = [];
+    unit.hasGear = true;
+    unit.gearNote = null;
     unit.soldierType = null;
     unit.returningToWork = false;
     unit.returningAt = null;
@@ -444,6 +707,7 @@ export class Town {
     unit.wanderPause = null;
     this.unitSystem.stopUnit(unit);
     this.unitSystem.setSoldier(unit, null);
+    this.unitSystem.setMounted(unit, false);
     this.callbacks.notify?.(`${unit.name} has returned to civilian work.`, 'info');
   }
 
@@ -459,8 +723,10 @@ export class Town {
       const item = this._researchItem(type.research);
       return { ok: false, reason: `Needs research: ${item ? item.name : type.research}.` };
     }
-    if (type.needsBronzeSmith && !this.hasCompletedBronzeSmith()) {
-      return { ok: false, reason: 'Needs a finished bronze smith and armoury.' };
+    const missingGear = this._missingGearBuilding(type);
+    if (missingGear) {
+      const label = this.types[missingGear]?.label || missingGear;
+      return { ok: false, reason: `Needs a finished ${label.toLowerCase()}.` };
     }
     if (this.unitSystem.units.some((u) =>
       u.inTraining && u.trainingCampUid === building.uid && !u.dead)) {
@@ -477,7 +743,7 @@ export class Town {
     unit.inTraining = true;
     unit.trainingCampUid = building.uid;
     unit.trainingType = typeId;
-    unit.trainingRemaining = type.trainSeconds;
+    unit.trainingRemaining = type.trainSeconds * this.trainingSpeedMult(building);
     unit.workKey = null;
     unit.workSpot = null;
     unit.wanderPause = null;
@@ -534,6 +800,121 @@ export class Town {
     return { ok: true, count: list.length, changed, daySeconds: this.t.dayLengthSeconds };
   }
 
+  _returnHorseToStore(unit) {
+    if (!unit || !unit.hasHorse) return;
+    unit.hasHorse = false;
+    const cap = this.jobCaps.horses ?? (this.t.baseStorage.horses || 40);
+    this.resources.horses = Math.min(cap, (this.resources.horses || 0) + 1);
+  }
+
+  _syncUnitGear(unit) {
+    if (!unit || !unit.soldierType) return;
+    const type = this.soldiersCfg.types[unit.soldierType];
+    if (!type) return;
+    const mounted = Boolean(type.mounted && unit.hasHorse && !unit.wounded);
+    this.unitSystem.setMounted(unit, mounted);
+    const footMult = type.mounted && !unit.hasHorse ? (this.horseCfg.footSpeedMult || 0.72) : 1;
+    unit.speed = type.speed * footMult;
+    this.unitSystem.refreshWeaponVisual(unit);
+  }
+
+  // Horses can bolt back to the stable or be sent home by the player.
+  sendHorseHome(units, opts = {}) {
+    let count = 0;
+    for (const unit of units || []) {
+      if (!unit || !unit.hasHorse) continue;
+      this._returnHorseToStore(unit);
+      unit.horseDismissed = true;
+      if (Array.isArray(unit.gearQueue)) unit.gearQueue = unit.gearQueue.filter((req) => !req.horse);
+      unit.workKey = null;
+      unit.workSpot = null;
+      this._syncUnitGear(unit);
+      this.unitSystem.stopUnit(unit);
+      if (!opts.silent) {
+        const type = unit.soldierType ? this.soldiersCfg.types[unit.soldierType] : null;
+        if (type) unit.speed = type.speed * (this.horseCfg.footSpeedMult || 0.72);
+      }
+      count++;
+    }
+    if (count > 0 && !opts.silent) {
+      this.callbacks.notify?.(`${count} ${count === 1 ? 'horse goes' : 'horses go'} back to the stable.`, 'info');
+    }
+    return { ok: count > 0, count };
+  }
+
+  _nearestCompletedBuilding(type, x, z) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const b of this.buildings) {
+      if (b.type !== type || !b.completed || b.health <= 0) continue;
+      const d = Math.hypot(b.x - x, b.z - z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  // After training, a soldier walks to the armoury or stable to pick up gear.
+  // The gear is not owned for life: returning to work gives it back.
+  _updateSoldierGear(unit) {
+    const type = this.soldiersCfg.types[unit.soldierType];
+    if (!type) return;
+    if (!Array.isArray(unit.gearQueue)) {
+      unit.gearQueue = Array.isArray(type.gear) ? type.gear.map((req) => ({ ...req })) : [];
+      if (!Array.isArray(type.gear) || type.gear.length === 0) unit.hasGear = true;
+    }
+    while (unit.gearQueue.length > 0 && unit.gearQueue[0].horse && unit.horseDismissed) {
+      unit.gearQueue.shift();
+    }
+    if (unit.gearQueue.length === 0) {
+      if (typeof unit.workKey === 'string' && unit.workKey.startsWith('camp:gear:')) {
+        unit.workKey = null;
+        unit.workSpot = null;
+      }
+      if (!unit.hasGear) {
+        unit.hasGear = true;
+        this._syncUnitGear(unit);
+      }
+      return;
+    }
+    const req = unit.gearQueue[0];
+    const label = this.types[req.building]?.label || req.building;
+    const building = this._nearestCompletedBuilding(req.building, unit.x, unit.z);
+    if (!building) {
+      if (unit.gearNote !== `missing:${req.building}`) {
+        unit.gearNote = `missing:${req.building}`;
+        this.callbacks.notify?.(`${unit.name} waits for a finished ${label.toLowerCase()} to collect gear.`, 'info');
+      }
+      return;
+    }
+    const arrived = this._goToCampSpot(unit, building, `gear:${req.item}`);
+    if (!arrived) return;
+    if (req.horse) {
+      if ((this.resources.horses || 0) < 1) {
+        if (unit.gearNote !== 'wait:horse') {
+          unit.gearNote = 'wait:horse';
+          this.callbacks.notify?.(`${unit.name} waits for a horse at the ${label.toLowerCase()}.`, 'info');
+        }
+        return;
+      }
+      this.resources.horses = Math.max(0, (this.resources.horses || 0) - 1);
+      unit.hasHorse = true;
+      this.unitSystem.setMounted(unit, true);
+    }
+    unit.gearQueue.shift();
+    unit.gearNote = null;
+    if (unit.gearQueue.length === 0) {
+      unit.hasGear = true;
+      unit.workKey = null;
+      unit.workSpot = null;
+      const what = req.item === 'horse' ? 'a horse' : req.item === 'bow' ? 'a bow' : req.item === 'bronze' ? 'bronze gear' : 'iron gear';
+      this.callbacks.notify?.(`${unit.name} picked up ${what} at the ${label.toLowerCase()}.`, 'info');
+    }
+    this._syncUnitGear(unit);
+  }
+
   _updateSoldiers(dt) {
     for (const unit of this._townUnits()) {
       if (!unit.soldierType && !unit.inTraining) continue;
@@ -570,7 +951,10 @@ export class Town {
         continue;
       }
 
-      if (!unit.returningToWork) continue;
+      if (!unit.returningToWork) {
+        this._updateSoldierGear(unit);
+        continue;
+      }
       const camp = this.buildings.find((b) => b.uid === unit.returnCampUid);
       if (!camp || camp.type !== 'trainingCamp' || !camp.completed || camp.health <= 0) {
         this.cancelReturning([unit]);
@@ -594,17 +978,20 @@ export class Town {
     if (!building || building.type !== 'trainingCamp') return null;
     const trainee = this.unitSystem.units.find((u) =>
       u.inTraining && u.trainingCampUid === building.uid && !u.dead) || null;
-    const hasSmith = this.hasCompletedBronzeSmith();
     const free = this._trainingCandidate();
     const options = Object.values(this.soldiersCfg.types).map((type) => {
       const research = this._researchItem(type.research);
       const unlocked = this.hasResearch(type.research);
-      const needsSmith = Boolean(type.needsBronzeSmith) && !hasSmith;
+      const tierOk = this.maxTier >= (type.tier || 1);
+      const missingGear = this._missingGearBuilding(type);
+      const needsSmith = Boolean(missingGear);
+      const gearLabel = missingGear ? (this.types[missingGear]?.label || missingGear) : '';
       const affordable = this._canAfford(type.cost);
       let reason = '';
       if (!building.completed) reason = 'Finish the training camp first.';
+      else if (!tierOk) reason = `Needs town hall tier ${type.tier}.`;
       else if (!unlocked) reason = `Needs research: ${research ? research.name : type.research}.`;
-      else if (needsSmith) reason = 'Needs a finished bronze smith and armoury.';
+      else if (needsSmith) reason = `Needs a finished ${gearLabel.toLowerCase()}.`;
       else if (trainee) reason = `Already training ${trainee.name}.`;
       else if (!affordable) reason = 'Not enough resources.';
       else if (!free) reason = 'No free civilian.';
@@ -657,6 +1044,7 @@ export class Town {
       const type = this.soldiersCfg.types[unit.soldierType];
       let status = '';
       if (unit.wounded) status = 'wounded';
+      else if (unit.gearQueue && unit.gearQueue.length > 0) status = 'picking up gear';
       else if (unit.campTask) {
         const task = unit.campTask;
         const verb = task.mode === 'attack' ? 'attacking'
@@ -669,6 +1057,11 @@ export class Town {
           ? `returning to work · ${Math.max(1, Math.ceil(unit.returningAt - this.time))}s`
           : 'walking to camp';
       }
+      const injuryCfg = (this.injuryCfg.types || []).find((t) => t.id === unit.injury);
+      const notes = [];
+      if (injuryCfg) notes.push(injuryCfg.label.toLowerCase());
+      if (unit.hasHorse) notes.push('mounted');
+      const lineStatus = [status, ...notes].filter(Boolean).join(' · ');
       return {
         name: unit.name,
         label: type ? type.label : unit.soldierType,
@@ -676,12 +1069,13 @@ export class Town {
         xp: unit.xp || 0,
         kills: unit.kills || 0,
         battles: unit.battles || 0,
-        status,
+        status: lineStatus,
       };
     });
     const anyReturning = list.some((u) => u.returningToWork);
     const canReturn = camps.length > 0 && list.some((u) => !u.returningToWork);
     const raidCount = list.filter((u) => u.campTask).length;
+    const canSendHorses = list.some((u) => u.hasHorse);
     return {
       count: list.length,
       lines,
@@ -690,6 +1084,10 @@ export class Town {
       canReturn,
       anyRaid: raidCount > 0,
       raidCount,
+      canSendHorses,
+      sendHorsesReason: canSendHorses
+        ? 'Send the selected mounted soldiers back on foot. The horses return to the stable.'
+        : 'No selected soldiers have horses.',
       daySeconds: this.t.dayLengthSeconds,
       returnReason: camps.length === 0
         ? 'Build a finished training camp to send soldiers back to civilian work.'
@@ -747,21 +1145,33 @@ export class Town {
   _housing() {
     let beds = 0;
     for (const b of this.buildings) {
-      if (b.type === 'house' && b.completed) beds += this.types.house.homes;
+      if (b.type === 'house' && b.completed) beds += this.houseHomes(b);
     }
     const people = this._peopleCount();
     return { beds, people, homeless: Math.max(0, people - beds), spare: Math.max(0, beds - people) };
   }
 
+  _horseCount() {
+    let count = this.resources.horses || 0;
+    for (const unit of this._townUnits()) {
+      if (unit.hasHorse) count += 1;
+    }
+    return count;
+  }
+
   _foodUsePerDay() {
     const base = this._peopleCount() * this.t.foodPerPersonPerDay;
-    return this.hasResearch('foodPreserving')
+    const people = this.hasResearch('foodPreserving')
       ? base * this.researchCfg.effects.foodPreservingUseMultiplier
       : base;
+    const horses = this._horseCount() * (this.horseCfg.foodPerDay || 0);
+    return people + horses;
   }
 
   _waterUsePerDay() {
-    return this._peopleCount() * this.t.waterPerPersonPerDay;
+    const people = this._peopleCount() * this.t.waterPerPersonPerDay;
+    const horses = this._horseCount() * (this.horseCfg.waterPerDay || 0);
+    return people + horses;
   }
 
   // Gives everyone a bed where one is free. Homeless people go before newcomers.
@@ -783,7 +1193,6 @@ export class Town {
       .sort((a, b) => a.uid - b.uid);
     if (homes.length === 0) return;
 
-    const cap = this.types.house.homes;
     const used = new Map(homes.map((home) => [home, 0]));
     for (const unit of townsfolk) {
       if (unit.home && used.has(unit.home)) used.set(unit.home, used.get(unit.home) + 1);
@@ -794,6 +1203,7 @@ export class Town {
 
     let next = 0;
     for (const home of homes) {
+      const cap = this.houseHomes(home);
       let filled = used.get(home);
       while (filled < cap && next < waiting.length) {
         const unit = waiting[next++];
@@ -826,7 +1236,8 @@ export class Town {
       if (!bonus) continue;
       // A storehouse only adds room while staffed; a finished armoury adds room on its own.
       if (b.type === 'storehouse' && b.workers.length === 0) continue;
-      for (const [resource, amount] of Object.entries(bonus)) caps[resource] += amount;
+      const mult = 1 + (this.upgradeCfg.storagePerLevel || 0) * this.buildingLevel(b);
+      for (const [resource, amount] of Object.entries(bonus)) caps[resource] += amount * mult;
     }
     this.jobCaps = caps;
     for (const resource of Object.keys(this.resources)) {
@@ -877,6 +1288,11 @@ export class Town {
               chosen = { jobId: 'store' };
               break;
             }
+          } else if (jobId === 'craftTools') {
+            if (b.completed && b.type === 'workshop') {
+              chosen = { jobId: 'craftTools' };
+              break;
+            }
           } else {
             const jobDef = this.t.jobs[jobId];
             if (
@@ -921,14 +1337,47 @@ export class Town {
     const perDay = dt / this.t.dayLengthSeconds;
     this.resources.food = Math.max(0, this.resources.food - this._foodUsePerDay() * perDay);
     this.resources.water = Math.max(0, this.resources.water - this._waterUsePerDay() * perDay);
+    this._updateHorses(dt);
+  }
+
+  _updateHorses(dt) {
+    const cfg = this.horseCfg;
+    const total = this._horseCount();
+    if (total <= 0) {
+      this.horseTimers.food = 0;
+      this.horseTimers.water = 0;
+      return;
+    }
+    if (this.resources.food <= 1e-6) this.horseTimers.food += dt;
+    else this.horseTimers.food = 0;
+    if (this.resources.water <= 1e-6) this.horseTimers.water += dt;
+    else this.horseTimers.water = 0;
+    if (this.horseTimers.food >= (cfg.boltSecondsWithoutFood || 10)) {
+      this.horseTimers.food = 0;
+      this._boltHorses('food');
+    }
+    if (this.horseTimers.water >= (cfg.boltSecondsWithoutWater || 8)) {
+      this.horseTimers.water = 0;
+      this._boltHorses('water');
+    }
+  }
+
+  _boltHorses(cause) {
+    const riders = this._townUnits().filter((unit) => unit.hasHorse);
+    if (riders.length === 0) return;
+    this.sendHorseHome(riders, { silent: true });
+    this.callbacks.notify?.(cause === 'water'
+      ? 'No water: the horses bolt back to the stable.'
+      : 'No food: the horses bolt back to the stable.', 'error');
   }
 
   // `jobId` lets food and water work keep its minimum speed during shortages.
   _workSpeedMultiplier(jobId = null) {
     let bonus = 0;
+    const hallCfg = this._byTypeCfg('meetingHall');
     for (const b of this.buildings) {
       if (b.type === 'meetingHall' && b.completed) {
-        bonus = Math.max(bonus, this.types.meetingHall.workSpeedBonus || 0);
+        bonus = Math.max(bonus, (this.types.meetingHall.workSpeedBonus || 0) + (hallCfg.workSpeedBonusPerLevel || 0) * this.buildingLevel(b));
       }
     }
     const shortageMult = this.shortages ? this.shortages.workMult(jobId) : 1;
@@ -948,9 +1397,10 @@ export class Town {
 
     for (const alloc of this.allocations.values()) {
       if (alloc.produces) {
-        let rate = alloc.perDay * this._workSpeedMultiplier(alloc.jobId);
+        let rate = alloc.perDay * this._workSpeedMultiplier(alloc.jobId) * this.productionMult(alloc.building);
         if (alloc.jobId === 'farm') {
           if (this.hasResearch('cropPlots')) rate *= this.researchCfg.effects.cropPlotFarmMultiplier;
+          if (this.hasResearch('betterPloughs')) rate *= this.researchCfg.effects.betterPloughsFarmMultiplier;
           // Update 8: crops grow from spring to autumn, not in winter, and follow rain and drought.
           if (weather) rate *= weather.cropMult();
         } else if (alloc.jobId === 'herd' && weather) {
@@ -985,7 +1435,7 @@ export class Town {
       }
     }
 
-    const workPerBuilder = this.t.builders.speed * dt * this._workSpeedMultiplier();
+    const workPerBuilder = this.t.builders.speed * dt * this._workSpeedMultiplier() * (1 + this.workshopBuildBonus());
     for (const site of this.buildings) {
       if (site.completed || site.builderCount <= 0) continue;
       site.buildProgress += site.builderCount * workPerBuilder;
@@ -1992,8 +2442,8 @@ export class Town {
         note = this.t.siteNeedsHallNote;
       }
     } else if (def.homes > 0) {
-      hint = `${healthNote}Homes for ${def.homes} people.`;
-      note = 'Homeless people get beds here first.';
+      hint = `${healthNote}Homes for ${this.houseHomes(building)} people.`;
+      note = 'Homeless people get beds here first. Each upgrade adds beds and warmth, so less firewood is needed.';
     } else if (building.type === 'trainingCamp') {
       hint = `${healthNote}Training camp`;
       note = def.note || '';
@@ -2002,8 +2452,8 @@ export class Town {
       damInfo = this.land.getDamInfo(building);
       hint = damInfo.hint;
       note = damInfo.note;
-    } else if (def.defense || building.type === 'healer') {
-      const prefix = building.type === 'healer' ? 'Basic doctor · ' : '';
+    } else if (def.defense || building.type === 'healer' || building.type === 'hospital') {
+      const prefix = building.type === 'healer' ? 'Basic doctor · ' : building.type === 'hospital' ? 'Best care · ' : '';
       const burningText = building.burning ? 'Burning · ' : '';
       hint = `${burningText}${prefix}${Math.ceil(health)} / ${maxHealth} health`;
       if (building.type === 'healer') {
@@ -2011,7 +2461,11 @@ export class Town {
           ? this.researchCfg.effects.herbalDeathChance
           : this.settings.combat.wounds.deathChanceWithHealer;
         const noCare = this.settings.combat.wounds.deathChanceNoCare;
-        note = `Basic doctor: wounded people have a ${Math.round(death * 100)}% chance of dying instead of ${Math.round(noCare * 100)}%.`;
+        note = `Basic doctor: wounded people have a ${Math.round(death * 100)}% chance of dying instead of ${Math.round(noCare * 100)}%. Upgrades lower the chance of lasting injuries.`;
+      } else if (building.type === 'hospital') {
+        const death = this.settings.combat.wounds.deathChanceWithHospital;
+        const noCare = this.settings.combat.wounds.deathChanceNoCare;
+        note = `Best care: wounded people have a ${Math.round(death * 100)}% chance of dying instead of ${Math.round(noCare * 100)}%. Upgrades speed recovery and lower the chance of lasting injuries.`;
       } else {
         note = def.note || '';
       }
@@ -2093,6 +2547,7 @@ export class Town {
       maxHealth,
       hall,
       sluice: damInfo,
+      upgrade: this.getBuildingUpgradeInfo(building),
     };
   }
 }

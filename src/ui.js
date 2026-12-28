@@ -50,6 +50,7 @@ export class UI {
     this.soldierStatus = document.getElementById('soldier-status');
     this.soldierReturnBtn = this.soldierControls ? this.soldierControls.querySelector('[data-action="return-soldiers"]') : null;
     this.soldierRetreatBtn = this.soldierControls ? this.soldierControls.querySelector('[data-action="retreat"]') : null;
+    this.soldierHorsesBtn = this.soldierControls ? this.soldierControls.querySelector('[data-action="send-horses-home"]') : null;
     this.soldierKey = null;
     this.intelReadout = document.getElementById('intel-readout');
     this.intelBtn = document.querySelector('.test-btn[data-test="intel"]');
@@ -156,6 +157,7 @@ export class UI {
       else if (action === 'train-scout') this.cb.onTrainScout?.();
       else if (action === 'train-soldier') this.cb.onTrainSoldier?.(button.dataset.soldier);
       else if (action === 'open-sluice') this.cb.onOpenSluiceBuilding?.();
+      else if (action === 'upgrade-building') this.cb.onUpgradeBuilding?.();
     });
     this.landToolBtn = document.querySelector('.test-btn[data-test="markTrees"]');
     this.stoneTestBtn = document.querySelector('.test-btn[data-test="stoneTest"]');
@@ -189,6 +191,7 @@ export class UI {
         if (button.dataset.action === 'return-soldiers') this.cb.onReturnSoldiers?.();
         else if (button.dataset.action === 'raid') this.cb.onRaidSoldiers?.(button.dataset.mode);
         else if (button.dataset.action === 'retreat') this.cb.onRetreatSoldiers?.();
+        else if (button.dataset.action === 'send-horses-home') this.cb.onSendHorsesHome?.();
       });
     }
 
@@ -213,6 +216,8 @@ export class UI {
         else if (button.dataset.test === 'openSluice') this.cb.onOpenSluice?.();
         else if (button.dataset.test === 'washBridge') this.cb.onWashBridge?.();
         else if (button.dataset.test === 'stoneTest') this.cb.onToggleStoneTest?.();
+        else if (button.dataset.test === 'tier4') this.cb.onJumpTier?.(4);
+        else if (button.dataset.test === 'tier5') this.cb.onJumpTier?.(5);
       });
     }
 
@@ -841,6 +846,10 @@ export class UI {
             ? 'Pull the selected raiders back to the town'
             : 'No selected soldiers are raiding a camp.';
         }
+        if (this.soldierHorsesBtn) {
+          this.soldierHorsesBtn.disabled = !soldier.canSendHorses;
+          this.soldierHorsesBtn.title = soldier.sendHorsesReason || 'Send horses back to the stable';
+        }
         const lines = soldier.lines.map((line) =>
           `${line.name} · ${line.label} (${line.role}) · XP ${line.xp} · Kills ${line.kills} · Battles ${line.battles}${line.status ? ` · ${line.status}` : ''}`,
         ).join('\n');
@@ -957,6 +966,7 @@ export class UI {
       info.trainingCamp
         ? info.trainingCamp.options.map((o) => `${o.id}:${o.unlocked ? 1 : 0}:${o.needsSmith ? 1 : 0}`).join(',')
         : '',
+      info.upgrade ? `${info.upgrade.level}:${info.upgrade.canUpgrade ? 1 : 0}` : '',
     ].join('|');
 
     if (key !== this.controlsKey) {
@@ -1044,6 +1054,17 @@ export class UI {
       `);
     }
 
+    if (info.upgrade) {
+      parts.push(`
+        <div class="worker-row upgrade-row">
+          <span class="worker-label">Upgrade</span>
+          <span class="worker-spacer"></span>
+          <span class="worker-count">Level <b data-upgrade-level>0</b> / ${info.upgrade.maxLevel}</span>
+          <button type="button" class="follow-btn" data-action="upgrade-building">Upgrade</button>
+        </div>
+      `);
+    }
+
     if (info.jobs.length > 0) {
       const rows = info.jobs.map((job, index) => `
         <li class="job-row${job.locked ? ' is-locked' : ''}" data-job="${job.id}">
@@ -1086,6 +1107,17 @@ export class UI {
       unassign.title = info.canRemove ? 'Return one civilian to the free pool' : 'No workers here.';
     }
     setText(this.buildingControls.querySelector('[data-worker-count]'), String(info.workers));
+
+    if (info.upgrade) {
+      const upBtn = this.buildingControls.querySelector('[data-action="upgrade-building"]');
+      setText(this.buildingControls.querySelector('[data-upgrade-level]'), String(info.upgrade.level));
+      if (upBtn) {
+        const maxed = info.upgrade.level >= info.upgrade.maxLevel;
+        setText(upBtn, maxed ? 'Max' : (info.upgrade.costText ? `Upgrade (${info.upgrade.costText})` : 'Upgrade'));
+        upBtn.disabled = !info.upgrade.canUpgrade;
+        upBtn.title = maxed ? 'Fully upgraded.' : (info.upgrade.canUpgrade ? `Upgrade to level ${info.upgrade.level + 1}` : info.upgrade.reason);
+      }
+    }
 
     if (info.sluice) {
       const sluiceBtn = this.buildingControls.querySelector('[data-action="open-sluice"]');

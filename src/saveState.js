@@ -159,6 +159,13 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     groupId: unit.groupId ?? null,
     routing: Boolean(unit.routing),
     strength: finite(unit.strength) ? unit.strength : 0,
+    // Update 11A: gear picked up at an armoury or stable, horses and lasting injuries.
+    hasGear: unit.hasGear !== false,
+    gearQueue: Array.isArray(unit.gearQueue)
+      ? unit.gearQueue.map((req) => ({ building: req.building, item: req.item, horse: Boolean(req.horse) })) : [],
+    hasHorse: Boolean(unit.hasHorse),
+    horseDismissed: Boolean(unit.horseDismissed),
+    injury: unit.injury ?? null,
   }));
 
   const buildings = state.buildings.map((b) => ({
@@ -185,6 +192,9 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     scoutTraining: finite(b.scoutTraining) ? b.scoutTraining : null,
     // Update 6 town hall tier (absent on other buildings and in old saves).
     ...(b.type === 'townHall' ? { tier: b.tier || 1 } : {}),
+    // Update 11A: upgrade level and rolling log trap cooldown (optional in older saves).
+    upgradeLevel: integer(b.upgradeLevel) ? b.upgradeLevel : 0,
+    trapCooldown: finite(b.trapCooldown) ? b.trapCooldown : 0,
     burning: Boolean(b.burning),
     burnRemaining: finite(b.burnRemaining) ? b.burnRemaining : 0,
   }));
@@ -198,6 +208,11 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
       directControl: Boolean(town.directControl),
       repairers: town.repairers.map((unit) => unit.id),
       raidActive: Boolean(town.raidActive),
+      // Update 11A: horse hunger and thirst timers (optional).
+      horseTimers: {
+        food: finite(town.horseTimers?.food) ? town.horseTimers.food : 0,
+        water: finite(town.horseTimers?.water) ? town.horseTimers.water : 0,
+      },
       // Update 6 fields (optional for saves from earlier updates).
       maxTier: town.maxTier,
       research: {
@@ -266,6 +281,7 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
   town.jobCaps = { ...town.t.baseStorage };
   town.research = { completed: {}, activeId: null, remaining: 0 };
   town.maxTier = 1;
+  town.horseTimers = { food: 0, water: 0 };
   state.gameOver = false;
   state.selection.clear();
   state.selectedBuilding = null;
@@ -301,6 +317,9 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     building.health = sb.health;
     building.jobOrder = sb.jobOrder.slice();
     building.scoutTraining = finite(sb.scoutTraining) ? sb.scoutTraining : null;
+    const maxUpgrade = settings.buildings.upgrade?.maxLevel || 3;
+    building.upgradeLevel = integer(sb.upgradeLevel) ? Math.max(0, Math.min(maxUpgrade, sb.upgradeLevel)) : 0;
+    building.trapCooldown = finite(sb.trapCooldown) ? Math.max(0, sb.trapCooldown) : 0;
     building.burning = Boolean(sb.burning);
     building.burnRemaining = finite(sb.burnRemaining) ? Math.max(0, sb.burnRemaining) : 0;
     building.jobCounts = {};
@@ -392,6 +411,18 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     unit.groupId = typeof su.groupId === 'string' ? su.groupId : null;
     unit.routing = Boolean(su.routing);
     unit.strength = finite(su.strength) ? su.strength : 0;
+    // Update 11A fields are optional so older saves still load. Old soldiers count as equipped.
+    unit.hasGear = su.hasGear !== undefined ? Boolean(su.hasGear) : true;
+    unit.gearQueue = Array.isArray(su.gearQueue)
+      ? su.gearQueue
+        .filter((req) => req && typeof req.building === 'string' && typeof req.item === 'string')
+        .map((req) => ({ building: req.building, item: req.item, horse: Boolean(req.horse) }))
+      : [];
+    unit.hasHorse = Boolean(su.hasHorse);
+    unit.horseDismissed = Boolean(su.horseDismissed);
+    unit.injury = (typeof su.injury === 'string' && (settings.combat.injuries?.types || []).some((t) => t.id === su.injury))
+      ? su.injury : null;
+    unit.gearNote = null;
     if (unit.isRoman) {
       const romanType = (typeof su.romanType === 'string' && settings.combat.romans.types[su.romanType])
         ? su.romanType : 'legionary';
@@ -438,6 +469,7 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     unitSystem.setFollowing(unit, su.following);
     unitSystem.setWeapon(unit, su.weapon);
     unitSystem.setSoldier(unit, unit.soldierType);
+    unitSystem.setMounted(unit, Boolean(unit.hasHorse && unit.soldierType && settings.combat.soldiers.types[unit.soldierType]?.mounted));
     unitSystem.setSelected(unit, false);
     unitSystem._syncTransform(unit);
   }
@@ -455,6 +487,14 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
   town.directControl = snapshot.town.directControl;
   town.raidActive = snapshot.town.raidActive;
   town.repairers = snapshot.town.repairers.map((id) => unitsById.get(id)).filter(Boolean);
+  if (plainObject(snapshot.town.horseTimers)) {
+    town.horseTimers = {
+      food: finite(snapshot.town.horseTimers.food) ? Math.max(0, snapshot.town.horseTimers.food) : 0,
+      water: finite(snapshot.town.horseTimers.water) ? Math.max(0, snapshot.town.horseTimers.water) : 0,
+    };
+  } else {
+    town.horseTimers = { food: 0, water: 0 };
+  }
   const savedResearch = snapshot.town.research;
   if (savedResearch && plainObject(savedResearch)) {
     town.research = {
@@ -597,6 +637,16 @@ function validateBuilding(sb, settings, index) {
     if (!finite(sb.scoutTraining) || sb.scoutTraining < 0) return `${where}: bad scoutTraining`;
     if (sb.type !== 'scoutLodge') return `${where}: scoutTraining on a non-lodge`;
   }
+  if (sb.upgradeLevel !== undefined) {
+    const maxUpgrade = settings.buildings.upgrade?.maxLevel || 3;
+    if (!integer(sb.upgradeLevel) || sb.upgradeLevel < 0 || sb.upgradeLevel > maxUpgrade) {
+      return `${where}: bad upgradeLevel`;
+    }
+    if (sb.type === 'townHall' && sb.upgradeLevel !== 0) return `${where}: upgrade on the hall`;
+  }
+  if (sb.trapCooldown !== undefined && (!finite(sb.trapCooldown) || sb.trapCooldown < 0)) {
+    return `${where}: bad trapCooldown`;
+  }
   if (sb.burning !== undefined && typeof sb.burning !== 'boolean') return `${where}: bad burning`;
   if (sb.burnRemaining !== undefined && (!finite(sb.burnRemaining) || sb.burnRemaining < 0)) {
     return `${where}: bad burnRemaining`;
@@ -707,6 +757,25 @@ function validateUnit(su, settings, index) {
   }
   if (su.routing !== undefined && typeof su.routing !== 'boolean') return `${where}: bad routing`;
   if (su.strength !== undefined && (!finite(su.strength) || su.strength < 0)) return `${where}: bad strength`;
+  // Update 11A fields are optional so older saves still load.
+  if (su.hasGear !== undefined && typeof su.hasGear !== 'boolean') return `${where}: bad hasGear`;
+  if (su.hasHorse !== undefined && typeof su.hasHorse !== 'boolean') return `${where}: bad hasHorse`;
+  if (su.horseDismissed !== undefined && typeof su.horseDismissed !== 'boolean') return `${where}: bad horseDismissed`;
+  if (su.injury !== undefined && su.injury !== null) {
+    if (typeof su.injury !== 'string' || !(settings.combat.injuries?.types || []).some((t) => t.id === su.injury)) {
+      return `${where}: bad injury`;
+    }
+  }
+  if (su.gearQueue !== undefined) {
+    if (!Array.isArray(su.gearQueue) || su.gearQueue.length > 4) return `${where}: bad gearQueue`;
+    for (const req of su.gearQueue) {
+      if (!plainObject(req) || typeof req.building !== 'string' || !settings.buildings.types[req.building] ||
+        !['bronze', 'bow', 'horse', 'iron'].includes(req.item)) {
+        return `${where}: bad gearQueue`;
+      }
+      if (req.horse !== undefined && typeof req.horse !== 'boolean') return `${where}: bad gearQueue`;
+    }
+  }
   if (su.campTask !== undefined && su.campTask !== null) {
     if (!plainObject(su.campTask) || typeof su.campTask.mode !== 'string' ||
       !['attack', 'steal', 'burn', 'cart'].includes(su.campTask.mode) ||
@@ -996,6 +1065,12 @@ export function validateSnapshot(snapshot, settings) {
   }
   if (!Array.isArray(t.repairers) || t.repairers.length > settings.combat.repair.maxRepairers) {
     return fail('repairers are not valid');
+  }
+  if (t.horseTimers !== undefined && t.horseTimers !== null) {
+    if (!plainObject(t.horseTimers) || !finite(t.horseTimers.food) || t.horseTimers.food < 0 ||
+      !finite(t.horseTimers.water) || t.horseTimers.water < 0) {
+      return fail('horse timers are not valid');
+    }
   }
   // Update 6 town tier and research are optional so saves from earlier updates still load.
   if (t.maxTier !== undefined && (!integer(t.maxTier) || t.maxTier < 1 || t.maxTier > settings.research.maxTier)) {

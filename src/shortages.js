@@ -267,7 +267,7 @@ export class ShortageSystem {
     // --- Firewood: wood burned for warmth in winter ---
     let fuelPerDay = 0;
     if (season === 'winter' && people > 0) {
-      fuelPerDay = people * s.firewood.woodPerPersonPerDay * (wea ? wea.firewoodUseMult() : 1);
+      fuelPerDay = people * s.firewood.woodPerPersonPerDay * (wea ? wea.firewoodUseMult() : 1) * (town.houseFirewoodMult?.() ?? 1);
     }
     this.firewoodPerDay = fuelPerDay;
     let fuelShort = false;

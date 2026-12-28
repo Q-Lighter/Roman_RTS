@@ -527,6 +527,14 @@ kbd {
   background: #d4a24c;
 }
 
+.dot-horses {
+  background: #b98a55;
+}
+
+.dot-iron {
+  background: #8f9aa6;
+}
+
 .town-progress {
   display: flex;
   align-items: center;

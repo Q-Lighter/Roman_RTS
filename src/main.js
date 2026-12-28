@@ -353,6 +353,37 @@ function startGame() {
       refreshBuildCounts();
       syncSelection();
     },
+    // Update 11A: building upgrades, horses going home and tier 4/5 test buttons.
+    onUpgradeBuilding: () => {
+      if (!state.selectedBuilding) return;
+      const result = town.upgradeBuilding(state.selectedBuilding);
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      ui.updateTown({ ...town.getSummary(), phase: dayNightInfo?.phase || dayNight.phaseLabel(town.time) });
+      refreshBuildCounts();
+      syncSelection();
+    },
+    onSendHorsesHome: () => {
+      const result = town.sendHorseHome(selectedSoldierUnits());
+      if (!result.ok) {
+        ui.notify('No selected soldiers have horses.', 'info');
+        return;
+      }
+      syncSelection();
+    },
+    onJumpTier: (tier) => {
+      const result = town.testJumpTier(tier);
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      refreshBuildCounts();
+      ui.updateResearch(town.getResearchInfo());
+      ui.updateTown({ ...town.getSummary(), phase: dayNightInfo?.phase || dayNight.phaseLabel(town.time) });
+      syncSelection();
+    },
     onOpenResearch: () => {
       ui.updateResearch(town.getResearchInfo());
     },
@@ -1858,6 +1889,9 @@ function startGame() {
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
       fog, scouting, toggleIntelTest, camps, toggleCampsTest, weather, shortages, morale, courage: morale.courage,
       land, toggleLandTool, attemptTreeMark,
+      jumpTier: (tier) => town.testJumpTier(tier),
+      upgradeBuilding: (building) => town.upgradeBuilding(building),
+      sendHorsesHome: (units) => town.sendHorseHome(units),
       moraleUiTick: () => moraleUiTick(),
       nextSeason: () => handleNextSeason(),
       setWeather: (type) => handleSetWeather(type),

@@ -676,7 +676,7 @@ export class ScoutingSystem {
     const cost = this.cfg.cost.wood || 0;
     if (this.town.resources.wood + 1e-6 < cost) return { ok: false, reason: `Not enough wood (need ${cost}).` };
     this.town.resources.wood = Math.max(0, this.town.resources.wood - cost);
-    building.scoutTraining = this.cfg.trainSeconds;
+    building.scoutTraining = this.cfg.trainSeconds * (this.town.trainingSpeedMult?.(building) || 1);
     return { ok: true };
   }
 

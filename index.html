@@ -103,6 +103,8 @@
             <button type="button" class="test-btn" data-test="openSluice" title="Open the first finished dam's sluice to flood the low ground below it">Open sluice</button>
             <button type="button" class="test-btn" data-test="washBridge" title="Wash away a wooden bridge as a flood would">Wash bridge</button>
             <button type="button" class="test-btn" data-test="stoneTest" aria-pressed="false" title="Test only: unlock stone bridge and stone dam without town hall tier 5">Stone test</button>
+            <button type="button" class="test-btn" data-test="tier4" title="Test only: jump the town hall to tier 4, finish tier 1–3 research and give resources for tier 4">Tier 4</button>
+            <button type="button" class="test-btn" data-test="tier5" title="Test only: jump the town hall to tier 5, finish tier 1–4 research and give resources for tier 5">Tier 5</button>
           </div>
           <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
           <p id="camps-readout" class="intel-readout" aria-live="polite" hidden></p>
@@ -192,6 +194,18 @@
                 <span class="res-amount"><b id="hud-bronze">0</b><small id="hud-bronze-cap">/ 120</small></span>
                 <span class="res-use" id="hud-bronze-use"></span>
               </li>
+              <li class="resource-row" id="res-row-horses" hidden>
+                <span class="ledger-dot dot-horses" aria-hidden="true"></span>
+                <span class="ledger-name">Horses</span>
+                <span class="res-amount"><b id="hud-horses">0</b><small id="hud-horses-cap">/ 60</small></span>
+                <span class="res-use" id="hud-horses-use"></span>
+              </li>
+              <li class="resource-row" id="res-row-iron" hidden>
+                <span class="ledger-dot dot-iron" aria-hidden="true"></span>
+                <span class="ledger-name">Iron</span>
+                <span class="res-amount"><b id="hud-iron">0</b><small id="hud-iron-cap">/ 120</small></span>
+                <span class="res-use" id="hud-iron-use"></span>
+              </li>
             </ul>
             <div class="town-people">
               <div class="people-row">
@@ -255,6 +269,7 @@
                 <button type="button" class="follow-btn soldier-raid-btn" data-action="raid" data-mode="burn" title="Burn the nearest Roman camp. It loses supplies, structures and health">Burn camp</button>
                 <button type="button" class="follow-btn soldier-raid-btn soldier-return-btn" data-action="retreat" title="Pull raiding soldiers back to the town">Retreat</button>
               </div>
+              <button type="button" class="follow-btn soldier-return-btn" data-action="send-horses-home" title="Send the horses of the selected soldiers back to the stable">Send horses home</button>
               <button type="button" class="follow-btn soldier-return-btn" data-action="return-soldiers" title="Send the selected soldiers to the training camp">Return to civilian work (1 day)</button>
               <p id="soldier-status" class="soldier-status" aria-live="polite"></p>
             </div>
@@ -828,6 +843,162 @@
                   <span class="build-note">10 wood · 60 stone</span>
                 </span>
               </button>
+
+              <button type="button" class="build-btn" data-building="workshop" aria-pressed="false" title="Workshop — makes tools and simple weapons. Workers speed building and improve militia damage; upgrades improve both">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="4" y="12" width="20" height="12" rx="1" fill="#9a8262"/>
+                    <polygon points="3,12 14,5 25,12" fill="#6a5a4d"/>
+                    <rect x="11" y="16" width="6" height="8" fill="#4d4533"/>
+                    <rect x="18" y="15" width="4" height="4" fill="#c8b07a"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Workshop</span>
+                  <span class="build-note">26 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="hospital" aria-pressed="false" title="Hospital — best care. Needs Hospital medicine research; upgrades speed recovery and lower lasting injuries">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="4" y="10" width="20" height="14" rx="1" fill="#e8e2d2"/>
+                    <polygon points="3,11 14,4 25,11" fill="#8a8578"/>
+                    <rect x="12.5" y="12" width="3" height="9" fill="#b34a40"/>
+                    <rect x="9.5" y="15" width="9" height="3" fill="#b34a40"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Hospital</span>
+                  <span class="build-note">70 wood · 50 stone · 20 hides</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="stable" aria-pressed="false" title="Stable and bowyer — raises horses and makes bows. Needs Horse breeding research; upgrades improve horse and bow output">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="4" y="12" width="13" height="11" rx="1" fill="#9a8262"/>
+                    <polygon points="3,12 10.5,6 18,12" fill="#624569"/>
+                    <rect x="19" y="15" width="6" height="4" rx="1" fill="#b89a6a"/>
+                    <rect x="23" y="12" width="2" height="4" fill="#b89a6a"/>
+                    <rect x="20" y="19" width="1.5" height="5" fill="#7a6448"/>
+                    <rect x="23.5" y="19" width="1.5" height="5" fill="#7a6448"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Stable and bowyer</span>
+                  <span class="build-note">70 wood · 25 hides</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="ironMineForge" aria-pressed="false" title="Iron mine and forge — mines iron and forges the best weapons and armour. Needs Iron working research; upgrades raise iron output">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="3" y="14" width="22" height="10" rx="1" fill="#5b5148"/>
+                    <polygon points="5,14 10,5 15,14" fill="#4d443c"/>
+                    <rect x="16" y="10" width="7" height="8" fill="#7a4a2a"/>
+                    <polygon points="19.5,5 22,10 17,10" fill="#ffb347"/>
+                    <rect x="17" y="21" width="5" height="4" fill="#2a2520"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Iron mine and forge</span>
+                  <span class="build-note">70 wood · 60 stone · 15 bronze</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="wallWalkway" aria-pressed="false" title="Wall walkway — archers near it shoot harder. Needs Timber gatehouse research; upgrades raise the bonus">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="3" y="12" width="22" height="12" fill="#8b8474"/>
+                    <rect x="3" y="9" width="4" height="4" fill="#8b8474"/>
+                    <rect x="10" y="9" width="4" height="4" fill="#8b8474"/>
+                    <rect x="17" y="9" width="4" height="4" fill="#8b8474"/>
+                    <rect x="24" y="9" width="2" height="4" fill="#8b8474"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Wall walkway</span>
+                  <span class="build-note">12 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="timberGatehouse" aria-pressed="false" title="Timber gatehouse — strong wooden gate. Needs Timber gatehouse research; upgrades add health">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="5" y="7" width="6" height="17" fill="#8a6a44"/>
+                    <rect x="17" y="7" width="6" height="17" fill="#8a6a44"/>
+                    <rect x="11" y="11" width="6" height="13" fill="#5d4530"/>
+                    <polygon points="4,8 14,3 24,8" fill="#6b4a30"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Timber gatehouse</span>
+                  <span class="build-note">18 wood · 10 stone</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="rollingLogTrap" aria-pressed="false" title="Rolling log trap — hits Romans who come near. Needs Timber gatehouse research; upgrades raise damage">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <circle cx="10" cy="19" r="5" fill="#8a6a44"/>
+                    <circle cx="10" cy="19" r="2" fill="#5d4530"/>
+                    <rect x="6" y="9" width="16" height="4" rx="2" fill="#a07c50"/>
+                    <rect x="16" y="14" width="8" height="2" fill="#6b4a30"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Rolling log trap</span>
+                  <span class="build-note">14 wood</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="stoneRampart" aria-pressed="false" title="Stone rampart — Romans climb it much more slowly. Needs Stone dam and bridge research; upgrades add health">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="3" y="13" width="22" height="11" fill="#9a968c"/>
+                    <rect x="3" y="9" width="5" height="5" fill="#9a968c"/>
+                    <rect x="11.5" y="9" width="5" height="5" fill="#9a968c"/>
+                    <rect x="20" y="9" width="5" height="5" fill="#9a968c"/>
+                    <rect x="3" y="13" width="22" height="1" fill="#6f6b62"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Stone rampart</span>
+                  <span class="build-note">6 wood · 24 stone</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="ironGate" aria-pressed="false" title="Iron-banded gate — Romans do less damage to it. Needs Iron working research; upgrades add health">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="5" y="5" width="18" height="19" fill="#4f4a44"/>
+                    <rect x="7" y="7" width="14" height="17" fill="#6a6259"/>
+                    <rect x="7" y="10" width="14" height="2" fill="#c9a24a"/>
+                    <rect x="7" y="16" width="14" height="2" fill="#c9a24a"/>
+                    <rect x="13" y="7" width="2" height="17" fill="#3e3832"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Iron-banded gate</span>
+                  <span class="build-note">20 wood · 8 iron</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="ironSpikes" aria-pressed="false" title="Iron foot spikes — hurt Romans who hit them. Needs Iron working research; upgrades raise the damage">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="3" y="21" width="22" height="3" fill="#6b4a30"/>
+                    <polygon points="6,21 8,7 10,21" fill="#c9c4ba"/>
+                    <polygon points="12,21 14,6 16,21" fill="#c9c4ba"/>
+                    <polygon points="18,21 20,8 22,21" fill="#c9c4ba"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Iron foot spikes</span>
+                  <span class="build-note">4 wood · 4 iron</span>
+                </span>
+              </button>
             </div>
           </div>
         </div>
@@ -847,7 +1018,7 @@
           <p id="research-summary" class="research-summary"></p>
           <div id="research-upgrade" class="research-upgrade"></div>
           <div id="research-table" class="research-table"></div>
-          <p class="research-note">One research runs at a time. Upgrading the hall needs resources plus 2 of the current tier's 4 research items. “Coming later” marks the few features not built yet; every tier still has at least two researchable items.</p>
+          <p class="research-note">One research runs at a time. Upgrading the hall needs resources plus 2 research items of the current tier. Every building except the town hall has 3 upgrade levels; the town hall upgrades by tier up to tier 5. Test buttons “Tier 4” and “Tier 5” jump ahead and give resources.</p>
         </div>
       </div>
 

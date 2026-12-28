@@ -527,6 +527,13 @@ export class UnitSystem {
       // Update 6 finish: names, soldiers and Roman ladders.
       name: '',
       soldierType: null,
+      // Update 11A: gear picked up at an armoury or stable, horses and lasting injuries.
+      gearQueue: [],
+      hasGear: true,
+      hasHorse: false,
+      horseDismissed: false,
+      gearNote: null,
+      injury: null,
       xp: 0,
       kills: 0,
       battles: 0,
@@ -879,16 +886,39 @@ export class UnitSystem {
     if (unit.soldierGear) {
       const gear = unit.soldierGear;
       gear.group.visible = soldier;
-      const shieldAndHelmet = soldier && (unit.soldierType === 'basicSoldier' || unit.soldierType === 'spearWarrior');
+      const shieldAndHelmet = soldier && ['basicSoldier', 'spearWarrior', 'swordsman', 'lightCavalry'].includes(unit.soldierType);
       gear.helmet.visible = shieldAndHelmet;
       gear.shield.visible = shieldAndHelmet;
-      gear.javelin.visible = soldier && unit.soldierType === 'javelinThrower';
+      gear.javelin.visible = soldier && ['javelinThrower', 'archer'].includes(unit.soldierType);
+    }
+    if (unit.soldierType) {
+      const type = this.settings.combat.soldiers.types[unit.soldierType];
+      if (type && type.id === 'lightCavalry') {
+        if (unit.spearMesh) unit.spearMesh.visible = true;
+      }
     }
   }
 
   setSoldier(unit, type) {
     unit.soldierType = type || null;
     this.refreshWeaponVisual(unit);
+  }
+
+  // Update 11A: shows or removes the horse under a mounted town soldier.
+  setMounted(unit, mounted) {
+    if (!unit || unit.isRoman) return;
+    if (mounted) {
+      if (!unit.mount) {
+        unit.mount = this._createHorse();
+        unit.group.add(unit.mount);
+      }
+      unit.mountOffset = this.settings.combat.horses?.riderOffset ?? 0.82;
+    } else {
+      if (unit.mount && unit.mount.parent) unit.mount.parent.remove(unit.mount);
+      unit.mount = null;
+      unit.mountOffset = 0;
+    }
+    this._syncTransform(unit);
   }
 
   // Adds a ladder on the Roman's back. Called when a soldier spawns with one or a save loads.
@@ -1321,7 +1351,11 @@ export class UnitSystem {
     for (const unit of active) {
       let pathDx = 0;
       let pathDz = 0;
-      const speed = unit.speed * (this.speedMult ? this.speedMult(unit) : 1);
+      const injuryCfg = unit.injury
+        ? (this.settings.combat.injuries?.types || []).find((t) => t.id === unit.injury)
+        : null;
+      const injuryMult = injuryCfg && injuryCfg.speedMult ? injuryCfg.speedMult : 1;
+      const speed = unit.speed * (this.speedMult ? this.speedMult(unit) : 1) * injuryMult;
 
       if (unit.isRoman) {
         if (unit.searchPath && unit.searchPathIndex < unit.searchPath.length) {
