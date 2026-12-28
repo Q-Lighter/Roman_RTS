@@ -52,6 +52,21 @@ export class UI {
     this.soldierRetreatBtn = this.soldierControls ? this.soldierControls.querySelector('[data-action="retreat"]') : null;
     this.soldierHorsesBtn = this.soldierControls ? this.soldierControls.querySelector('[data-action="send-horses-home"]') : null;
     this.soldierKey = null;
+    // Update 12: names, records pages, Chronicles and the game over report.
+    this.personControls = document.getElementById('person-controls');
+    this.personNameInput = document.getElementById('person-name-input');
+    this.personStatsBtn = this.personControls ? this.personControls.querySelector('[data-action="person-stats"]') : null;
+    this.personChampionBtn = this.personControls ? this.personControls.querySelector('[data-action="make-champion"]') : null;
+    this.recordsOpenBtn = document.getElementById('records-open-btn');
+    this.recordsScreen = document.getElementById('records-screen');
+    this.recordsBody = document.getElementById('records-body');
+    this.recordsCloseBtn = document.getElementById('records-close');
+    this.recordsTabs = Array.from(document.querySelectorAll('.records-tab'));
+    this.recordsTab = 'top20';
+    this.recordsUnitId = null;
+    this.records = null;
+    this.personNameMax = settings.records?.names?.maxLength || 28;
+    this.gameOverReport = document.getElementById('game-over-report');
     this.intelReadout = document.getElementById('intel-readout');
     this.intelBtn = document.querySelector('.test-btn[data-test="intel"]');
     this.campsReadout = document.getElementById('camps-readout');
@@ -195,6 +210,63 @@ export class UI {
       });
     }
 
+    // Update 12: rename the selected person and open their soldier stats page.
+    if (this.personControls) {
+      this.personControls.addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-action]');
+        if (!button || button.disabled) return;
+        button.blur();
+        if (button.dataset.action === 'rename-person') this.cb.onRenameSelected?.(this.personNameInput?.value || '');
+        else if (button.dataset.action === 'person-stats') this.cb.onShowSelectedStats?.();
+        else if (button.dataset.action === 'make-champion') this.cb.onMakeChampion?.();
+      });
+    }
+    if (this.personNameInput) {
+      this.personNameInput.maxLength = this.personNameMax;
+      this.personNameInput.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.personNameInput && !this.personNameInput.hidden) {
+          this.cb.onRenameSelected?.(this.personNameInput.value || '');
+        }
+      });
+    }
+    if (this.recordsOpenBtn) {
+      this.recordsOpenBtn.addEventListener('click', () => {
+        this.recordsOpenBtn.blur();
+        this.openRecords('top20');
+      });
+    }
+    if (this.recordsCloseBtn) {
+      this.recordsCloseBtn.addEventListener('click', () => {
+        this.recordsCloseBtn.blur();
+        this.closeRecords();
+      });
+    }
+    for (const tab of this.recordsTabs) {
+      tab.addEventListener('click', () => {
+        tab.blur();
+        this.recordsTab = tab.dataset.recordsTab || 'top20';
+        this.renderRecords();
+      });
+    }
+    if (this.recordsBody) {
+      this.recordsBody.addEventListener('click', (event) => this._handleRecordsClick(event));
+      this.recordsBody.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        const input = event.target.closest('.record-name-input, .record-weapon-input');
+        if (!input) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const row = input.closest('.record-row');
+        const button = row
+          ? row.querySelector('button[data-record-action="rename-unit"], button[data-record-action="rename-weapon"]')
+          : null;
+        if (button) button.click();
+      });
+    }
+
     for (const button of this.testButtons) {
       button.addEventListener('click', () => {
         button.blur();
@@ -221,6 +293,8 @@ export class UI {
         else if (button.dataset.test === 'tier6') this.cb.onJumpTier?.(6);
         else if (button.dataset.test === 'tier7') this.cb.onJumpTier?.(7);
         else if (button.dataset.test === 'siegeAttack') this.cb.onSiegeAttack?.();
+        else if (button.dataset.test === 'giveXp') this.cb.onGiveTestXp?.();
+        else if (button.dataset.test === 'endGame') this.cb.onEndGameTest?.();
       });
     }
 
@@ -558,16 +632,408 @@ export class UI {
     setText(this.timeState, paused ? `Paused · ${speed}x` : `${speed}x speed`);
   }
 
-  showGameOver(reason) {
+  showGameOver(reason, report = null) {
     if (this.attackWarning) this.attackWarning.hidden = true;
     if (!this.gameOverEl) return;
     setText(this.gameOverReason, reason || 'The town has fallen.');
+    this.renderGameOverReport(report);
     this.gameOverEl.hidden = false;
     if (this.restartBtn) this.restartBtn.focus();
   }
 
   hideGameOver() {
     if (this.gameOverEl) this.gameOverEl.hidden = true;
+  }
+
+  // ---------- Update 12: records, soldier stats, memorial, weapons and Chronicles ----------
+
+  _recEl(tag, className = '', text = null) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== null && text !== undefined) el.textContent = String(text);
+    return el;
+  }
+
+  _recButton(label, action, dataset = {}) {
+    const button = this._recEl('button', 'record-mini-btn', label);
+    button.type = 'button';
+    button.dataset.recordAction = action;
+    for (const [key, value] of Object.entries(dataset)) button.dataset[key] = String(value);
+    return button;
+  }
+
+  _unitById(id) {
+    const units = this.records?.unitSystem?.units || [];
+    return units.find((u) => u.id === Number(id)) || null;
+  }
+
+  isRecordsOpen() {
+    return Boolean(this.recordsScreen && !this.recordsScreen.hidden);
+  }
+
+  openRecords(tab = 'top20', unitId = null) {
+    if (!this.recordsScreen) return;
+    if (unitId !== null && unitId !== undefined) this.recordsUnitId = unitId;
+    if (tab) this.recordsTab = tab;
+    this.recordsScreen.hidden = false;
+    this.renderRecords();
+  }
+
+  closeRecords() {
+    if (this.recordsScreen) this.recordsScreen.hidden = true;
+  }
+
+  _handleRecordsClick(event) {
+    const button = event.target.closest('button[data-record-action]');
+    if (!button || !this.records) return;
+    button.blur();
+    const action = button.dataset.recordAction;
+    const row = button.closest('.record-row');
+    if (action === 'rename-unit') {
+      const input = row ? row.querySelector('.record-name-input') : null;
+      const unit = this._unitById(button.dataset.unitId);
+      const result = this.records.renameUnit(unit, input ? input.value : '');
+      if (!result.ok) { this.cb.notify?.(result.reason, 'error'); return; }
+      this.cb.onRecordsChanged?.();
+      this.renderRecords();
+    } else if (action === 'rename-weapon') {
+      const input = row ? row.querySelector('.record-weapon-input') : null;
+      const result = this.records.renameWeapon(Number(button.dataset.weaponId), input ? input.value : '');
+      if (!result.ok) { this.cb.notify?.(result.reason, 'error'); return; }
+      this.cb.onRecordsChanged?.();
+      this.renderRecords();
+    } else if (action === 'stats-unit') {
+      this.recordsUnitId = Number(button.dataset.unitId);
+      this.recordsTab = 'soldier';
+      this.renderRecords();
+    } else if (action === 'champion-unit') {
+      const unit = this._unitById(button.dataset.unitId);
+      const result = this.records.makeChampion(unit);
+      if (!result.ok) this.cb.notify?.(result.reason, 'error');
+      this.cb.onRecordsChanged?.();
+      this.renderRecords();
+    } else if (action === 'tab') {
+      this.recordsTab = button.dataset.tab || 'top20';
+      this.renderRecords();
+    }
+  }
+
+  _weaponHolderName(weapon) {
+    if (weapon.heldBy !== null && weapon.heldBy !== undefined) {
+      const unit = this._unitById(weapon.heldBy);
+      if (unit) return unit.name;
+    }
+    const last = weapon.holders && weapon.holders.length ? weapon.holders[weapon.holders.length - 1] : null;
+    return last ? last.name : 'nobody';
+  }
+
+  _weaponWhere(weapon) {
+    if (weapon.side === 'roman') return `taken by the Romans (${this._weaponHolderName(weapon)})`;
+    if (weapon.stored) return 'in the town store';
+    if (weapon.heldBy !== null && weapon.heldBy !== undefined) return `carried by ${this._weaponHolderName(weapon)}`;
+    return 'on the ground';
+  }
+
+  _soldierRecordRow(entry, opts = {}) {
+    const row = this._recEl('div', 'record-row');
+    const head = this._recEl('div', 'record-row-head');
+    const title = `${opts.rank ? `#${entry.rank} ` : ''}${entry.name}`;
+    head.appendChild(this._recEl('strong', 'record-name', title));
+    head.appendChild(this._recEl('span', 'record-score', `Score ${entry.average} / 100`));
+    row.appendChild(head);
+    const meta = [entry.typeLabel, entry.champion ? 'Champion' : '', entry.weaponName ? `Weapon: ${entry.weaponName}` : ''].filter(Boolean).join(' · ');
+    if (meta) row.appendChild(this._recEl('div', 'record-meta', meta));
+    const r = entry.raw;
+    const s = entry.scores;
+    row.appendChild(this._recEl('div', 'record-stats-line',
+      `Kills ${Math.round(r.kills)} (${s.kills}) · Battles ${Math.round(r.battles)} (${s.battles}) · XP ${Math.floor(r.xp)} (${s.xp}) · Strength ${Math.round(r.strength)} (${s.strength}) · Health ${Math.round(r.health)} (${s.health}) · Leaders ${Math.round(r.leadersSlain)} (${s.leadersSlain}) · Blocked ${Math.round(r.damageBlocked)} (${s.damageBlocked})`));
+    const actions = this._recEl('div', 'record-actions');
+    actions.appendChild(this._recButton('Stats', 'stats-unit', { unitId: entry.id }));
+    if (!entry.champion && opts.offerChampion) {
+      actions.appendChild(this._recButton('Make Champion', 'champion-unit', { unitId: entry.id }));
+    }
+    row.appendChild(actions);
+    return row;
+  }
+
+  _renderRecordsTop(tab) {
+    const champions = tab === 'champions';
+    const entries = champions ? this.records.getChampions() : this.records.getTop20();
+    const intro = champions
+      ? 'Champions are hand-picked, elite soldiers. They leave the Top 20, which refills. A Champion near the town hall raises town spirit and group courage.'
+      : `The Top ${this.settings.records.topLimit} soldiers ranked by the average of seven stats. Each stat is scored out of 100 against your best soldier.`;
+    this.recordsBody.appendChild(this._recEl('p', 'records-intro', intro));
+    if (entries.length === 0) {
+      this.recordsBody.appendChild(this._recEl('p', 'records-empty', champions
+        ? 'No Champions yet. Select a soldier and choose Make Champion, or pick one from the Top 20.'
+        : 'No soldiers yet. Train soldiers at a training camp.'));
+      return;
+    }
+    for (const entry of entries) {
+      this.recordsBody.appendChild(this._soldierRecordRow(entry, { rank: true, offerChampion: !champions }));
+    }
+  }
+
+  _renderRecordsMemorial() {
+    const report = this.records.buildReport();
+    this.recordsBody.appendChild(this._recEl('p', 'records-intro',
+      `Fallen soldiers are remembered here. Soldiers lost: ${report.stats.soldiersLost}. Their names also show on the game over screen.`));
+    if (report.memorial.length === 0) {
+      this.recordsBody.appendChild(this._recEl('p', 'records-empty', 'No soldiers have fallen yet.'));
+      return;
+    }
+    for (const m of report.memorial.slice().reverse()) {
+      const row = this._recEl('div', 'record-row');
+      const head = this._recEl('div', 'record-row-head');
+      head.appendChild(this._recEl('strong', 'record-name', m.name));
+      head.appendChild(this._recEl('span', 'record-score', m.champion ? 'Champion' : m.typeLabel));
+      row.appendChild(head);
+      row.appendChild(this._recEl('div', 'record-meta', `Day ${m.day} · ${m.typeLabel}${m.weaponName ? ` · Weapon: ${m.weaponName}` : ''}`));
+      row.appendChild(this._recEl('div', 'record-stats-line',
+        `Kills ${Math.round(m.kills)} · Battles ${Math.round(m.battles)} · XP ${Math.floor(m.xp)} · Strength ${Math.round(m.strength)} · Leaders ${Math.round(m.leadersSlain)} · Blocked ${Math.round(m.damageBlocked)}`));
+      if (m.cause) row.appendChild(this._recEl('div', 'record-meta', m.cause));
+      this.recordsBody.appendChild(row);
+    }
+  }
+
+  _renderRecordsWeapons() {
+    const weapons = this.records.getWeapons().slice().reverse();
+    const drops = this.records.getDrops();
+    this.recordsBody.appendChild(this._recEl('p', 'records-intro',
+      `Every weapon keeps its history. Rename any weapon. Dropped weapons can be collected by the town or by the Romans; Romans who loot grow stronger and their next wave comes sooner. On the ground: ${drops.length}.`));
+    if (weapons.length === 0) {
+      this.recordsBody.appendChild(this._recEl('p', 'records-empty', 'No weapons yet. Train a soldier to forge the first weapon.'));
+      return;
+    }
+    for (const weapon of weapons) {
+      const row = this._recEl('div', 'record-row record-weapon-row');
+      const head = this._recEl('div', 'record-row-head');
+      const input = document.createElement('input');
+      input.className = 'record-weapon-input';
+      input.type = 'text';
+      input.value = weapon.name;
+      input.maxLength = this.settings.records.names.weaponMaxLength;
+      input.setAttribute('aria-label', `Name for ${weapon.kind}`);
+      head.appendChild(input);
+      head.appendChild(this._recButton('Rename', 'rename-weapon', { weaponId: weapon.id }));
+      row.appendChild(head);
+      row.appendChild(this._recEl('div', 'record-meta',
+        `${weapon.kind} · ${this._weaponWhere(weapon)} · Kills ${weapon.kills} · Battles ${weapon.battles} · Leaders slain ${weapon.leadersSlain}`));
+      const history = this._recEl('ul', 'record-history');
+      const entries = weapon.history.slice(-8).reverse();
+      for (const item of entries) {
+        history.appendChild(this._recEl('li', '', `Day ${item.day}: ${item.text}`));
+      }
+      if (entries.length === 0) history.appendChild(this._recEl('li', '', 'No deeds yet.'));
+      row.appendChild(history);
+      this.recordsBody.appendChild(row);
+    }
+  }
+
+  _renderRecordsPeople() {
+    const people = this.records.getPeople();
+    this.recordsBody.appendChild(this._recEl('p', 'records-intro',
+      `Everyone in the town has a name. Rename anyone here. Soldiers also have a stats page. People: ${people.length}.`));
+    if (people.length === 0) {
+      this.recordsBody.appendChild(this._recEl('p', 'records-empty', 'No one lives in the town.'));
+      return;
+    }
+    for (const p of people) {
+      const row = this._recEl('div', 'record-row');
+      const head = this._recEl('div', 'record-row-head');
+      const input = document.createElement('input');
+      input.className = 'record-name-input';
+      input.type = 'text';
+      input.value = p.name;
+      input.maxLength = this.settings.records.names.maxLength;
+      input.setAttribute('aria-label', 'Name');
+      head.appendChild(input);
+      head.appendChild(this._recButton('Rename', 'rename-unit', { unitId: p.id }));
+      if (p.isSoldier) head.appendChild(this._recButton('Stats', 'stats-unit', { unitId: p.id }));
+      row.appendChild(head);
+      row.appendChild(this._recEl('div', 'record-meta', `${p.label}${p.champion ? ' · Champion' : ''}`));
+      this.recordsBody.appendChild(row);
+    }
+  }
+
+  _renderRecordsStats() {
+    const report = this.records.buildReport();
+    const s = report.stats;
+    this.recordsBody.appendChild(this._recEl('p', 'records-intro',
+      `Day ${report.day} · Town hall tier ${report.hallTier} · Wave ${report.wave}. This game's stats are kept in the Chronicles when the game is lost.`));
+    const grid = this._recEl('div', 'record-stats-grid');
+    const rows = [
+      ['Romans killed', s.romansKilled],
+      ['Roman leaders killed', s.romanLeadersKilled],
+      ['Roman generals defeated', s.romanGeneralsKilled],
+      ['Weapons looted by Romans', s.romansLooted],
+      ['Soldiers lost', s.soldiersLost],
+      ['Civilians lost', s.civiliansLost],
+      ['Battles won', s.battlesWon],
+      ['Camps destroyed', s.campsDestroyed],
+      ['Waves survived', s.wavesSurvived],
+      ['Champions made', s.championsPicked],
+      ['Weapons forged', s.weaponsForged],
+      ['Weapons collected by town', s.weaponsCollectedByTown],
+      ['Soldiers returned to work', s.soldiersReturned],
+    ];
+    for (const [label, value] of rows) {
+      const cell = this._recEl('div', 'record-stat-cell');
+      cell.appendChild(this._recEl('span', 'record-stat-label', label));
+      cell.appendChild(this._recEl('b', 'record-stat-value', Math.round(value || 0)));
+      grid.appendChild(cell);
+    }
+    this.recordsBody.appendChild(grid);
+    this.recordsBody.appendChild(this._recEl('h3', 'records-subtitle', 'Milestones (no bonus)'));
+    const reached = new Map(report.milestones.map((m) => [m.id, m]));
+    const list = this._recEl('ul', 'record-milestones');
+    for (const def of this.settings.records.milestones) {
+      const got = reached.get(def.id);
+      const item = this._recEl('li', got ? 'is-reached' : 'is-locked', `${def.label} — ${got ? `reached on day ${got.day}` : 'not yet'}`);
+      list.appendChild(item);
+    }
+    this.recordsBody.appendChild(list);
+  }
+
+  _renderRecordsSoldier() {
+    let unit = this.recordsUnitId !== null ? this._unitById(this.recordsUnitId) : null;
+    if (!unit || unit.dead || unit.team !== 'town') {
+      this.recordsBody.appendChild(this._recEl('p', 'records-empty', 'Select a soldier and choose Stats, or pick one from the Top 20, Champions or People page.'));
+      return;
+    }
+    const entry = this.records.getSoldierStats(unit);
+    const row = this._recEl('div', 'record-row record-soldier-page');
+    const head = this._recEl('div', 'record-row-head');
+    const input = document.createElement('input');
+    input.className = 'record-name-input';
+    input.type = 'text';
+    input.value = unit.name;
+    input.maxLength = this.settings.records.names.maxLength;
+    input.setAttribute('aria-label', 'Soldier name');
+    head.appendChild(input);
+    head.appendChild(this._recButton('Rename', 'rename-unit', { unitId: unit.id }));
+    if (!unit.champion) head.appendChild(this._recButton('Make Champion', 'champion-unit', { unitId: unit.id }));
+    row.appendChild(head);
+    row.appendChild(this._recEl('div', 'record-meta',
+      `${entry.typeLabel}${entry.role ? ` (${entry.role})` : ''} · ${unit.champion ? 'Champion' : 'Soldier'} · Average score ${entry.average} / 100${unit.soldierType ? '' : ' · now a civilian (stats kept)'}`));
+    const stats = [
+      ['Kills', entry.raw.kills, entry.scores.kills],
+      ['Battles', entry.raw.battles, entry.scores.battles],
+      ['Experience', entry.raw.xp, entry.scores.xp],
+      ['Strength', entry.raw.strength, entry.scores.strength],
+      ['Health', entry.raw.health, entry.scores.health],
+      ['Leaders slain', entry.raw.leadersSlain, entry.scores.leadersSlain],
+      ['Damage blocked', entry.raw.damageBlocked, entry.scores.damageBlocked],
+    ];
+    const grid = this._recEl('div', 'record-stats-grid');
+    for (const [label, value, score] of stats) {
+      const cell = this._recEl('div', 'record-stat-cell');
+      cell.appendChild(this._recEl('span', 'record-stat-label', label));
+      cell.appendChild(this._recEl('b', 'record-stat-value', `${Math.round(value)} · ${score}/100`));
+      grid.appendChild(cell);
+    }
+    row.appendChild(grid);
+    const weapon = this.records.weaponFor(unit);
+    const weaponBox = this._recEl('div', 'record-weapon-box');
+    if (weapon) {
+      const wHead = this._recEl('div', 'record-row-head');
+      const wInput = document.createElement('input');
+      wInput.className = 'record-weapon-input';
+      wInput.type = 'text';
+      wInput.value = weapon.name;
+      wInput.maxLength = this.settings.records.names.weaponMaxLength;
+      wInput.setAttribute('aria-label', 'Weapon name');
+      wHead.appendChild(wInput);
+      wHead.appendChild(this._recButton('Rename weapon', 'rename-weapon', { weaponId: weapon.id }));
+      weaponBox.appendChild(wHead);
+      weaponBox.appendChild(this._recEl('div', 'record-meta',
+        `${weapon.kind} · ${this._weaponWhere(weapon)} · Kills ${weapon.kills} · Battles ${weapon.battles} · Leaders slain ${weapon.leadersSlain}`));
+      const history = this._recEl('ul', 'record-history');
+      for (const item of weapon.history.slice(-5).reverse()) {
+        history.appendChild(this._recEl('li', '', `Day ${item.day}: ${item.text}`));
+      }
+      weaponBox.appendChild(history);
+    } else {
+      weaponBox.appendChild(this._recEl('div', 'record-meta', 'No weapon carried now. The old weapon and its history are kept in the Weapons page.'));
+    }
+    row.appendChild(weaponBox);
+    this.recordsBody.appendChild(row);
+  }
+
+  renderRecords() {
+    if (!this.recordsBody) return;
+    for (const tab of this.recordsTabs) {
+      const active = tab.dataset.recordsTab === this.recordsTab;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+    this.recordsBody.textContent = '';
+    const activeTab = this.recordsTabs.find((t) => t.dataset.recordsTab === this.recordsTab);
+    if (activeTab) activeTab.classList.add('is-active');
+    if (!this.records) {
+      this.recordsBody.appendChild(this._recEl('p', 'records-empty', 'Records are not ready yet.'));
+      return;
+    }
+    if (this.recordsTab === 'champions') this._renderRecordsTop('champions');
+    else if (this.recordsTab === 'memorial') this._renderRecordsMemorial();
+    else if (this.recordsTab === 'weapons') this._renderRecordsWeapons();
+    else if (this.recordsTab === 'people') this._renderRecordsPeople();
+    else if (this.recordsTab === 'stats') this._renderRecordsStats();
+    else if (this.recordsTab === 'soldier') this._renderRecordsSoldier();
+    else this._renderRecordsTop('top20');
+  }
+
+  renderGameOverReport(report) {
+    if (!this.gameOverReport) return;
+    this.gameOverReport.textContent = '';
+    if (!report) return;
+    const s = report.stats || {};
+    this.gameOverReport.appendChild(this._recEl('p', 'record-meta',
+      `Day ${report.day ?? report.endedDay ?? 1} · Town hall tier ${report.hallTier || 1} · Wave ${report.wave || 0}`));
+    const grid = this._recEl('div', 'record-stats-grid');
+    const rows = [
+      ['Romans killed', s.romansKilled],
+      ['Soldiers lost', s.soldiersLost],
+      ['Civilians lost', s.civiliansLost],
+      ['Battles won', s.battlesWon],
+      ['Camps destroyed', s.campsDestroyed],
+      ['Champions made', s.championsPicked],
+    ];
+    for (const [label, value] of rows) {
+      const cell = this._recEl('div', 'record-stat-cell');
+      cell.appendChild(this._recEl('span', 'record-stat-label', label));
+      cell.appendChild(this._recEl('b', 'record-stat-value', Math.round(value || 0)));
+      grid.appendChild(cell);
+    }
+    this.gameOverReport.appendChild(grid);
+    this.gameOverReport.appendChild(this._recEl('h3', 'records-subtitle', 'Milestones'));
+    this.gameOverReport.appendChild(this._recEl('p', 'record-meta',
+      report.milestones.length ? report.milestones.map((m) => `${m.label} (day ${m.day})`).join(' · ') : 'No milestones reached.'));
+    this.gameOverReport.appendChild(this._recEl('h3', 'records-subtitle', 'Top soldiers'));
+    if (report.topSoldiers.length) {
+      const list = this._recEl('ul', 'record-history');
+      for (const t of report.topSoldiers) {
+        list.appendChild(this._recEl('li', '', `${t.name} · ${t.typeLabel}${t.champion ? ' (Champion)' : ''} · score ${t.average}/100 · kills ${Math.round(t.kills)}`));
+      }
+      this.gameOverReport.appendChild(list);
+    } else {
+      this.gameOverReport.appendChild(this._recEl('p', 'record-meta', 'No soldiers served.'));
+    }
+    if (report.champions.length) {
+      this.gameOverReport.appendChild(this._recEl('p', 'record-meta',
+        `Champions: ${report.champions.map((c) => `${c.name} (${c.average}/100)`).join(' · ')}`));
+    }
+    this.gameOverReport.appendChild(this._recEl('h3', 'records-subtitle', 'Memorial'));
+    if (report.memorial.length) {
+      const list = this._recEl('ul', 'record-history');
+      for (const m of report.memorial) {
+        list.appendChild(this._recEl('li', '', `${m.name} · ${m.typeLabel} · day ${m.day} · kills ${Math.round(m.kills)}${m.weaponName ? ` · ${m.weaponName}` : ''}`));
+      }
+      this.gameOverReport.appendChild(list);
+    } else {
+      this.gameOverReport.appendChild(this._recEl('p', 'record-meta', 'No soldiers fell.'));
+    }
+    this.gameOverReport.appendChild(this._recEl('p', 'record-meta', 'The story of this game is kept in the Chronicles.'));
   }
 
   // ---------- Research screen ----------
@@ -772,7 +1238,7 @@ export class UI {
 
   // ---------- Selection card: units or a building ----------
 
-  syncSelection({ king = 0, people = 0, soldiers = 0, directControl = true, followers = 0, followerLabels = [], nearby = 0, scout = null, soldier = null } = {}) {
+  syncSelection({ king = 0, people = 0, soldiers = 0, directControl = true, followers = 0, followerLabels = [], nearby = 0, scout = null, soldier = null, person = null } = {}) {
     this.panelMode = 'units';
     this.controlsKey = null;
     if (!this.buildingControls.hidden) this.buildingControls.hidden = true;
@@ -831,6 +1297,26 @@ export class UI {
     setText(this.selectionHint, hint);
     this.selectionCard.classList.toggle('has-selection', king + people + soldiers > 0);
     this.selectionCard.classList.remove('has-building');
+
+    // Update 12: one selected townsperson can be renamed; soldiers also have stats and a Champion button.
+    if (this.personControls) {
+      const show = Boolean(person && person.canRename);
+      this.personControls.hidden = !show;
+      if (show) {
+        if (this.personNameInput && document.activeElement !== this.personNameInput) {
+          this.personNameInput.value = person.name || '';
+        }
+        if (this.personStatsBtn) {
+          this.personStatsBtn.hidden = !person.isSoldier;
+          this.personStatsBtn.disabled = !person.isSoldier;
+        }
+        if (this.personChampionBtn) {
+          this.personChampionBtn.hidden = !person.isSoldier;
+          this.personChampionBtn.disabled = Boolean(person.champion);
+          setText(this.personChampionBtn, person.champion ? 'Champion' : 'Make Champion');
+        }
+      }
+    }
 
     if (this.soldierControls) {
       this.soldierControls.hidden = soldiers === 0;

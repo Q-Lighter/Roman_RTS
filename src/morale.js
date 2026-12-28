@@ -286,6 +286,17 @@ export class MoraleSystem {
     if (needsMet && town.hasResearch?.('oralHistories')) {
       add('oralHistories', SOURCE_LABELS.oralHistories, this.settings.research.effects.oralHistoriesSpiritPerDay || 0);
     }
+    // Update 12: a Champion near the town hall raises town spirit.
+    const championSpirit = this.settings.records?.champion?.spirit;
+    if (needsMet && championSpirit && this.unitSystem) {
+      const hall = this.combat?._hall?.();
+      const cx = hall ? hall.x : 0;
+      const cz = hall ? hall.z : 4;
+      const near = this.unitSystem.units.some((u) =>
+        u && u.champion && u.team === 'town' && !u.dead && !u.wounded &&
+        Math.hypot(u.x - cx, u.z - cz) <= championSpirit.radius);
+      if (near) add('champion', 'Champion nearby', championSpirit.perDay);
+    }
 
     // Lowers: bad weather, long fighting, burning buildings and no King.
     const weatherNow = this.weather ? this.weather.current : 'clear';
@@ -1293,7 +1304,7 @@ export class CourageSystem {
     const perDay = dt / day;
     // Cache the enemy, general, horn and war horn lists once per frame instead of rescanning
     // all units for every group (large waves have many groups).
-    const frame = { romanAttackers: [], townFighters: [], general: null, hornPosts: [], warHorns: [] };
+    const frame = { romanAttackers: [], townFighters: [], general: null, hornPosts: [], warHorns: [], champions: [] };
     for (const u of this._unitMap.values()) {
       if (u.dead || u.wounded) continue;
       if (u.isRoman && !u.isCampGarrison && !u.isRomanScout && !u.routing) {
@@ -1302,6 +1313,7 @@ export class CourageSystem {
       } else if (u.team === 'town') {
         if (!u.isKing && (u.soldierType || u.militia)) frame.townFighters.push(u);
         if (u.warHorn) frame.warHorns.push(u);
+        if (u.champion) frame.champions.push(u);
       }
     }
     const town = this.m.town;
@@ -1364,6 +1376,11 @@ export class CourageSystem {
         }
         if (this._nearCompletedHorn(members, h.radius)) group.courage += h.perDay * perDay;
         if (this._nearWarHorn(members, w.radius)) group.courage += w.perDay * perDay;
+        // Update 12: a Champion nearby raises group courage.
+        const ch = this.settings.records?.champion?.courage;
+        if (ch && this._frame && this._frame.champions.some((c) => this._nearAny(members, c.x, c.z, ch.radius))) {
+          group.courage += ch.perDay * perDay;
+        }
         if (group.state === 'broken') {
           const source = this._rallySourceNear(members);
           if (source) {

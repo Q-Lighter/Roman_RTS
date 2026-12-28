@@ -654,7 +654,9 @@ export class Town {
     unit.following = false;
     unit.followReturnEmployer = null;
     unit.employer = null;
-    unit.maxHealth = type.health;
+    if (!Number.isFinite(unit.growthHealth) || unit.growthHealth < 0) unit.growthHealth = 0;
+    const growthMult = unit.champion ? this.settings.records.champion.healthMult : 1;
+    unit.maxHealth = Math.round(type.health * growthMult + unit.growthHealth);
     unit.health = unit.maxHealth;
     unit.speed = type.speed;
     unit.damage = type.damage;
@@ -681,11 +683,15 @@ export class Town {
     this.unitSystem.setSoldier(unit, typeId);
     this.unitSystem.setMounted(unit, false);
     this._syncUnitGear(unit);
+    this.records?.equipWeapon(unit, typeId);
     return true;
   }
 
   _returnToCivilian(unit) {
     const civilianHealth = this.settings.combat.health.civilian;
+    // Update 12: keep name, stats and experience. The weapon is dropped on the ground.
+    this.records?.onSoldierReturnedToWork(unit);
+    unit.weaponId = null;
     this._returnHorseToStore(unit);
     unit.hasHorse = false;
     unit.horseDismissed = false;
@@ -1076,9 +1082,17 @@ export class Town {
         name: unit.name,
         label: type ? type.label : unit.soldierType,
         role: type ? type.role : '',
+        id: unit.id,
         xp: unit.xp || 0,
         kills: unit.kills || 0,
         battles: unit.battles || 0,
+        strength: unit.strength || 0,
+        maxHealth: unit.maxHealth || 0,
+        leadersSlain: unit.leadersSlain || 0,
+        damageBlocked: unit.damageBlocked || 0,
+        champion: Boolean(unit.champion),
+        weaponName: this.records?.weaponFor(unit)?.name || '',
+        average: this.records?.getSoldierStats(unit)?.average ?? 0,
         status: lineStatus,
       };
     });
@@ -2238,6 +2252,8 @@ export class Town {
     this._updateCaps();
     this._updateResearch(dt);
     this._updateSoldiers(dt);
+    // Update 12: soldier growth, dropped weapons, season and hall milestones.
+    this.records?.observe(dt);
     this._consume(dt);
     // Update 8: shortages, firewood use, spirit and work speed for this frame.
     this.shortages?.update(dt);

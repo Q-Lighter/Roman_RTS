@@ -48,6 +48,10 @@ export class SaveMenu {
     this.confirmEl = document.getElementById('menu-confirm');
     this.confirmText = document.getElementById('menu-confirm-text');
     this.fileInput = document.getElementById('import-file');
+    // Update 12: Chronicles, opened from the main menu.
+    this.chroniclesEl = document.getElementById('menu-chronicles');
+    this.chroniclesBtn = document.getElementById('menu-chronicles-btn');
+    this.chroniclesOpen = false;
     this.buttons = {
       newGame: document.getElementById('menu-new'),
       continue: document.getElementById('menu-continue'),
@@ -141,6 +145,18 @@ export class SaveMenu {
       this.fileInput.click();
     });
 
+    if (this.chroniclesBtn) {
+      this.chroniclesBtn.addEventListener('click', () => {
+        this.chroniclesBtn.blur();
+        if (this.chroniclesOpen) {
+          this._hideChronicles();
+          return;
+        }
+        this.chroniclesOpen = true;
+        this.showChronicles(this.cb.getChronicles?.() || []);
+      });
+    }
+
     if (this.fileInput) {
       this.fileInput.addEventListener('change', () => {
         const file = this.fileInput.files && this.fileInput.files[0];
@@ -206,6 +222,7 @@ export class SaveMenu {
   show(options) {
     this.visible = true;
     this.root.hidden = false;
+    this._hideChronicles();
     this.render(options);
   }
 
@@ -214,6 +231,79 @@ export class SaveMenu {
     this.root.hidden = true;
     this._hideConfirm();
     this._clearMessage();
+    this._hideChronicles();
+  }
+
+  _hideChronicles() {
+    this.chroniclesOpen = false;
+    if (this.chroniclesEl) {
+      this.chroniclesEl.hidden = true;
+      this.chroniclesEl.textContent = '';
+    }
+  }
+
+  showChronicles(entries) {
+    if (!this.chroniclesEl) return;
+    this.chroniclesEl.textContent = '';
+    this.chroniclesEl.hidden = false;
+    const title = document.createElement('h3');
+    title.className = 'chronicles-title';
+    title.textContent = 'Chronicles';
+    this.chroniclesEl.appendChild(title);
+    const intro = document.createElement('p');
+    intro.className = 'chronicle-meta';
+    intro.textContent = 'Each finished game keeps its story here, even after its saves are deleted. Milestones give no bonus.';
+    this.chroniclesEl.appendChild(intro);
+    if (!Array.isArray(entries) || entries.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'chronicle-empty';
+      empty.textContent = 'No finished games yet. When a game is lost, its story is kept here.';
+      this.chroniclesEl.appendChild(empty);
+      return;
+    }
+    for (const entry of entries) {
+      const card = document.createElement('div');
+      card.className = 'chronicle-entry';
+      const s = entry.stats || {};
+      const head = document.createElement('strong');
+      const day = entry.endedDay || 1;
+      head.textContent = `Day ${day} · Town hall tier ${entry.hallTier || 1} · Wave ${entry.wave || 0}`;
+      card.appendChild(head);
+      const meta = document.createElement('p');
+      meta.className = 'chronicle-meta';
+      const when = entry.endedAt ? new Date(entry.endedAt).toLocaleString() : '';
+      meta.textContent = [when, entry.reason || 'The town has fallen.'].filter(Boolean).join(' · ');
+      card.appendChild(meta);
+      const stats = document.createElement('p');
+      stats.className = 'chronicle-stats';
+      stats.textContent = `Romans killed ${Math.round(s.romansKilled || 0)} · Soldiers lost ${Math.round(s.soldiersLost || 0)} · Civilians lost ${Math.round(s.civiliansLost || 0)} · Battles won ${Math.round(s.battlesWon || 0)} · Camps destroyed ${Math.round(s.campsDestroyed || 0)} · Champions ${Math.round(s.championsPicked || 0)}`;
+      card.appendChild(stats);
+      if (Array.isArray(entry.milestones) && entry.milestones.length) {
+        const milestones = document.createElement('p');
+        milestones.className = 'chronicle-meta';
+        milestones.textContent = `Milestones: ${entry.milestones.map((m) => m.label).join(', ')}`;
+        card.appendChild(milestones);
+      }
+      if (Array.isArray(entry.topSoldiers) && entry.topSoldiers.length) {
+        const top = document.createElement('p');
+        top.className = 'chronicle-meta';
+        top.textContent = `Top soldiers: ${entry.topSoldiers.map((t) => `${t.name} (${t.average}/100)`).join(', ')}`;
+        card.appendChild(top);
+      }
+      if (Array.isArray(entry.champions) && entry.champions.length) {
+        const champs = document.createElement('p');
+        champs.className = 'chronicle-meta';
+        champs.textContent = `Champions: ${entry.champions.map((c) => c.name).join(', ')}`;
+        card.appendChild(champs);
+      }
+      if (Array.isArray(entry.memorial) && entry.memorial.length) {
+        const fallen = document.createElement('p');
+        fallen.className = 'chronicle-memorial';
+        fallen.textContent = `Memorial: ${entry.memorial.map((m) => `${m.name} (${m.typeLabel || 'soldier'})`).join(', ')}`;
+        card.appendChild(fallen);
+      }
+      this.chroniclesEl.appendChild(card);
+    }
   }
 
   showMessage(text, tone = 'info') {

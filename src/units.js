@@ -585,8 +585,17 @@ export class UnitSystem {
       testudo: false,
       shieldBlock: 0,
       cavalryCounter: 0,
+      // Update 12: records, soldier stats, Champions and weapons.
+      strength: 0,
+      // Fields below are shared with Roman strength where it already applies.
+      champion: false,
+      leadersSlain: 0,
+      damageBlocked: 0,
+      growthHealth: 0,
+      weaponId: null,
     };
     if (team === 'town') {
+      unit.strength = this.settings.records?.startStrength ?? 20;
       if (isKing) unit.name = 'The King';
       else unit.name = this.names.length
         ? this.names[index % this.names.length]

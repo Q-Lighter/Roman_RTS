@@ -398,6 +398,8 @@ export class CampSystem {
     this._addAnger(this.c.anger.destroyCamp);
     // Update 9: destroying a camp raises town spirit.
     this.combat.morale?.onCampDestroyed?.(camp, cause);
+    // Update 12: camp records and the first-camp milestone.
+    this.records?.onCampDestroyed?.(camp);
     this.cb.onMajorEvent?.('campDestroyed', camp);
     if (this.livingCount() === 0) {
       this.forceMarchAt = now + this.c.campReturn.forceMarchDelayDays * this.dayLength;

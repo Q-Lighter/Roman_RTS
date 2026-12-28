@@ -1,6 +1,7 @@
 import { createPlacedBuilding, updateConstructionVisual } from './buildings.js';
 import { decodeExplored } from './fog.js';
 import { validateLandState } from './land.js';
+import { validateRecordsState } from './records.js';
 
 // Capture, restore and validate a complete game snapshot.
 // Everything needed to carry on exactly is here: buildings and rotation, every person
@@ -43,7 +44,7 @@ export function summarizeSnapshot(snapshot, settings) {
   };
 }
 
-export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps, weather, shortages, morale, land }) {
+export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps, weather, shortages, morale, land, records }) {
   const liveUnitIds = new Set(unitSystem.units.map((unit) => unit.id));
   const liveBuildingIds = new Set(state.buildings.map((building) => building.uid));
   const units = unitSystem.units.map((unit) => ({
@@ -170,6 +171,12 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     testudo: Boolean(unit.testudo),
     shieldBlock: finite(unit.shieldBlock) ? unit.shieldBlock : 0,
     cavalryCounter: finite(unit.cavalryCounter) ? unit.cavalryCounter : 0,
+    // Update 12: growth, Champions and weapon history links (optional in older saves).
+    champion: Boolean(unit.champion),
+    leadersSlain: finite(unit.leadersSlain) ? unit.leadersSlain : 0,
+    damageBlocked: finite(unit.damageBlocked) ? unit.damageBlocked : 0,
+    growthHealth: finite(unit.growthHealth) ? unit.growthHealth : 0,
+    weaponId: finite(unit.weaponId) ? unit.weaponId : null,
   }));
 
   const buildings = state.buildings.map((b) => ({
@@ -269,11 +276,13 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     morale: morale ? morale.captureState() : null,
     // Update 10: dams, sluice releases, carts, Roman roads and the stone test flag.
     land: land ? land.captureState() : null,
+    // Update 12: weapons, drops, soldier records, memorial, milestones and stats.
+    records: records ? records.captureState() : null,
     settingsDayLength: settings.town.dayLengthSeconds,
   };
 }
 
-export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages, morale, land }) {
+export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages, morale, land, records }) {
   // Empty the current world.
   for (const unit of unitSystem.units.slice()) unitSystem.removeUnit(unit);
   unitSystem.personIndex = 0;
@@ -420,6 +429,15 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     unit.groupId = typeof su.groupId === 'string' ? su.groupId : null;
     unit.routing = Boolean(su.routing);
     unit.strength = finite(su.strength) ? su.strength : 0;
+    if (!unit.isRoman && unit.team === 'town' && (!finite(su.strength) || su.strength === 0)) {
+      unit.strength = settings.records.startStrength;
+    }
+    // Update 12 fields are optional so older saves still load.
+    unit.champion = Boolean(su.champion);
+    unit.leadersSlain = finite(su.leadersSlain) ? Math.max(0, su.leadersSlain) : 0;
+    unit.damageBlocked = finite(su.damageBlocked) ? Math.max(0, su.damageBlocked) : 0;
+    unit.growthHealth = finite(su.growthHealth) ? Math.max(0, su.growthHealth) : 0;
+    unit.weaponId = finite(su.weaponId) && su.weaponId >= 1 ? Math.floor(su.weaponId) : null;
     // Update 11A fields are optional so older saves still load. Old soldiers count as equipped.
     unit.hasGear = su.hasGear !== undefined ? Boolean(su.hasGear) : true;
     unit.gearQueue = Array.isArray(su.gearQueue)
@@ -606,6 +624,11 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     if (snapshot.land) land.applyState(snapshot.land);
     else land.restoreLegacy();
   }
+  // Update 12: records, weapons, Champions, drops and the memorial. Older saves start fresh.
+  if (records) {
+    if (snapshot.records) records.applyState(snapshot.records);
+    else records.restoreLegacy();
+  }
 
   return { ok: true };
 }
@@ -752,6 +775,14 @@ function validateUnit(su, settings, index) {
     return `${where}: bad tacticBlock`;
   }
   if (su.testudo !== undefined && typeof su.testudo !== 'boolean') return `${where}: bad testudo`;
+  // Update 12 fields are optional so older saves still load.
+  if (su.champion !== undefined && typeof su.champion !== 'boolean') return `${where}: bad champion`;
+  for (const key of ['leadersSlain', 'damageBlocked', 'growthHealth']) {
+    if (su[key] !== undefined && (!finite(su[key]) || su[key] < 0)) return `${where}: bad ${key}`;
+  }
+  if (su.weaponId !== undefined && su.weaponId !== null && (!integer(su.weaponId) || su.weaponId < 1)) {
+    return `${where}: bad weaponId`;
+  }
   for (const key of ['shieldBlock', 'cavalryCounter']) {
     if (su[key] !== undefined && (!finite(su[key]) || su[key] < 0 || su[key] > 1)) return `${where}: bad ${key}`;
   }
@@ -1279,5 +1310,8 @@ export function validateSnapshot(snapshot, settings) {
     const err = validateLandState(snapshot.land, settings);
     if (err) return fail(err);
   }
+  // Update 12 records are optional so older saves still load.
+  const recordsErr = validateRecordsState(snapshot.records, settings);
+  if (recordsErr) return fail(recordsErr);
   return { ok: true, error: null };
 }

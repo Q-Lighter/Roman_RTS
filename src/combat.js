@@ -262,6 +262,12 @@ export class CombatSystem {
       strength = Math.min(r.maxStrength, strength * (1 + this.preparedBonus));
       this.preparedBonus = 0;
     }
+    // Update 12: Romans who looted weapons are stronger in their next wave.
+    const lootBonus = this.records?.romanLootBonus || 0;
+    if (lootBonus > 0) {
+      strength = Math.min(r.maxStrength, strength * (1 + lootBonus));
+      this.records.romanLootBonus = 0;
+    }
     if (early) {
       strength *= this.settings.camps.earlyAttack.strengthFactor;
     }
@@ -1686,6 +1692,8 @@ export class CombatSystem {
     if (type.range > 3) damage *= 1 + (this.town.wallWalkwayBonusAt?.(unit.x, unit.z) || 0);
     // Update 9: shaken groups fight worse; chaos after the King falls weakens attacks.
     if (this.morale?.courage) damage *= this.morale.courage.damageMult(unit);
+    // Update 12: Champions are elite and hit harder.
+    if (unit.champion) damage *= this.settings.records.champion.damageMult;
     return damage;
   }
 
@@ -1806,6 +1814,10 @@ export class CombatSystem {
         unit.xp += cfg.xpPerKill;
         unit.battles = (unit.battles || 0) + 1;
         if (target.dead) unit.kills = (unit.kills || 0) + 1;
+        if (target.dead && (target.isRomanLeader || target.isGeneral || target.romanType === 'general')) {
+          unit.leadersSlain = (unit.leadersSlain || 0) + 1;
+        }
+        this.records?.recordWeaponAction(unit, target, target.dead);
         const outcome = target.dead ? 'killed' : 'wounded';
         this.cb.notify?.(`${unit.name || 'A soldier'} ${outcome} a Roman.`, 'info');
         unit.soldierTargetId = null;
@@ -1848,6 +1860,10 @@ export class CombatSystem {
       }
     }
     unit.health = Math.max(0, unit.health - dmg);
+    // Update 12: record the damage that soldiers block and survive in battle.
+    if (unit.team === 'town' && unit.soldierType && source && source.isRoman) {
+      unit.damageBlocked = (unit.damageBlocked || 0) + dmg;
+    }
     unit.lastDamagedAt = this._now();
     if (unit.health <= 0) this._defeatUnit(unit);
   }
@@ -1871,6 +1887,10 @@ export class CombatSystem {
 
   _woundUnit(unit) {
     const w = this.c.wounds;
+    // Update 12: driving a Roman general from the field counts as defeating him.
+    if (unit.isGeneral || unit.romanType === 'general' || unit.isRomanLeader) {
+      if (unit.isGeneral || unit.romanType === 'general') this.records?.onRomanGeneralDefeated?.();
+    }
     unit.wounded = true;
     unit.climbUid = 0;
     unit.climbRemaining = -1;
@@ -1917,6 +1937,9 @@ export class CombatSystem {
   _killUnit(unit, causeMessage = null) {
     if (unit.dead) return;
     unit.dead = true;
+    // Update 12: record deaths, the memorial, dropped weapons, Romans killed and milestones.
+    if (unit.team === 'town') this.records?.onTownUnitKilled(unit, causeMessage);
+    else if (unit.isRoman || unit.isRomanScout || unit.team === 'roman') this.records?.onRomanKilled(unit);
     if (unit.team === 'town') {
       this.town.onUnitDied(unit);
       if (unit.isKing) {
@@ -2125,6 +2148,7 @@ export class CombatSystem {
     if (stats && stats.spawned > 0 && !this.gameOver) {
       const king = this._king();
       if (king && !king.dead) this.morale?.onBattleWon(stats);
+      this.records?.onWaveSurvived?.(stats);
     }
     const hd = this.settings.camps.heavyDefeat;
     if (!stats || stats.spawned < hd.minSoldiers) return;

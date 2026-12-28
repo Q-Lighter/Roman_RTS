@@ -15,6 +15,7 @@ import { WeatherSystem } from './weather.js';
 import { ShortageSystem } from './shortages.js';
 import { MoraleSystem } from './morale.js';
 import { LandSystem } from './land.js';
+import { RecordsSystem } from './records.js';
 import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
 import { DayNight } from './dayNight.js';
@@ -124,6 +125,7 @@ function startGame() {
   let shortages;
   let morale;
   let land;
+  let records;
   let intelTestOn = false;
   let showCampsOn = false;
   const fog = new FogOfWar(scene, terrain, nav, SETTINGS);
@@ -412,6 +414,53 @@ function startGame() {
       refreshBuildCounts();
       syncSelection();
     },
+    // Update 12: names, soldier stats, Champions, records pages and test buttons.
+    onRenameSelected: (name) => {
+      const unit = singleSelectedTownUnit();
+      if (!unit) return;
+      const result = records.renameUnit(unit, name);
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      syncSelection();
+      if (sessionStarted && !state.gameOver) handleMajorEvent('records');
+    },
+    onShowSelectedStats: () => {
+      const unit = singleSelectedTownUnit();
+      if (unit && unit.soldierType) ui.openRecords('soldier', unit.id);
+      else ui.openRecords('people');
+    },
+    onMakeChampion: () => {
+      const unit = singleSelectedTownUnit();
+      if (!unit) return;
+      const result = records.makeChampion(unit);
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      syncSelection();
+      if (sessionStarted && !state.gameOver) handleMajorEvent('records');
+    },
+    onRecordsChanged: () => {
+      syncSelection();
+      if (sessionStarted && !state.gameOver) handleMajorEvent('records');
+    },
+    onGiveTestXp: () => {
+      const unit = selectedSoldierUnits()[0] || town._soldiers?.()[0] || null;
+      const result = records.grantExperience(unit);
+      if (!result.ok) {
+        ui.notify(result.reason, 'info');
+        return;
+      }
+      ui.notify(`Test: ${unit.name} gained ${SETTINGS.records.test.grantXp} experience, strength and health.`, 'info');
+      syncSelection();
+      if (ui.isRecordsOpen()) ui.renderRecords();
+    },
+    onEndGameTest: () => {
+      if (state.gameOver || combat.gameOver) return;
+      combat._endGame('Test: the town has fallen.');
+    },
     onRestart: () => handleRestart(),
     onTogglePause: () => setPaused(!timePaused),
     onSetSpeed: (speed) => setGameSpeed(speed),
@@ -472,6 +521,14 @@ function startGame() {
   unitSystem.speedMult = (unit) => weather.moveMult(unit) * land.speedMult(unit);
   land.resetNewGame();
 
+  // Update 12: records, soldier stats, Champions, weapons, memorial and Chronicles.
+  records = new RecordsSystem(SETTINGS, {
+    notify: (message, tone) => ui.notify(message, tone),
+  });
+  records.attach({ town, unitSystem, combat, camps, weather, morale });
+  records.resetNewGame();
+  ui.records = records;
+
   const input = new Input(canvas, SETTINGS, {
     onKeyDown: handleKeyDown,
     onPointerDown: handlePointerDown,
@@ -489,6 +546,7 @@ function startGame() {
     onExport: (slotId) => handleMenuExport(slotId),
     onImport: (text, slotId) => handleMenuImport(text, slotId),
     onResume: () => resumeGame(),
+    getChronicles: () => records.getChronicles(),
   });
 
   const raycaster = new THREE.Raycaster();
@@ -569,6 +627,11 @@ function startGame() {
   function selectedSoldierUnits() {
     return unitSystem.units.filter((unit) =>
       state.selection.has(unit) && unit.soldierType && !unit.dead && !unit.wounded);
+  }
+
+  function singleSelectedTownUnit() {
+    const list = unitSystem.units.filter((unit) => state.selection.has(unit) && canSelectDirectly(unit));
+    return list.length === 1 && list[0].team === 'town' ? list[0] : null;
   }
 
   function pickUnitAt(clientX, clientY) {
@@ -691,6 +754,7 @@ function startGame() {
     const followers = town.followers();
     const selected = unitSystem.units.filter((unit) => state.selection.has(unit) && canSelectDirectly(unit));
     const selectedSoldiers = selected.filter((unit) => unit.soldierType);
+    const single = selected.length === 1 && selected[0].team === 'town' ? selected[0] : null;
     return {
       ...counts,
       directControl: town.directControl,
@@ -699,6 +763,13 @@ function startGame() {
       nearby: king ? town.nearbyCandidates(king).length : 0,
       scout: scouting.getScoutInfo(selected),
       soldier: town.getSoldierSelectionInfo(selectedSoldiers),
+      person: single ? {
+        id: single.id,
+        name: single.name || '',
+        canRename: !single.dead,
+        isSoldier: Boolean(single.soldierType),
+        champion: Boolean(single.champion),
+      } : null,
     };
   }
 
@@ -747,7 +818,10 @@ function startGame() {
 
   function handleGameOver(reason) {
     state.gameOver = true;
+    // Update 12: write this game's story to the Chronicles before its saves are deleted.
+    const report = records.archiveGame(reason);
     ui.closeResearch();
+    ui.closeRecords();
     cancelDrag();
     if (state.buildMode) cancelBuildMode();
     state.selection.clear();
@@ -761,7 +835,7 @@ function startGame() {
     sessionStarted = false;
     gameOverSlot = lostSlot;
     if (lostSlot) deleteSlot(SETTINGS, lostSlot);
-    ui.showGameOver(reason);
+    ui.showGameOver(reason, report);
   }
 
   function selectAtPoint(clientX, clientY, additive) {
@@ -1227,6 +1301,10 @@ function startGame() {
       }
       return;
     }
+    if (ui.isRecordsOpen()) {
+      if (event.code === SETTINGS.controls.cancelKey) ui.closeRecords();
+      return;
+    }
     if (ui.isResearchOpen()) {
       if (event.code === SETTINGS.controls.cancelKey) ui.closeResearch();
       return;
@@ -1409,8 +1487,12 @@ function startGame() {
     return 1 + Math.floor(town.time / SETTINGS.town.dayLengthSeconds);
   }
 
-  function handleMajorEvent(kind) {
+  function handleMajorEvent(kind, unit) {
     if (!sessionStarted || state.gameOver || combat.gameOver) return;
+    // Update 12: milestones give no bonus, only a line in the records and Chronicles.
+    if (kind === 'hallUpgrade') records.syncMilestones();
+    else if (kind === 'winterSurvived') records.addMilestone('winterSurvived');
+    else if (kind === 'campDestroyed') records.addMilestone('firstCampDestroyed');
     // Trees felled and carts delivered happen often; they are saved with the next autosave.
     if (kind === 'treeFelled' || kind === 'cartDelivered') return;
     queueAutosave(kind);
@@ -1426,7 +1508,7 @@ function startGame() {
       trailingSaveAt = null;
       return { ok: false, reason: 'no game' };
     }
-    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land });
+    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records });
     const summary = buildSummary(SETTINGS, snapshot);
     const record = makeRecord(SETTINGS, activeSlot, summary, snapshot);
     const result = writeSlot(SETTINGS, activeSlot, record);
@@ -1541,6 +1623,8 @@ function startGame() {
     state.landTool = null;
     ui.setLandTool(null);
     ui.setStoneTest(Boolean(land?.stoneUnlocked));
+    records.syncMilestones();
+    if (ui.isRecordsOpen()) ui.renderRecords();
     syncSelection();
     updateTimeUi();
     updateCursor();
@@ -1556,7 +1640,7 @@ function startGame() {
   }
 
   function applyLoadedRecord(record, slotId) {
-    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land });
+    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records });
     finishStart(slotId);
   }
 
@@ -1892,7 +1976,7 @@ function startGame() {
       state, unitSystem, town, combat, nav, terrain, cameraRig, preview, buildGrid, input,
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
       fog, scouting, toggleIntelTest, camps, toggleCampsTest, weather, shortages, morale, courage: morale.courage,
-      land, toggleLandTool, attemptTreeMark,
+      land, records, toggleLandTool, attemptTreeMark,
       jumpTier: (tier) => town.testJumpTier(tier),
       upgradeBuilding: (building) => town.upgradeBuilding(building),
       sendHorsesHome: (units) => town.sendHorseHome(units),
@@ -1964,7 +2048,7 @@ function startGame() {
       advanceCampStage: () => camps.advanceAllStage(),
       provokeEarlyAttack: (reason) => combat.provokeEarlyAttack(reason),
       pickCampAt,
-      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land }),
+      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records }),
     };
   }
 }

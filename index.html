@@ -108,6 +108,8 @@
             <button type="button" class="test-btn" data-test="tier6" title="Test only: jump the town hall to tier 6, finish tier 1–5 research and give resources for tier 6">Tier 6</button>
             <button type="button" class="test-btn" data-test="tier7" title="Test only: jump the town hall to tier 7, finish tier 1–6 research and give resources for tier 7">Tier 7</button>
             <button type="button" class="test-btn" data-test="siegeAttack" title="Test only: grow a camp into a military encampment and start an attack with siege weapons">Siege attack</button>
+            <button type="button" class="test-btn" data-test="giveXp" title="Test only: give a selected soldier (or the first soldier) experience, strength and health">Give XP</button>
+            <button type="button" class="test-btn" data-test="endGame" title="Test only: end the current game and show the game over screen">End game</button>
           </div>
           <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
           <p id="camps-readout" class="intel-readout" aria-live="polite" hidden></p>
@@ -140,6 +142,7 @@
             <div class="town-progress">
               <span class="tier-badge" title="Town hall tier">Town hall tier <b id="hud-tier">1</b></span>
               <button type="button" id="research-open-btn" class="research-open-btn" title="Open research and town hall upgrades">Research</button>
+              <button type="button" id="records-open-btn" class="research-open-btn" title="Open soldier records, Top 20, Champions, memorial, weapons and people">Records</button>
             </div>
             <p id="hud-research" class="research-mini" aria-live="polite" hidden></p>
             <ul class="resources">
@@ -251,6 +254,13 @@
             <span id="selection-label" class="selection-label">Selected</span>
             <strong id="selection-title">No one selected</strong>
             <span id="selection-hint">Click a unit, drag a box, or click a building.</span>
+            <div id="person-controls" class="person-controls" hidden>
+              <label class="person-name-label" for="person-name-input">Name</label>
+              <input id="person-name-input" class="person-name-input" type="text" maxlength="28" autocomplete="off" spellcheck="false">
+              <button type="button" class="follow-btn" data-action="rename-person" title="Rename the selected townsperson">Rename</button>
+              <button type="button" class="follow-btn" data-action="person-stats" title="Open this soldier's stats page">Stats</button>
+              <button type="button" class="follow-btn" data-action="make-champion" title="Make this soldier a Champion. Champions are elite and leave the Top 20">Make Champion</button>
+            </div>
             <div id="follow-controls" class="follow-controls" hidden>
               <button type="button" class="follow-btn" data-action="follow" title="Press F or click to ask nearby civilians to follow the King">Follow me</button>
               <button type="button" class="follow-btn" data-action="dismiss" title="Press G or click to dismiss followers back to work">Dismiss</button>
@@ -1134,8 +1144,10 @@
             <button id="menu-delete" class="menu-btn menu-danger" type="button">Delete</button>
             <button id="menu-export" class="menu-btn" type="button">Export save</button>
             <button id="menu-import" class="menu-btn" type="button">Import save</button>
+            <button id="menu-chronicles-btn" class="menu-btn" type="button">Chronicles</button>
             <button id="menu-resume" class="menu-btn" type="button" hidden>Resume game</button>
           </div>
+          <div id="menu-chronicles" class="menu-chronicles" aria-live="polite" hidden></div>
           <input id="import-file" type="file" accept=".json,application/json,text/plain" hidden>
           <div id="menu-confirm" class="menu-confirm" hidden>
             <p id="menu-confirm-text"></p>
@@ -1144,7 +1156,7 @@
               <button id="menu-confirm-no" class="menu-btn" type="button">Cancel</button>
             </div>
           </div>
-          <p class="menu-note">Saves stay in this browser. Autosave runs each day and after major events, with a hidden backup used if a save is damaged. Game over deletes that game's saves.</p>
+          <p class="menu-note">Saves stay in this browser. Autosave runs each day and after major events, with a hidden backup used if a save is damaged. Game over deletes that game's saves only. Chronicles and other games are kept.</p>
         </div>
       </div>
 
@@ -1153,11 +1165,32 @@
           <span class="kicker">South West Devon</span>
           <h2 id="game-over-title">The town has fallen.</h2>
           <p id="game-over-reason"></p>
-          <p id="game-over-save-note" class="game-over-save-note">Saves for this game were deleted.</p>
+          <p id="game-over-save-note" class="game-over-save-note">Saves for this game were deleted. Its story is kept in the Chronicles.</p>
+          <div id="game-over-report" class="game-over-report"></div>
           <div class="game-over-actions">
             <button type="button" id="restart-btn" class="restart-btn">Restart</button>
             <button type="button" id="game-over-menu-btn" class="restart-btn restart-secondary">Main menu</button>
           </div>
+        </div>
+      </div>
+
+      <div id="records-screen" class="main-menu records-screen" role="dialog" aria-modal="true" aria-labelledby="records-title" hidden>
+        <div class="menu-card panel records-card">
+          <div class="records-head">
+            <span class="kicker">Town records</span>
+            <h2 id="records-title">Records</h2>
+            <button type="button" id="records-close" class="records-close" title="Close records">Close</button>
+          </div>
+          <div id="records-tabs" class="records-tabs" role="tablist" aria-label="Record pages">
+            <button type="button" class="records-tab" data-records-tab="top20" role="tab">Top 20</button>
+            <button type="button" class="records-tab" data-records-tab="champions" role="tab">Champions</button>
+            <button type="button" class="records-tab" data-records-tab="memorial" role="tab">Memorial</button>
+            <button type="button" class="records-tab" data-records-tab="weapons" role="tab">Weapons</button>
+            <button type="button" class="records-tab" data-records-tab="people" role="tab">People</button>
+            <button type="button" class="records-tab" data-records-tab="stats" role="tab">Stats</button>
+            <button type="button" class="records-tab" data-records-tab="soldier" role="tab">Soldier</button>
+          </div>
+          <div id="records-body" class="records-body" role="tabpanel"></div>
         </div>
       </div>
 
