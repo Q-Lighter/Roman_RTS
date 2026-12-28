@@ -403,6 +403,26 @@ export const SETTINGS = {
         spearColor: 0x9b7b55,
         spearLength: 1.5,
       },
+      // Update 9: Roman group leaders. Centurions wear a red cross-crest; standard bearers
+      // carry a tall red banner so both are easy to spot in a battle.
+      romanLeader: {
+        crestColor: 0xe03a26,
+        crestWidth: 0.78,
+        crestHeight: 0.16,
+        crestDepth: 0.14,
+        crestY: 1.66,
+        bannerColor: 0xd92f24,
+        bannerTrimColor: 0xf2cb72,
+        poleColor: 0x7d6448,
+        poleHeight: 2.35,
+        poleRadius: 0.035,
+        poleX: 0.36,
+        poleZ: -0.2,
+        bannerWidth: 0.62,
+        bannerHeight: 0.5,
+        bannerDepth: 0.05,
+        bannerY: 1.78,
+      },
       scout: {
         radius: 0.4,
         scale: 0.98,
@@ -1782,7 +1802,19 @@ export const SETTINGS = {
         },
         veteran: {
           label: 'Veteran', healthMult: 1.55, damageMult: 1.3, speedMult: 0.98, armour: 0.2, range: 0,
-          attackIntervalMult: 0.95, buildingDamageMult: 1, ladder: true,
+          attackIntervalMult: 0.95, buildingDamageMult: 1, ladder: true, courageLossMult: 0.75,
+        },
+        // Update 9: Roman group leaders. They are not picked as ordinary troops; each group
+        // spawns with one, and killing it hurts that group's courage.
+        centurion: {
+          label: 'Centurion', healthMult: 1.9, damageMult: 1.25, speedMult: 0.96, armour: 0.18, range: 0,
+          attackIntervalMult: 0.95, buildingDamageMult: 0.9, ladder: false, leader: true,
+          scale: 1.06, courageLossMult: 0.85,
+        },
+        standardBearer: {
+          label: 'Standard bearer', healthMult: 1.55, damageMult: 0.85, speedMult: 0.98, armour: 0.12, range: 0,
+          attackIntervalMult: 1.05, buildingDamageMult: 0.8, ladder: false, leader: true,
+          scale: 1.03, courageLossMult: 0.85,
         },
         general: {
           label: 'General', healthMult: 3.6, damageMult: 1.8, speedMult: 1.05, armour: 0.25, range: 0,
@@ -2049,6 +2081,82 @@ export const SETTINGS = {
     },
     jobs: { warning: 'No free people: jobs go unfilled.' },
     logLimit: 80,
+  },
+
+  // Update 9: town spirit, group courage, leaders and elections.
+  morale: {
+    spirit: {
+      // Per-day rises while the town is doing well.
+      foodDays: 1.5, wellFedPerDay: 0.8,
+      waterDays: 1.0, wateredPerDay: 0.6,
+      housedPerDay: 0.7,
+      kingNearby: { radius: 45, perDay: 1.0 },
+      walls: { values: { dryStoneWall: 2, timberPalisade: 1, gate: 1, watchtower: 1 }, strongAt: 8, perDay: 0.8 },
+      meetingHallPerDay: 1.0,
+      // One-off rises.
+      winBattleBonus: 8,
+      campDestroyedBonus: 10,
+      surviveWinterBonus: 8,
+      // Per-day lowers: bad weather, long fighting, burning buildings and no King.
+      badWeather: { rain: -1.5, snow: -2.0, drought: -1.8, flood: -2.0, wildfire: -3.0, fog: -0.6 },
+      longFightPerDay: -1.0, longFightAfterSeconds: 300,
+      burningPerDay: -1.5, maxBurningBuildings: 6,
+      noKingPerDay: -2.0,
+      // One-off lowers.
+      kingDeath: -18,
+      deaths: {
+        base: -0.4, soldierExtra: -1.0, scoutExtra: -0.3,
+        perXp: -0.02, perKill: -0.3, maxLoss: -10,
+      },
+      buildingLost: { fire: -2.5, destroyed: -1.2 },
+      wallLost: -3.0,
+      // Spirit -> work speed: neutral between lowAt and highAt.
+      work: { lowAt: 25, lowMult: 0.75, highAt: 75, highMult: 1.15 },
+      levels: { highAt: 65, lowAt: 35, labels: { high: 'High', steady: 'Steady', low: 'Low' } },
+      testStep: 10,
+    },
+    courage: {
+      min: 0, max: 100,
+      steadyAt: 50, shakenAt: 26,
+      townStartMin: 35, leaderAuraBonus: 4,
+      romanStart: 75, romanGeneralBonus: 6,
+      romanGroupSize: 8,
+      lossPerDeath: 4, lossPerDeathShare: 20,
+      leaderDeathLoss: 24, romanLeaderDeathLoss: 58, leaderWoundLossFactor: 0.5,
+      newLeaderLoss: 8, leaderlessPerDay: -6,
+      fightDrainPerDay: -6, calmRecoverPerDay: 2.0, enemyNearRadius: 10,
+      flank: { radius: 6.0, angleDeg: 75, immediate: 8, perDay: -10, cooldownSeconds: 6 },
+      kingAura: { radius: 9, perDay: 6, rallyRadius: 7 },
+      hornAura: { radius: 9, perDay: 5, rallyRadius: 7 },
+      // Update 11 war horn blowers: a unit with `unit.warHorn = true` gives this aura and rally.
+      warHornAura: { radius: 10, perDay: 8, rallyRadius: 8 },
+      generalAura: { radius: 16, perDay: 4 },
+      rallySeconds: 1.5, rallyCourage: 40,
+      // Group state effects in battle.
+      shakenDamageMult: 0.7, shakenAttackIntervalMult: 1.25,
+      chaos: {
+        chaosSeconds: 6, chaosDamageMult: 0.65, chaosIntervalMult: 1.3,
+        kingDeathDip: 16, generalDeathDip: 20,
+      },
+      rout: {
+        speedMult: 1.2, distance: 80, maxSeconds: 40, removeRadius: 2.5, repathSeconds: 1.2,
+      },
+      veteran: { perXp: 0.003, perKill: 0.03, maxReduction: 0.6 },
+      leaderScore: { xp: 1, kills: 10, battles: 3 },
+      maxSummaryGroups: 12,
+    },
+    // Your people elect a new King from the most experienced and successful candidates.
+    election: {
+      candidates: 3, delayDays: 1.0,
+      weights: { base: 0, xp: 0.5, kills: 3, battles: 2, soldierBonus: 5, scoutBonus: 1 },
+      retryDays: 0.25,
+    },
+    // The Romans take a few days to choose a new general after one falls.
+    romanGeneral: {
+      electionDays: 3.0, roughRetryDays: 0.25,
+      strengthMin: 1.0,
+    },
+    test: { spiritStep: 10 },
   },
 
   ui: {

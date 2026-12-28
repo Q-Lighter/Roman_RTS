@@ -396,6 +396,8 @@ export class CampSystem {
     const verb = cause === 'burn' ? 'burned down' : 'destroyed';
     this.cb.notify?.(`The Roman ${label} at the ${camp.siteName} site was ${verb}!`, 'info');
     this._addAnger(this.c.anger.destroyCamp);
+    // Update 9: destroying a camp raises town spirit.
+    this.combat.morale?.onCampDestroyed?.(camp, cause);
     this.cb.onMajorEvent?.('campDestroyed', camp);
     if (this.livingCount() === 0) {
       this.forceMarchAt = now + this.c.campReturn.forceMarchDelayDays * this.dayLength;
@@ -534,6 +536,7 @@ export class CampSystem {
     let spawned = 0;
     let generalSpawned = false;
     let index = 0;
+    const batch = [];
     for (const { camp, n } of allocations) {
       if (n <= 0) continue;
       const stage = this.stageOf(camp);
@@ -556,12 +559,23 @@ export class CampSystem {
         unit.facing = Math.atan2(center.x - spot.x, center.z - spot.z);
         unit.attackTimer = Math.random() * (unit.attackIntervalBase || rc.attackInterval);
         unit.thinkTimer = Math.random() * rc.thinkInterval;
-        const hasLadder = type.ladder !== false && index % every === 0;
-        unit.hasLadder = hasLadder;
-        if (hasLadder) this.unitSystem.addRomanLadder(unit);
+        batch.push(unit);
         this.combat._assignInitialTarget(unit, index);
         index += 1;
         spawned += 1;
+      }
+    }
+    // Update 9: each group gets a centurion or standard bearer as its leader.
+    if (batch.length > 0) {
+      if (this.combat.morale?.courage) {
+        this.combat.morale.courage.formRomanGroups(batch, { strength, profile, waveNumber, early });
+      }
+      for (let j = 0; j < batch.length; j++) {
+        const u = batch[j];
+        const t = types[u.romanType] || {};
+        const hasLadder = t.ladder !== false && j % every === 0;
+        u.hasLadder = hasLadder;
+        if (hasLadder) this.unitSystem.addRomanLadder(u);
       }
     }
     return { spawned, capacity: total, camps: camps.length, general: generalSpawned };

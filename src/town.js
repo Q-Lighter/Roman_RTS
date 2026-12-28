@@ -405,6 +405,8 @@ export class Town {
     unit.trainingType = null;
     unit.campTask = null;
     unit.campGoalKey = null;
+    unit.groupId = null;
+    unit.routing = false;
     unit.workKey = null;
     unit.workSpot = null;
     unit.wanderPause = null;
@@ -426,6 +428,8 @@ export class Town {
     unit.soldierGoal = null;
     unit.campTask = null;
     unit.campGoalKey = null;
+    unit.groupId = null;
+    unit.routing = false;
     unit.workKey = null;
     unit.workSpot = null;
     unit.speed = this.settings.units.moveSpeed;
@@ -923,7 +927,14 @@ export class Town {
       }
     }
     const shortageMult = this.shortages ? this.shortages.workMult(jobId) : 1;
-    return (1 + bonus) * shortageMult;
+    let mult = (1 + bonus) * shortageMult;
+    // Update 9: town spirit affects work speed. Food and water work keeps its minimum speed.
+    if (this.morale) mult *= this.morale.spiritWorkMult();
+    const sh = this.settings.shortages;
+    if (jobId && sh && Array.isArray(sh.foodJobIds) && sh.foodJobIds.includes(jobId)) {
+      mult = Math.max(sh.minFoodWaterSpeed, mult);
+    }
+    return mult;
   }
 
   _applyWork(dt) {
@@ -1759,6 +1770,8 @@ export class Town {
     this._consume(dt);
     // Update 8: shortages, firewood use, spirit and work speed for this frame.
     this.shortages?.update(dt);
+    // Update 9: town spirit from needs, buildings, weather and events.
+    this.morale?.updateSpirit(dt);
     this._syncHomes();
     this._updateRaidBehavior(dt);
     this._assignJobs();

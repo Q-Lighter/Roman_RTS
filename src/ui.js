@@ -59,6 +59,10 @@ export class UI {
     // Update 8: season, weather and shortage elements.
     this.weatherWarning = document.getElementById('weather-warning');
     this.weatherBtns = Array.from(document.querySelectorAll('.test-btn[data-weather]'));
+    // Update 9: morale elements.
+    this.groupBars = document.getElementById('group-bars');
+    this.courageKey = null;
+    this.moraleKey = null;
     this.followControls = document.getElementById('follow-controls');
     this.followBtn = this.followControls ? this.followControls.querySelector('[data-action="follow"]') : null;
     this.dismissBtn = this.followControls ? this.followControls.querySelector('[data-action="dismiss"]') : null;
@@ -106,6 +110,12 @@ export class UI {
       weather: document.getElementById('hud-weather'),
       weatherBadge: document.getElementById('hud-weather-badge'),
       spirit: document.getElementById('hud-spirit'),
+      spiritLevel: document.getElementById('hud-spirit-level'),
+      spiritWork: document.getElementById('hud-spirit-work'),
+      spiritUp: document.getElementById('hud-spirit-up'),
+      spiritDown: document.getElementById('hud-spirit-down'),
+      election: document.getElementById('hud-election'),
+      courageList: document.getElementById('hud-courage-list'),
       shortages: document.getElementById('hud-shortages'),
     };
     for (const key of Object.keys(this.settings.town.resources)) {
@@ -190,6 +200,10 @@ export class UI {
         else if (button.dataset.test === 'campStage') this.cb.onAdvanceCampStage?.();
         else if (button.dataset.test === 'season') this.cb.onNextSeason?.();
         else if (button.dataset.test === 'weather') this.cb.onSetWeather?.(button.dataset.weather);
+        else if (button.dataset.test === 'spiritUp') this.cb.onRaiseSpirit?.();
+        else if (button.dataset.test === 'spiritDown') this.cb.onLowerSpirit?.();
+        else if (button.dataset.test === 'breakGroup') this.cb.onBreakGroup?.();
+        else if (button.dataset.test === 'removeKing') this.cb.onRemoveKing?.();
       });
     }
 
@@ -385,6 +399,119 @@ export class UI {
         setText(woodUse, shortages.firewoodPerDay > 0 ? `fuel ${formatRate(shortages.firewoodPerDay)} / day` : '');
       }
     }
+  }
+
+  // Update 9: town spirit with its list, courage bars, leaders and elections.
+  updateMorale(info, groups = []) {
+    if (!info || !this.hud) return;
+    setText(this.hud.spirit, String(info.spiritInt));
+    if (this.hud.spiritLevel) {
+      setText(this.hud.spiritLevel, info.level || 'Steady');
+      const levels = this.settings.morale.spirit.levels;
+      const lvl = info.spiritInt >= levels.highAt ? 'high' : info.spiritInt >= levels.lowAt ? 'steady' : 'low';
+      if (this.hud.spiritLevel.dataset.level !== lvl) this.hud.spiritLevel.dataset.level = lvl;
+    }
+    if (this.hud.spiritWork) setText(this.hud.spiritWork, `work ×${formatRate(info.workMult || 1)}`);
+    const fmt = (i) => `${i.label} ${i.delta > 0 ? '+' : '−'}${Math.abs(i.delta)}${i.perDay ? '/day' : ''}`;
+    if (this.hud.spiritUp) {
+      setText(this.hud.spiritUp, info.raises && info.raises.length
+        ? `Raising: ${info.raises.map(fmt).join(' · ')}` : 'Raising: nothing yet');
+    }
+    if (this.hud.spiritDown) {
+      setText(this.hud.spiritDown, info.lowers && info.lowers.length
+        ? `Lowering: ${info.lowers.map(fmt).join(' · ')}` : 'Lowering: nothing');
+    }
+    if (this.hud.election) {
+      const lines = [];
+      if (info.kingElection) {
+        const days = Math.max(0, Math.ceil(info.kingElection.daysLeft));
+        const cand = (info.kingElection.candidates || []).map((c) => `${c.name} (${c.score}: ${c.reason})`).join(' · ');
+        lines.push(`King election in ${days} ${days === 1 ? 'day' : 'days'}${cand ? `: ${cand}` : ''}`);
+      }
+      if (info.romanGeneralElection) {
+        const days = Math.max(0, Math.ceil(info.romanGeneralElection.daysLeft));
+        lines.push(`Romans choose a new general in ${days} ${days === 1 ? 'day' : 'days'}`);
+      }
+      if (info.lastElection) {
+        const le = info.lastElection;
+        const beat = le.runnerUps && le.runnerUps.length
+          ? ` · beat ${le.runnerUps.map((c) => `${c.name} (${c.score})`).join(', ')}` : '';
+        lines.push(`Elected ${le.winnerName} as King: renown ${le.score} (${le.reason})${beat}`);
+      } else if (info.noKing && !info.kingElection) {
+        lines.push('No King. Battle orders and town work carry on, but no one can be asked to follow.');
+      }
+      setText(this.hud.election, lines.join(' · '));
+      this.hud.election.hidden = lines.length === 0;
+    }
+    // Group courage list in the town panel.
+    if (this.hud.courageList) {
+      const key = groups.map((g) => `${g.id}:${g.state}:${g.courage}:${g.count}:${g.label}`).join('|');
+      if (key !== this.courageKey) {
+        this.courageKey = key;
+        this.hud.courageList.textContent = '';
+        for (const g of groups) this.hud.courageList.appendChild(this._courageRow(g));
+      }
+    }
+    // Simple courage bars above each group leader in the world.
+    if (this.groupBars) {
+      const worldKey = groups.map((g) => `${g.id}:${g.state}:${g.courage}:${g.label}:${g.leaderLabel}:${g.side}`).join('|');
+      if (worldKey !== this.moraleKey) {
+        this.moraleKey = worldKey;
+        this.groupBars.textContent = '';
+        for (const g of groups) this.groupBars.appendChild(this._groupBar(g));
+      }
+      const bars = this.groupBars.children;
+      for (let i = 0; i < bars.length && i < groups.length; i++) {
+        const bar = bars[i];
+        const g = groups[i];
+        if (g.screen) {
+          bar.hidden = false;
+          bar.style.left = `${Math.round(g.screen.x)}px`;
+          bar.style.top = `${Math.round(g.screen.y)}px`;
+        } else {
+          bar.hidden = true;
+        }
+      }
+    }
+  }
+
+  _courageRow(g) {
+    const row = document.createElement('div');
+    row.className = 'courage-row';
+    row.dataset.state = g.state;
+    row.dataset.side = g.side;
+    const name = document.createElement('span');
+    name.className = 'courage-name';
+    name.textContent = g.side === 'roman' ? `${g.label} · ${g.leaderLabel}` : g.label;
+    const bar = document.createElement('span');
+    bar.className = 'courage-bar';
+    const fill = document.createElement('span');
+    fill.className = 'courage-fill';
+    fill.style.width = `${Math.max(0, Math.min(100, g.courage))}%`;
+    bar.appendChild(fill);
+    const state = document.createElement('span');
+    state.className = 'courage-state';
+    state.textContent = `${g.stateLabel} ${g.courage}`;
+    row.append(name, bar, state);
+    return row;
+  }
+
+  _groupBar(g) {
+    const el = document.createElement('div');
+    el.className = 'group-bar';
+    el.dataset.state = g.state;
+    el.dataset.side = g.side;
+    const label = document.createElement('span');
+    label.className = 'group-bar-label';
+    label.textContent = g.side === 'roman' ? `${g.leaderLabel} · ${g.stateLabel}` : `${g.label} · ${g.stateLabel}`;
+    const track = document.createElement('span');
+    track.className = 'courage-bar';
+    const fill = document.createElement('span');
+    fill.className = 'courage-fill';
+    fill.style.width = `${Math.max(0, Math.min(100, g.courage))}%`;
+    track.appendChild(fill);
+    el.append(label, track);
+    return el;
   }
 
   updateIntel({ active = false, text = '' } = {}) {

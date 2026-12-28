@@ -42,7 +42,7 @@ export function summarizeSnapshot(snapshot, settings) {
   };
 }
 
-export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps, weather, shortages }) {
+export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps, weather, shortages, morale }) {
   const liveUnitIds = new Set(unitSystem.units.map((unit) => unit.id));
   const liveBuildingIds = new Set(state.buildings.map((building) => building.uid));
   const units = unitSystem.units.map((unit) => ({
@@ -154,6 +154,10 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
         siteName: unit.campTask.siteName ?? '',
       }
       : null,
+    // Update 9: group membership, routing and Roman strength (for a new general).
+    groupId: unit.groupId ?? null,
+    routing: Boolean(unit.routing),
+    strength: finite(unit.strength) ? unit.strength : 0,
   }));
 
   const buildings = state.buildings.map((b) => ({
@@ -236,11 +240,13 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     // Update 8: seasons, weather, fires, floods, tracks, shortage timers and spirit.
     weather: weather ? weather.captureState() : null,
     shortages: shortages ? shortages.captureState() : null,
+    // Update 9: town spirit sources, group courage, leaders and elections.
+    morale: morale ? morale.captureState() : null,
     settingsDayLength: settings.town.dayLengthSeconds,
   };
 }
 
-export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages }) {
+export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages, morale }) {
   // Empty the current world.
   for (const unit of unitSystem.units.slice()) unitSystem.removeUnit(unit);
   unitSystem.personIndex = 0;
@@ -379,6 +385,10 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     unit.hasLadder = Boolean(su.hasLadder);
     unit.climbUid = finite(su.climbUid) ? su.climbUid : 0;
     unit.climbRemaining = finite(su.climbRemaining) ? su.climbRemaining : -1;
+    // Update 9 fields are optional so older saves still load.
+    unit.groupId = typeof su.groupId === 'string' ? su.groupId : null;
+    unit.routing = Boolean(su.routing);
+    unit.strength = finite(su.strength) ? su.strength : 0;
     if (unit.isRoman) {
       const romanType = (typeof su.romanType === 'string' && settings.combat.romans.types[su.romanType])
         ? su.romanType : 'legionary';
@@ -522,6 +532,12 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
   if (shortages) {
     if (snapshot.shortages) shortages.applyState(snapshot.shortages);
     else shortages.restoreLegacy();
+  }
+  // Update 9: group courage, leaders and elections. Older saves start with no groups.
+  if (morale) {
+    if (snapshot.morale) morale.applyState(snapshot.morale);
+    else morale.restoreLegacy();
+    morale.afterLoad();
   }
 
   return { ok: true };
@@ -676,6 +692,12 @@ function validateUnit(su, settings, index) {
     const errGuard = validatePoint(su.guardSpot, true, `${where}.guardSpot`);
     if (errGuard) return errGuard;
   }
+  // Update 9 fields are optional so older saves still load.
+  if (su.groupId !== undefined && su.groupId !== null && typeof su.groupId !== 'string') {
+    return `${where}: bad groupId`;
+  }
+  if (su.routing !== undefined && typeof su.routing !== 'boolean') return `${where}: bad routing`;
+  if (su.strength !== undefined && (!finite(su.strength) || su.strength < 0)) return `${where}: bad strength`;
   if (su.campTask !== undefined && su.campTask !== null) {
     if (!plainObject(su.campTask) || typeof su.campTask.mode !== 'string' ||
       !['attack', 'steal', 'burn', 'cart'].includes(su.campTask.mode) ||
@@ -902,6 +924,38 @@ function validateShortagesState(s, settings) {
   return null;
 }
 
+function validateMoraleState(m, settings) {
+  if (!plainObject(m)) return 'morale state is not valid';
+  if (m.kingElection !== undefined && m.kingElection !== null) {
+    if (!plainObject(m.kingElection) || !finite(m.kingElection.endsAt) || !Array.isArray(m.kingElection.candidates)) {
+      return 'king election is not valid';
+    }
+    if (m.kingElection.candidates.length > 32) return 'king election is not valid';
+  }
+  if (m.romanGeneralElection !== undefined && m.romanGeneralElection !== null) {
+    if (!plainObject(m.romanGeneralElection) || !finite(m.romanGeneralElection.endsAt)) {
+      return 'Roman general election is not valid';
+    }
+  }
+  for (const key of ['romanChaosUntil', 'kingChaosUntil', 'lastGeneralStrength']) {
+    if (m[key] !== undefined && (!finite(m[key]) || m[key] < 0)) return 'morale timers are not valid';
+  }
+  if (m.courage !== undefined) {
+    if (!plainObject(m.courage) || !Array.isArray(m.courage.groups) || m.courage.groups.length > 200) {
+      return 'group courage is not valid';
+    }
+    for (const g of m.courage.groups) {
+      if (!plainObject(g) || typeof g.id !== 'string' || (g.side !== 'town' && g.side !== 'roman')) {
+        return 'group courage is not valid';
+      }
+      if (!Array.isArray(g.memberIds) || g.memberIds.length > 600) return 'group courage is not valid';
+      for (const id of g.memberIds) if (!integer(id)) return 'group courage is not valid';
+      if (!finite(g.courage) || g.courage < 0 || g.courage > 100) return 'group courage is not valid';
+    }
+  }
+  return null;
+}
+
 export function validateSnapshot(snapshot, settings) {
   const fail = (error) => ({ ok: false, error });
   if (!plainObject(snapshot)) return fail('save has no game state');
@@ -1092,6 +1146,11 @@ export function validateSnapshot(snapshot, settings) {
   }
   if (snapshot.shortages !== undefined && snapshot.shortages !== null) {
     const err = validateShortagesState(snapshot.shortages, settings);
+    if (err) return fail(err);
+  }
+  // Update 9 morale is optional so older saves still load.
+  if (snapshot.morale !== undefined && snapshot.morale !== null) {
+    const err = validateMoraleState(snapshot.morale, settings);
     if (err) return fail(err);
   }
   return { ok: true, error: null };

@@ -2548,3 +2548,152 @@ kbd {
     font-size: 8.5px;
   }
 }
+
+/* Update 9: town spirit list, elections, courage list and in-world group bars. */
+.spirit-work {
+  color: #cfc6b4;
+  font-variant-numeric: tabular-nums;
+}
+#hud-spirit-level[data-level="high"] {
+  color: #8fe0ae;
+}
+#hud-spirit-level[data-level="steady"] {
+  color: #e4b967;
+}
+#hud-spirit-level[data-level="low"] {
+  color: #f0645c;
+}
+.spirit-line {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.spirit-up {
+  color: #8fe0ae;
+}
+.spirit-down {
+  color: #f2a08f;
+}
+.spirit-line:empty {
+  display: none;
+}
+.election-line {
+  margin: 5px 0 0;
+  padding: 5px 7px;
+  border: 1px solid rgba(228, 185, 103, 0.45);
+  border-radius: 6px;
+  background: rgba(228, 185, 103, 0.08);
+  color: #f4ddb0;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.courage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+  max-height: 118px;
+  overflow-y: auto;
+}
+.courage-list:empty {
+  display: none;
+}
+.courage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(46px, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+}
+.courage-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #e9e2d2;
+}
+.courage-row[data-side="roman"] .courage-name {
+  color: #f0b3a8;
+}
+.courage-state {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #9fe3b2;
+}
+.courage-bar {
+  position: relative;
+  display: block;
+  height: 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.courage-fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: #79dda6;
+  transition: width 0.15s linear;
+}
+.courage-row[data-state="shaken"] .courage-fill,
+.group-bar[data-state="shaken"] .courage-fill {
+  background: #e4b967;
+}
+.courage-row[data-state="shaken"] .courage-state,
+.group-bar[data-state="shaken"] .group-bar-label {
+  color: #e4b967;
+}
+.courage-row[data-state="broken"] .courage-fill,
+.group-bar[data-state="broken"] .courage-fill {
+  background: #f0645c;
+}
+.courage-row[data-state="broken"] .courage-state,
+.group-bar[data-state="broken"] .group-bar-label {
+  color: #f0645c;
+}
+.courage-row[data-side="roman"] .courage-fill {
+  background: #e07b6c;
+}
+.group-bars {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+.group-bar {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 108px;
+  transform: translate(-50%, -100%);
+  padding: 3px 5px 4px;
+  border-radius: 6px;
+  background: rgba(16, 18, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.group-bar-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #9fe3b2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+.group-bar[data-side="roman"] {
+  border-color: rgba(224, 90, 74, 0.55);
+}
+.group-bar[data-side="roman"] .group-bar-label {
+  color: #f0b3a8;
+}
+.group-bar[data-state="shaken"] {
+  border-color: rgba(228, 185, 103, 0.7);
+}
+.group-bar[data-state="broken"] {
+  border-color: rgba(240, 100, 92, 0.8);
+}
+.group-bar[hidden] {
+  display: none;
+}

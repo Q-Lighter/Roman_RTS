@@ -19,6 +19,7 @@ export class UnitSystem {
     this.weaponLook = settings.units.look.weapons;
     this.gearLook = settings.units.look.soldierGear;
     this.ladderLook = settings.units.look.ladder;
+    this.romanLeaderLook = settings.units.look.romanLeader;
     this.names = settings.units.names || [];
     this.units = [];
     this.personIndex = 0;
@@ -229,6 +230,27 @@ export class UnitSystem {
       }),
     };
 
+    // Update 9: easy-to-spot Roman group leaders (red cross-crest and tall red banner).
+    const rl = this.romanLeaderLook;
+    this.romanLeaderParts = {
+      crestGeometry: new THREE.BoxGeometry(rl.crestWidth, rl.crestHeight, rl.crestDepth),
+      crestMaterial: new THREE.MeshStandardMaterial({
+        color: rl.crestColor, roughness: 0.85, metalness: 0, flatShading: true,
+      }),
+      poleGeometry: new THREE.CylinderGeometry(rl.poleRadius, rl.poleRadius, rl.poleHeight, 6),
+      poleMaterial: new THREE.MeshStandardMaterial({
+        color: rl.poleColor, roughness: 0.9, metalness: 0,
+      }),
+      bannerGeometry: new THREE.BoxGeometry(rl.bannerWidth, rl.bannerHeight, rl.bannerDepth),
+      bannerMaterial: new THREE.MeshStandardMaterial({
+        color: rl.bannerColor, roughness: 0.85, metalness: 0, flatShading: true,
+      }),
+      trimGeometry: new THREE.BoxGeometry(rl.bannerWidth * 0.3, rl.bannerHeight * 1.08, rl.bannerDepth * 1.4),
+      trimMaterial: new THREE.MeshStandardMaterial({
+        color: rl.bannerTrimColor, roughness: 0.6, metalness: 0.15, flatShading: true,
+      }),
+    };
+
     const w = this.weaponLook;
     this.weaponParts = {
       toolGeometry: new THREE.BoxGeometry(w.toolThickness, w.toolLength, w.toolThickness),
@@ -322,6 +344,14 @@ export class UnitSystem {
   // Adds a Roman soldier. Returns the unit.
   addRoman(x, z) {
     return this._addUnit('roman', x, z, this.romanIndex++);
+  }
+
+  // Update 9: adds a newly elected King where the winning candidate stood.
+  addKing(x, z, facing = 0) {
+    const unit = this._addUnit('king', x, z, 0);
+    unit.facing = facing;
+    this._syncTransform(unit);
+    return unit;
   }
 
   // Adds a town foot scout. These are player-controlled for scouting only.
@@ -534,6 +564,12 @@ export class UnitSystem {
       repathTimer: 0,
       mount: null,
       mountOffset: 0,
+      // Update 9: morale, group and leader fields.
+      groupId: null,
+      routing: false,
+      strength: 0,
+      isRomanLeader: false,
+      warHorn: false,
     };
     if (team === 'town') {
       if (isKing) unit.name = 'The King';
@@ -662,12 +698,49 @@ export class UnitSystem {
       if (refs.crest) refs.crest.visible = Boolean(type.general);
     }
     if (unit.visual) unit.visual.scale.setScalar(this.romanLook.scale * (type.scale || 1));
+    // Update 9: centurions show a red cross-crest; standard bearers carry a tall red banner.
+    const marker = this._ensureLeaderVisual(unit);
+    marker.crest.visible = unit.romanType === 'centurion';
+    marker.bannerGroup.visible = unit.romanType === 'standardBearer';
     if (type.cavalry && !unit.mount && unit.group) {
       unit.mount = this._createHorse();
       unit.group.add(unit.mount);
     }
     unit.mountOffset = type.cavalry ? 0.82 : 0;
     if (unit.mount) unit.mount.visible = Boolean(type.cavalry) && !unit.wounded;
+  }
+
+  _ensureLeaderVisual(unit) {
+    if (unit.leaderVisual) return unit.leaderVisual;
+    const rl = this.romanLeaderLook;
+    const parts = this.romanLeaderParts;
+    const crest = new THREE.Mesh(parts.crestGeometry, parts.crestMaterial);
+    crest.position.set(0, rl.crestY, 0);
+    crest.visible = false;
+    const bannerGroup = new THREE.Group();
+    bannerGroup.name = 'standard-banner';
+    const pole = new THREE.Mesh(parts.poleGeometry, parts.poleMaterial);
+    pole.position.set(rl.poleX, rl.poleHeight / 2 + 0.05, rl.poleZ);
+    bannerGroup.add(pole);
+    const banner = new THREE.Mesh(parts.bannerGeometry, parts.bannerMaterial);
+    banner.position.set(rl.poleX + rl.bannerWidth / 2 + 0.02, rl.bannerY, rl.poleZ);
+    bannerGroup.add(banner);
+    const trim = new THREE.Mesh(parts.trimGeometry, parts.trimMaterial);
+    trim.position.set(rl.poleX + 0.02, rl.bannerY, rl.poleZ);
+    bannerGroup.add(trim);
+    bannerGroup.visible = false;
+    if (unit.visual) unit.visual.add(crest);
+    if (unit.group) unit.group.add(bannerGroup);
+    unit.leaderVisual = { crest, bannerGroup };
+    return unit.leaderVisual;
+  }
+
+  // Removes the ladder mesh when a unit becomes a leader who carries no ladder.
+  removeRomanLadder(unit) {
+    if (!unit || !unit.ladderMesh) return;
+    if (unit.ladderMesh.parent) unit.ladderMesh.parent.remove(unit.ladderMesh);
+    unit.ladderMesh = null;
+    unit.hasLadder = false;
   }
 
   _createHorse() {

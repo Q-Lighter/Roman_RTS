@@ -40,6 +40,8 @@ export class CombatSystem {
     this.camps = null;
     // Update 8: weather changes for rain, fog, drought and the seasons, set by main.
     this.weather = null;
+    // Update 9: morale (town spirit, group courage, leaders and elections), set by main.
+    this.morale = null;
     // Update 7: early attacks, heavy-defeat rests and prepared next waves.
     this.earlyPending = false;
     this.restUntil = 0;
@@ -107,13 +109,13 @@ export class CombatSystem {
   }
 
   _aliveRomans() {
-    return this.unitSystem.units.filter((unit) => unit.isRoman && !unit.dead && !unit.wounded);
+    return this.unitSystem.units.filter((unit) => unit.isRoman && !unit.dead && !unit.wounded && !unit.routing);
   }
 
-  // Romans attacking the town, not the guards who stay at the camps.
+  // Romans attacking the town, not the guards who stay at the camps or broken groups that flee.
   _attackingRomans() {
     return this.unitSystem.units.filter((unit) =>
-      unit.isRoman && !unit.isCampGarrison && !unit.dead && !unit.wounded);
+      unit.isRoman && !unit.isCampGarrison && !unit.dead && !unit.wounded && !unit.routing);
   }
 
   careAvailable() {
@@ -335,7 +337,7 @@ export class CombatSystem {
   spawnStressTest() {
     if (this.gameOver) return { ok: false, reason: 'The game is over.' };
     const count = this._spawnRomans(this.c.stressTest.count, 1, {
-      spreadAll: true, ladders: false, waveId: null, typeId: 'legionary',
+      spreadAll: true, ladders: false, waveId: null, typeId: 'legionary', groups: false,
     });
     this.cb.notify?.(`Test: ${count} Roman units spawned.`, 'info');
     return { ok: true, count };
@@ -461,6 +463,7 @@ export class CombatSystem {
     const waveId = 'waveId' in options ? options.waveId : (this.wave > 0 ? this.wave : null);
     const order = ['legionary', 'auxiliary', 'slinger', 'cavalry', 'veteran'];
     let spawned = 0;
+    const batch = [];
     for (let i = 0; i < positions.length && spawned < count; i++) {
       const pos = positions[i];
       let typeId = options.typeId || 'legionary';
@@ -481,12 +484,24 @@ export class CombatSystem {
       unit.facing = Math.atan2(center.x - pos.x, center.z - pos.z);
       unit.attackTimer = Math.random() * (unit.attackIntervalBase || rc.attackInterval);
       unit.thinkTimer = Math.random() * rc.thinkInterval;
-      const type = types[typeId] || {};
-      const hasLadder = options.ladders !== false && type.ladder !== false && i % every === 0;
-      unit.hasLadder = hasLadder;
-      if (hasLadder) this.unitSystem.addRomanLadder(unit);
       this._assignInitialTarget(unit, i);
+      batch.push(unit);
       spawned += 1;
+    }
+    // Update 9: form Roman groups with centurions and standard bearers as leaders.
+    if (batch.length > 0) {
+      if (options.groups !== false && this.morale?.courage) {
+        this.morale.courage.formRomanGroups(batch, {
+          strength, profile, waveNumber: waveId, early: Boolean(options.early),
+        });
+      }
+      for (let j = 0; j < batch.length; j++) {
+        const u = batch[j];
+        const t = types[u.romanType] || {};
+        const hasLadder = options.ladders !== false && t.ladder !== false && j % every === 0;
+        u.hasLadder = hasLadder;
+        if (hasLadder) this.unitSystem.addRomanLadder(u);
+      }
     }
     if (spawned > 0) {
       // Resource targets may have changed after this batch started.
@@ -507,12 +522,14 @@ export class CombatSystem {
     unit.buildingDamageMult = type.buildingDamageMult || 1;
     unit.cavalry = Boolean(type.cavalry);
     unit.isGeneral = Boolean(type.general);
+    unit.isRomanLeader = Boolean(type.leader);
     this.unitSystem.setRomanType?.(unit, unit.romanType);
     return type;
   }
 
   applyRomanStats(unit, typeId, strength, profile = null, options = {}) {
     const type = this.setRomanTypeFields(unit, typeId);
+    unit.strength = strength;
     unit.maxHealth = this.c.health.roman * strength * (type.healthMult || 1);
     unit.health = unit.maxHealth;
     unit.damage = this.c.romans.damage * strength * (type.damageMult || 1);
@@ -522,6 +539,18 @@ export class CombatSystem {
     if (profile && profile.buildingDamageMult) unit.buildingDamageMult *= profile.buildingDamageMult;
     unit.isCampGarrison = Boolean(options.garrison);
     return unit;
+  }
+
+  // Update 9: a new Roman general arrives from a camp or the map edge after an election.
+  spawnReplacementGeneral(strength = 1) {
+    if (this.gameOver) return 0;
+    const s = Math.min(this.c.romans.maxStrength, Math.max(0.1, strength || 1));
+    const count = this._spawnRomans(1, s, {
+      spreadAll: false, ladders: false, typeId: 'general',
+      waveId: this.wave > 0 ? this.wave : null, groups: false,
+    });
+    if (count > 0) this.attackInProgress = true;
+    return count;
   }
 
   // ---------- Targets and flow fields ----------
@@ -989,8 +1018,9 @@ export class CombatSystem {
     unit.facing = Math.atan2(pos.x - unit.x, pos.z - unit.z);
     if (target.kind === 'king') {
       if (unit.attackTimer > 0) return;
-      unit.attackTimer = (unit.attackIntervalBase || r.attackInterval) * (0.85 + Math.random() * 0.3);
-      let dmg = unit.damage;
+      const cm = this.morale?.courage;
+      unit.attackTimer = (unit.attackIntervalBase || r.attackInterval) * (0.85 + Math.random() * 0.3) * (cm ? cm.intervalMult(unit) : 1);
+      let dmg = unit.damage * (cm ? cm.damageMult(unit) : 1);
       // Update 8: rain weakens slings and bows on both sides.
       if ((unit.attackRange || 0) > r.attackRange + 0.01 && this.weather) dmg *= this.weather.rangedMult();
       this.damageUnit(target.ref, dmg, unit);
@@ -1002,11 +1032,12 @@ export class CombatSystem {
   _attackBuilding(unit, building) {
     if (unit.attackTimer > 0) return;
     const r = this.c.romans;
-    unit.attackTimer = (unit.attackIntervalBase || r.attackInterval) * (0.85 + Math.random() * 0.3);
+    const cm = this.morale?.courage;
+    unit.attackTimer = (unit.attackIntervalBase || r.attackInterval) * (0.85 + Math.random() * 0.3) * (cm ? cm.intervalMult(unit) : 1);
     const def = this.settings.buildings.types[building.type];
     // Stone walls cannot be pulled down by hand; soldiers must climb them with ladders.
     if (def?.climbable) return;
-    let dmg = unit.damage * (unit.buildingDamageMult || 1);
+    let dmg = unit.damage * (unit.buildingDamageMult || 1) * (cm ? cm.damageMult(unit) : 1);
     if ((unit.attackRange || 0) > r.attackRange + 0.01 && this.weather) dmg *= this.weather.rangedMult();
     this.damageBuilding(building, dmg, unit);
     if (building.destroyed || building.health <= 0) return;
@@ -1069,6 +1100,12 @@ export class CombatSystem {
       // Camp guards stay near their camp and fight town soldiers who come close.
       if (unit.isCampGarrison) {
         this._updateGarrison(unit, dt);
+        continue;
+      }
+
+      // Update 9: a broken Roman group routs away from the town and leaves the field.
+      if (unit.routing) {
+        this.morale?.courage.updateRoutRoman(unit, now, dt);
         continue;
       }
 
@@ -1200,7 +1237,7 @@ export class CombatSystem {
     let best = null;
     let bestDist = Infinity;
     for (const roman of this._romanMap.values()) {
-      if (roman.dead || roman.wounded) continue;
+      if (roman.dead || roman.wounded || roman.routing) continue;
       const d = Math.hypot(roman.x - unit.x, roman.z - unit.z);
       let relevant;
       if (unit.following) {
@@ -1286,7 +1323,7 @@ export class CombatSystem {
         this._militiaThink(unit);
       }
       const target = unit.militiaTargetId !== null ? this._romanMap.get(unit.militiaTargetId) : null;
-      if (!target || target.dead || target.wounded) {
+      if (!target || target.dead || target.wounded || target.routing) {
         if (unit.militiaTargetId !== null) {
           unit.militiaTargetId = null;
           unit.militiaChaseKey = null;
@@ -1323,7 +1360,7 @@ export class CombatSystem {
     let best = null;
     let bestDist = radius;
     for (const roman of this._romanMap.values()) {
-      if (roman.dead || roman.wounded) continue;
+      if (roman.dead || roman.wounded || roman.routing) continue;
       const d = Math.hypot(roman.x - unit.x, roman.z - unit.z);
       if (d < bestDist) {
         bestDist = d;
@@ -1338,6 +1375,8 @@ export class CombatSystem {
     damage *= 1 + (this.town.soldierDamageBonus?.() || 0);
     // Update 8: rain weakens slings and any bows.
     if (type.range > 3 && this.weather) damage *= this.weather.rangedMult();
+    // Update 9: shaken groups fight worse; chaos after the King falls weakens attacks.
+    if (this.morale?.courage) damage *= this.morale.courage.damageMult(unit);
     return damage;
   }
 
@@ -1410,6 +1449,13 @@ export class CombatSystem {
       if (unit.dead || unit.wounded || unit.inTraining || unit.returningToWork || unit.campTask) continue;
       const type = this._soldierType(unit);
       if (!type) continue;
+      const courage = this.morale?.courage;
+      // A broken group drops its orders and runs home to the King or a warning horn post.
+      if (courage && courage.isBroken(unit)) {
+        if (unit.attackTimer > 0) unit.attackTimer = Math.max(0, unit.attackTimer - dt);
+        courage.updateBrokenTown(unit, now, dt);
+        continue;
+      }
       if (unit.attackTimer > 0) unit.attackTimer = Math.max(0, unit.attackTimer - dt);
       unit.thinkTimer -= dt;
       if (unit.thinkTimer <= 0) {
@@ -1418,7 +1464,7 @@ export class CombatSystem {
       }
       let target = unit.soldierTargetId !== null && unit.soldierTargetId !== undefined
         ? this._romanMap.get(unit.soldierTargetId) : null;
-      if (target && (target.dead || target.wounded)) {
+      if (target && (target.dead || target.wounded || target.routing)) {
         target = null;
         unit.soldierTargetId = null;
         unit.soldierChaseKey = null;
@@ -1436,7 +1482,7 @@ export class CombatSystem {
       unit.soldierGoal = null;
       unit.facing = Math.atan2(target.x - unit.x, target.z - unit.z);
       if (unit.attackTimer > 0) continue;
-      unit.attackTimer = type.attackInterval * (0.85 + Math.random() * 0.3);
+      unit.attackTimer = type.attackInterval * (0.85 + Math.random() * 0.3) * (courage ? courage.intervalMult(unit) : 1);
       let damage = this._soldierAttackDamage(unit, type);
       if (type.cavalryBonus && target.cavalry) damage *= type.cavalryBonus;
       unit.xp = (unit.xp || 0) + cfg.xpPerAttack;
@@ -1517,6 +1563,7 @@ export class CombatSystem {
     unit.militiaChaseKey = null;
     unit.chaseGoal = null;
     unit.thinkTimer = 0;
+    this.morale?.courage.onUnitWounded(unit);
     this.unitSystem.setSelected(unit, false);
     if (unit.isKing) this.cb.notify?.('The King is wounded!', 'error');
     else if (unit.team === 'town') {
@@ -1544,6 +1591,8 @@ export class CombatSystem {
         this.cb.notify?.(unit.militia ? 'A militia fighter has died.' : 'A civilian has died.', 'error');
       }
     }
+    // Update 9: leader losses, spirit from deaths, King and general chaos and elections.
+    this.morale?.onUnitKilled(unit);
     this.scouting?.onUnitRemoved(unit);
     this.cb.onUnitRemoved?.(unit);
     this.unitSystem.removeUnit(unit);
@@ -1600,6 +1649,7 @@ export class CombatSystem {
     this._lootBuilding(building);
     if (building.health > 0) return;
 
+    const wasBurning = Boolean(building.burning) || Boolean(source && source.wildfire);
     building.destroyed = true;
     building.burning = false;
     building.burnRemaining = 0;
@@ -1608,6 +1658,8 @@ export class CombatSystem {
     const label = building.label.toLowerCase();
     this.scouting?.onBuildingRemoved(building);
     this.cb.removeBuilding?.(building);
+    // Update 9: burning buildings and broken walls lower town spirit.
+    this.morale?.onBuildingLost(building, { fire: wasBurning });
     // A wildfire names itself as the cause; Roman attacks and other fires use the Roman line.
     const wildfire = Boolean(source && source.wildfire);
     this.cb.notify?.(wildfire ? `The wildfire burned down the ${label}.` : `The Romans destroyed the ${label}.`, 'error');
@@ -1701,6 +1753,8 @@ export class CombatSystem {
     this._updateWaves(now);
     this._updateWounded(now);
     this._updateFires(now, dt);
+    // Update 9: group courage, flanking, breaking, rallying and election timers.
+    this.morale?.updateCombat(now, dt);
     this._updateMilitia(now, dt);
     this._updateSoldiers(now, dt);
     this._updateRomans(now, dt);
@@ -1720,6 +1774,11 @@ export class CombatSystem {
   _evaluateAttackEnd(now) {
     this.attackInProgress = false;
     const stats = this.waveStats;
+    // A wave that ends while the town still stands is a win: town spirit rises.
+    if (stats && stats.spawned > 0 && !this.gameOver) {
+      const king = this._king();
+      if (king && !king.dead) this.morale?.onBattleWon(stats);
+    }
     const hd = this.settings.camps.heavyDefeat;
     if (!stats || stats.spawned < hd.minSoldiers) return;
     if (stats.defeated < Math.ceil(stats.spawned * hd.killFraction)) return;

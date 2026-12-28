@@ -13,6 +13,7 @@ import { ScoutingSystem } from './scouting.js';
 import { CampSystem } from './camps.js';
 import { WeatherSystem } from './weather.js';
 import { ShortageSystem } from './shortages.js';
+import { MoraleSystem } from './morale.js';
 import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
 import { DayNight } from './dayNight.js';
@@ -119,6 +120,7 @@ function startGame() {
   let camps;
   let weather;
   let shortages;
+  let morale;
   let intelTestOn = false;
   let showCampsOn = false;
   const fog = new FogOfWar(scene, terrain, nav, SETTINGS);
@@ -286,6 +288,26 @@ function startGame() {
     },
     onNextSeason: () => handleNextSeason(),
     onSetWeather: (type) => handleSetWeather(type),
+    onRaiseSpirit: () => {
+      morale.testAdjustSpirit(SETTINGS.morale.test.spiritStep);
+      moraleUiTick();
+    },
+    onLowerSpirit: () => {
+      morale.testAdjustSpirit(-SETTINGS.morale.test.spiritStep);
+      moraleUiTick();
+    },
+    onBreakGroup: () => {
+      const result = morale.testBreakGroup();
+      if (!result.ok) ui.notify(result.message, 'info');
+      moraleUiTick();
+      syncSelection();
+    },
+    onRemoveKing: () => {
+      const result = morale.testRemoveKing();
+      if (!result.ok) ui.notify(result.message, 'info');
+      moraleUiTick();
+      syncSelection();
+    },
     onGiveResources: () => {
       town.giveTestResources();
       ui.notify('Test resources added to the stores.', 'info');
@@ -333,16 +355,31 @@ function startGame() {
     notify: (message, tone) => ui.notify(message, tone),
     onMajorEvent: (kind) => handleMajorEvent(kind),
   });
+  // Update 9: town spirit, group courage, leaders and elections.
+  morale = new MoraleSystem({
+    settings: SETTINGS,
+    notify: (message, tone) => ui.notify(message, tone),
+    onMajorEvent: (kind) => handleMajorEvent(kind),
+    onKingElected: (king, winner) => {
+      state.selection.delete(winner);
+      unitSystem.setSelected(winner, false);
+    },
+    getSelected: () => [...state.selection],
+  });
   weather.attach({ town, combat, camps, scouting, unitSystem, lights, camera: cameraRig, fog });
   shortages.attach({ town, combat, unitSystem, weather });
+  morale.attach({ town, combat, unitSystem, weather, shortages, camps });
   town.weather = weather;
   town.shortages = shortages;
+  town.morale = morale;
   combat.weather = weather;
+  combat.morale = morale;
   scouting.weather = weather;
   camps.weather = weather;
   unitSystem.speedMult = (unit) => weather.moveMult(unit);
   weather.resetNewGame();
   shortages.resetState();
+  morale.resetNewGame();
 
   camps.resetNewGame();
 
@@ -522,6 +559,7 @@ function startGame() {
     if (state.gameOver) return { ok: false, message: 'The game is over.' };
     const soldiers = selectedSoldierUnits();
     const result = camps.orderRaid(soldiers, mode, campId);
+    if (result.ok) morale.courage.formTownGroup(soldiers);
     if (!result.ok) ui.notify(result.message || 'Cannot raid now.', 'info');
     syncSelection();
     return result;
@@ -893,6 +931,22 @@ function startGame() {
   function weatherUiTick() {
     if (!ui || !weather || !shortages) return;
     ui.updateWeather(weather.getSummary(), shortages.getSummary());
+    moraleUiTick();
+  }
+
+  // Update 9: town spirit with its list, courage bars, leaders and elections.
+  function moraleUiTick() {
+    if (!ui || !morale) return;
+    const info = morale.getSummary();
+    const groups = info.groups.map((g) => {
+      const a = g.anchor;
+      const pt = a ? worldToScreenPoint(a.x, a.z, a.lift || 2) : null;
+      const copy = { ...g };
+      delete copy.anchor;
+      copy.screen = pt && pt.visible ? { x: pt.x, y: pt.y } : null;
+      return copy;
+    });
+    ui.updateMorale(info, groups);
   }
 
   function handleNextSeason() {
@@ -930,6 +984,7 @@ function startGame() {
       const enemy = pickEnemyAt(clientX, clientY);
       if (enemy) {
         town.cancelReturning(soldierUnits);
+        morale.courage.formTownGroup(soldierUnits);
         for (const unit of soldierUnits) {
           unit.soldierTargetId = enemy.id;
           unit.soldierChaseKey = null;
@@ -948,6 +1003,7 @@ function startGame() {
       if (cartHit) {
         town.cancelReturning(soldierUnits);
         const result = camps.orderCartRaid(soldierUnits, cartHit.cart.id);
+        if (result.ok) morale.courage.formTownGroup(soldierUnits);
         if (!result.ok) ui.notify(result.message || 'That supply cart is gone.', 'info');
         syncSelection();
         return;
@@ -991,6 +1047,8 @@ function startGame() {
       unit.thinkTimer = 0;
     }
 
+    const marshalSoldiers = others.filter((unit) => unit.soldierType);
+    if (marshalSoldiers.length > 0) morale.courage.formTownGroup(marshalSoldiers);
     const kingSelected = others.some((unit) => unit.isKing);
     const result = unitSystem.commandMove(others, target, nav);
     if (!result.ok) {
@@ -1228,7 +1286,7 @@ function startGame() {
       trailingSaveAt = null;
       return { ok: false, reason: 'no game' };
     }
-    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages });
+    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale });
     const summary = buildSummary(SETTINGS, snapshot);
     const record = makeRecord(SETTINGS, activeSlot, summary, snapshot);
     const result = writeSlot(SETTINGS, activeSlot, record);
@@ -1355,7 +1413,7 @@ function startGame() {
   }
 
   function applyLoadedRecord(record, slotId) {
-    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps, weather, shortages });
+    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale });
     finishStart(slotId);
   }
 
@@ -1689,7 +1747,8 @@ function startGame() {
     window.__rts = {
       state, unitSystem, town, combat, nav, terrain, cameraRig, preview, buildGrid, input,
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
-      fog, scouting, toggleIntelTest, camps, toggleCampsTest, weather, shortages,
+      fog, scouting, toggleIntelTest, camps, toggleCampsTest, weather, shortages, morale, courage: morale.courage,
+      moraleUiTick: () => moraleUiTick(),
       nextSeason: () => handleNextSeason(),
       setWeather: (type) => handleSetWeather(type),
       openResearch: () => ui.openResearch(),
@@ -1756,7 +1815,7 @@ function startGame() {
       advanceCampStage: () => camps.advanceAllStage(),
       provokeEarlyAttack: (reason) => combat.provokeEarlyAttack(reason),
       pickCampAt,
-      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages }),
+      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale }),
     };
   }
 }

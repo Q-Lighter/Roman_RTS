@@ -18,10 +18,10 @@
         <section class="brand panel" aria-label="About and controls">
           <div class="brand-kicker">
             <span class="kicker">South West Devon</span>
-            <span class="tag">Update 8</span>
+            <span class="tag">Update 9</span>
           </div>
           <h1>First Romans</h1>
-          <p class="brand-copy">Gather, build and grow the town through day and night, and through four seasons of weather. Crops grow from spring to autumn, rain, fog, snow, drought, floods and wildfire change the land and both armies, and a badly stocked town must hold out through winter. Upgrade the town hall, train soldiers, raid Roman camps and hold the tribe against waves that grow in strength.</p>
+          <p class="brand-copy">Gather, build and grow the town through day and night, and through four seasons of weather. Keep the town's spirit high so work goes well, lead soldier groups whose courage can break and rally, and strike Roman centurions, standard bearers and generals to turn a battle. Upgrade the town hall, train soldiers, raid Roman camps and hold the tribe against waves that grow in strength.</p>
           <div class="rule" aria-hidden="true"></div>
           <dl class="controls">
             <div class="control-row">
@@ -94,6 +94,10 @@
             <button type="button" class="test-btn" data-test="weather" data-weather="drought" title="Start a drought now">Drought</button>
             <button type="button" class="test-btn" data-test="weather" data-weather="flood" title="Start a flood now: low ground is blocked">Flood</button>
             <button type="button" class="test-btn" data-test="weather" data-weather="wildfire" title="Start a wildfire now (works even in year one)">Wildfire</button>
+            <button type="button" class="test-btn" data-test="spiritUp" title="Raise town spirit by 10">Raise spirit</button>
+            <button type="button" class="test-btn" data-test="spiritDown" title="Lower town spirit by 10">Lower spirit</button>
+            <button type="button" class="test-btn" data-test="breakGroup" title="Break a soldier group now: the selected group, or the first town group">Break group</button>
+            <button type="button" class="test-btn" data-test="removeKing" title="Remove the King. With a finished town hall the people hold an election">Remove King</button>
           </div>
           <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
           <p id="camps-readout" class="intel-readout" aria-live="polite" hidden></p>
@@ -211,10 +215,14 @@
               </div>
               <div class="people-row">
                 <span class="people-label">Spirit</span>
-                <span class="people-value"><b id="hud-spirit">70</b> / 100</span>
+                <span class="people-value"><b id="hud-spirit">70</b> / 100 · <span id="hud-spirit-level" data-level="steady">Steady</span> · <span id="hud-spirit-work" class="spirit-work">work ×1</span></span>
               </div>
             </div>
             <p id="hud-shortages" class="shortage-line" data-level="ok" aria-live="polite">No shortages</p>
+            <p id="hud-spirit-up" class="spirit-line spirit-up" aria-live="polite"></p>
+            <p id="hud-spirit-down" class="spirit-line spirit-down" aria-live="polite"></p>
+            <p id="hud-election" class="election-line" aria-live="polite" hidden></p>
+            <div id="hud-courage-list" class="courage-list" aria-label="Group courage"></div>
           </section>
 
           <section id="selection-card" class="selection panel" aria-label="Current selection">
@@ -251,6 +259,7 @@
 
         <div id="attack-warning" class="attack-warning" role="alert" hidden></div>
         <div id="weather-warning" class="attack-warning weather-warning" role="alert" hidden></div>
+        <div id="group-bars" class="group-bars" aria-hidden="true"></div>
 
         <div class="dock">
           <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
