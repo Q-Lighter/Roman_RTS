@@ -262,6 +262,11 @@ export const SETTINGS = {
     dismissKey: 'KeyG',
     pauseKey: 'Space',
     intelKey: 'KeyM',
+    // Update 14: battle orders and the custom formation editor.
+    holdKey: 'KeyH',
+    chargeKey: 'KeyZ',
+    retreatKey: 'KeyX',
+    formationEditorKey: 'KeyN',
   },
 
   navigation: {
@@ -3448,5 +3453,202 @@ export const SETTINGS = {
       },
       landTools: [{ id: 'trees', label: 'Mark trees' }],
     },
+  },
+
+  // Update 14: formations. Every spacing, speed and size used by preset and custom formations.
+  formations: {
+    default: 'line',
+    // The anchor of a moving formation goes a little slower than the soldiers, so they keep their slots.
+    moveSpeedMult: 0.8,
+    turnRateDegPerSec: 240,
+    turnRateDegPerSecFixed: 720,
+    arriveRadius: 0.35,
+    placeDragThreshold: 0.9,
+    // Formation membership changes (a loss, a raid or a split) close the gaps within this delay.
+    reslotDelaySeconds: 0,
+    presets: {
+      line: {
+        label: 'Line',
+        aspect: 2.2,
+        spacing: 1.45,
+        rowSpacing: 1.35,
+        stagger: false,
+        speedMult: 1.0,
+        usesWidth: true,
+      },
+      column: {
+        label: 'Column',
+        aspect: 0.4,
+        spacing: 1.35,
+        rowSpacing: 1.3,
+        stagger: false,
+        speedMult: 1.0,
+        usesWidth: true,
+      },
+      wedge: {
+        label: 'Wedge',
+        aspect: 1.0,
+        spacing: 1.45,
+        rowSpacing: 1.3,
+        stagger: false,
+        speedMult: 1.0,
+        usesWidth: true,
+      },
+      square: {
+        label: 'Square',
+        aspect: 1.0,
+        spacing: 1.4,
+        rowSpacing: 1.4,
+        stagger: false,
+        speedMult: 1.0,
+        usesWidth: true,
+      },
+      loose: {
+        label: 'Loose',
+        aspect: 1.2,
+        spacing: 2.5,
+        rowSpacing: 2.1,
+        stagger: true,
+        speedMult: 1.06,
+        usesWidth: true,
+      },
+      shieldWall: {
+        label: 'Shield wall',
+        aspect: 2.5,
+        spacing: 1.12,
+        rowSpacing: 1.15,
+        stagger: false,
+        speedMult: 0.8,
+        usesWidth: true,
+        blocksCavalry: true,
+      },
+    },
+    // Widen and narrow change how many files the formation has. These are the limits.
+    width: {
+      min: 0.5,
+      max: 2.0,
+      step: 0.25,
+      spacingGain: 0.25,
+    },
+    custom: {
+      nameMaxLength: 24,
+      maxSaved: 16,
+      maxSlots: 48,
+      gridStep: 0.25,
+      maxExtent: 9,
+      minTokenDistance: 0.6,
+      tileGap: 1.2,
+      defaultCount: 8,
+    },
+    ghost: {
+      maxDots: 64,
+      dotInnerRadius: 0.26,
+      dotOuterRadius: 0.42,
+      color: 0xffd166,
+      blockedColor: 0xff6b5e,
+      facingColor: 0x7fd1ff,
+    },
+    // Top-down editor drawing.
+    editor: {
+      widthPx: 560,
+      heightPx: 420,
+      tokenRadiusPx: 11,
+      pickRadiusPx: 18,
+      boardColor: '#11161c',
+      gridColor: 'rgba(233, 214, 180, 0.09)',
+      majorGridColor: 'rgba(233, 214, 180, 0.2)',
+      tokenColor: '#e2b56b',
+      tokenEdge: '#2a2014',
+      tokenText: '#20160c',
+      dragColor: '#ffe7b8',
+      frontColor: '#7fd1ff',
+    },
+  },
+
+  // Update 14: battle orders. Every speed, radius, bonus and courage effect used by orders.
+  orders: {
+    default: 'attackMove',
+    defaultFireMode: 'atWill',
+    fireModes: { atWill: 'Fire at will', hold: 'Hold fire' },
+    labels: {
+      move: 'Move',
+      attackMove: 'Attack-move',
+      hold: 'Hold',
+      charge: 'Charge',
+      cavalryCharge: 'Cavalry charge',
+      retreat: 'Retreat',
+      surround: 'Surround',
+      defend: 'Defend',
+      broken: 'Broken',
+      attack: 'Attack',
+    },
+    hold: {
+      reachSlack: 0.05,
+    },
+    attackMove: {
+      aggroRadius: 9,
+      resumeDelaySeconds: 0.8,
+    },
+    charge: {
+      speedMult: 1.45,
+      damageMult: 1.25,
+      minRunDistance: 1.5,
+      seekRadius: 30,
+      retargetRadius: 10,
+      maxSeconds: 12,
+      courageImmediate: 6,
+      shockCourage: 3,
+    },
+    cavalryCharge: {
+      speedMult: 1.9,
+      runUpSpeedMult: 1.5,
+      damageMult: 1.9,
+      runUpDistance: 6.0,
+      stageMargin: 1.8,
+      maxStageSeconds: 9,
+      maxSeconds: 12,
+      stopRadius: 2.4,
+      staggerSeconds: 1.0,
+      courageImmediate: 8,
+      shockCourage: 8,
+    },
+    // Roman wave cavalry can build up a charge too. Your stakes, spikes and braced shield wall stop it.
+    romanCavalry: {
+      engagePad: 0.55,
+      runUpDistance: 5.0,
+      damageMult: 1.6,
+      stopRadius: 2.2,
+      recoilDamage: 6,
+      staggerSeconds: 1.2,
+      courageShock: 5,
+      noteCooldownSeconds: 5,
+    },
+    retreat: {
+      speedMult: 1.3,
+      courageImmediate: -8,
+    },
+    surround: {
+      gap: 0.55,          // closest the ring may come to the target's body (plus the target's radius)
+      pickRadius: 9,
+      retargetRadius: 14,
+      flankRadius: 3.2,   // ranged troops stand at most this far out
+      spacing: 1.25,      // shoulder room per soldier on the ring
+      ringInset: 0.3,     // the ring sits this far inside weapon reach so troops can strike from their slots
+      ringStep: 1.3,      // extra distance for each full ring
+      slotRadius: 0.4,    // a soldier fights from its ring slot once it is this close to the slot
+      courageImmediate: 6,
+    },
+    // Per-day courage changes while a group keeps an order (existing courage system).
+    courage: {
+      holdPerDay: 2.0,
+      shieldWallPerDay: 2.0,
+      surroundPerDay: 1.0,
+      chargeImmediate: 4,
+      cavalryChargeImmediate: 0,
+      retreatImmediate: 0,
+      surroundImmediate: 0,
+    },
+    // How long a group that ignores orders because it is broken waits before orders work again.
+    brokenMessage: 'Broken troops ignore orders until they rally.',
   },
 };

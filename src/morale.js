@@ -1089,6 +1089,18 @@ export class CourageSystem {
         u.campGoalKey = null;
         u.fleeRepath = 0;
         u.thinkTimer = 0;
+        // Update 14: broken troops drop their formation and ignore orders until they rally.
+        u.order = 'broken';
+        u.formActive = false;
+        u.formFacing = null;
+        u.formHold = false;
+        u.chasing = false;
+        u.braced = false;
+        u.orderSpeedMult = 1;
+        u.formationSpeedMult = 1;
+        u.chargeRun = 0;
+        u.formPath = null;
+        u.formPathIndex = 0;
         this._unitSystem?.stopUnit(u);
       }
       this.m.cb.notify?.(`${group.label} is broken and runs home!`, 'error');
@@ -1294,6 +1306,23 @@ export class CourageSystem {
     this._refreshState(group, this.m._now());
   }
 
+  // Update 14: battle orders nudge a group's courage through the existing courage system.
+  adjust(group, delta) {
+    if (!group || group.side !== 'town' || !this.groups.has(group.id) || !delta) return;
+    group.courage = this._clamp(group.courage + delta);
+    this._refreshState(group, this.m._now());
+  }
+
+  // A town group hit by a charge (or told to retreat) loses courage.
+  shockTown(unit, amount) {
+    if (!unit || unit.team !== 'town' || !(amount > 0)) return;
+    this._syncMap();
+    const group = this.groupOf(unit);
+    if (!group || group.side !== 'town') return;
+    group.courage = this._clamp(group.courage - amount);
+    this._refreshState(group, this.m._now());
+  }
+
   // ---------- Per-frame group update ----------
 
   update(now, dt) {
@@ -1380,6 +1409,12 @@ export class CourageSystem {
         const ch = this.settings.records?.champion?.courage;
         if (ch && this._frame && this._frame.champions.some((c) => this._nearAny(members, c.x, c.z, ch.radius))) {
           group.courage += ch.perDay * perDay;
+        }
+        // Update 14: keeping a steady order (hold, shield wall, surround) steadies the group over the day.
+        const orders = this.m.orders;
+        if (orders && typeof orders.couragePerDay === 'function') {
+          const bonus = orders.couragePerDay(group);
+          if (bonus) group.courage += bonus * perDay;
         }
         if (group.state === 'broken') {
           const source = this._rallySourceNear(members);
@@ -1684,6 +1719,9 @@ export class CourageSystem {
         leaderLabel,
         leaderId: g.leaderId || null,
         anchor: { x: leader ? leader.x : ax, z: leader ? leader.z : az, lift: 2.05 },
+        orderLabel: (this.m.orders && this.m.orders.groupLabels) ? this.m.orders.groupLabels(g).orderLabel : null,
+        formationLabel: (this.m.orders && this.m.orders.groupLabels) ? this.m.orders.groupLabels(g).formationLabel : null,
+        braced: Boolean(this.m.orders && this.m.orders.groupLabels && this.m.orders.groupLabels(g).braced),
       });
       if (out.length >= 16) break;
     }

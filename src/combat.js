@@ -34,6 +34,7 @@ export class CombatSystem {
     this.gameOver = false;
     this.gameOverReason = '';
     this._romanMap = new Map();
+    this.orders = null; // Update 14: formation and battle order system.
     this._resourceTargets = [];
     this.raidWasActive = false;
     this.scouting = null;
@@ -1194,6 +1195,10 @@ export class CombatSystem {
         unit.ambushCartId = 0;
       }
     }
+    // Update 14: Roman cavalry ride down town troops in reach. Stakes, spikes and braced shield walls stop them.
+    if (unit.cavalry && this.orders && !unit.breachUid && this.orders.romanCavalryTryAttack(unit, this._now())) {
+      return;
+    }
     if (unit.breachUid) {
       const breach = this._buildingByUid(unit.breachUid);
       if (breach && breach.health > 0) {
@@ -1477,6 +1482,17 @@ export class CombatSystem {
         unit.thinkTimer = this.c.romans.thinkInterval * (0.75 + Math.random() * 0.5);
         this._romanThink(unit, now);
       }
+      // Update 14: mounted Romans build up a charge over open ground.
+      if (unit.cavalry) {
+        if (unit._cavLastX !== undefined) {
+          const cd = Math.hypot(unit.x - unit._cavLastX, unit.z - unit._cavLastZ);
+          if (cd > 1e-4 && cd < 1.5) unit.cavRun = (unit.cavRun || 0) + cd;
+        }
+        unit._cavLastX = unit.x;
+        unit._cavLastZ = unit.z;
+      } else {
+        unit._cavLastX = undefined;
+      }
       this._romanTryAttack(unit);
     }
   }
@@ -1700,31 +1716,89 @@ export class CombatSystem {
     return damage;
   }
 
+  // Update 14: target choice follows the group's battle order, preferred target and fire mode.
   _soldierThink(unit, type) {
     const cfg = this.soldierCfg;
+    const st = this.orders ? this.orders.stateOf(unit) : null;
+    const o = this.orders ? this.orders.settings.orders : null;
+    const active = Boolean(st && st.active);
+    const order = active ? st.order : null;
+    const ranged = type.range > 3;
     let target = unit.soldierTargetId !== null && unit.soldierTargetId !== undefined
       ? this._romanMap.get(unit.soldierTargetId) : null;
-    if (target && (target.dead || target.wounded)) target = null;
+    if (target && (target.dead || target.wounded || target.routing)) target = null;
     if (!target && unit.soldierTargetId !== null && unit.soldierTargetId !== undefined) {
       unit.soldierTargetId = null;
       unit.soldierChaseKey = null;
       unit.soldierGoal = null;
     }
-
-    // A player move order keeps them walking; they fight once they arrive.
-    if (!target && (unit.goal || unit.path)) {
+    // Preferred target from an Attack, Charge or Surround order.
+    if (active) {
+      let prefId = null;
+      if (order === 'charge' || order === 'cavalryCharge') prefId = st.charge ? st.charge.targetId : null;
+      else if (order === 'surround') prefId = st.surround ? st.surround.targetId : null;
+      else prefId = st.engageTargetId;
+      if (prefId !== null && prefId !== undefined) {
+        const pref = this._romanMap.get(prefId);
+        if (pref && !pref.dead && !pref.wounded && !pref.routing) target = pref;
+      }
+    }
+    // Surround: everyone runs to their own place on the ring first and only fights once they stand there,
+    // so troops do not pile up on the side they came from.
+    if (active && order === 'surround' && st.surround) {
+      const toSlot = Math.hypot(unit.x - unit.formX, unit.z - unit.formZ);
+      if (toSlot > ((o && o.surround && o.surround.slotRadius) ?? 0.4)) {
+        if (unit.soldierChaseKey || unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+        unit.soldierTargetId = null;
+        unit.soldierChaseKey = null;
+        unit.soldierGoal = null;
+        unit.chasing = false;
+        return;
+      }
+    }
+    // A cavalry charge first rides to its staging point in formation; nobody chases yet.
+    if (active && order === 'cavalryCharge' && st.charge && st.charge.stage === 'stage') {
+      if (unit.soldierChaseKey || unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+      unit.soldierTargetId = null;
       unit.soldierChaseKey = null;
       unit.soldierGoal = null;
+      unit.chasing = false;
+      return;
+    }
+    // Hold fire: ranged troops neither shoot nor chase while the order stands.
+    if (ranged && unit.fireMode === 'hold') {
+      if (unit.soldierChaseKey || unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+      unit.soldierTargetId = null;
+      unit.soldierChaseKey = null;
+      unit.soldierGoal = null;
+      unit.chasing = false;
       return;
     }
     if (!target) {
-      target = this._nearestSoldierTarget(unit, cfg.defendRadius);
+      if (!active) {
+        // Old behaviour: a move order keeps them walking; when standing they defend themselves.
+        if (unit.goal || unit.path) {
+          unit.soldierChaseKey = null;
+          unit.soldierGoal = null;
+          unit.chasing = false;
+          return;
+        }
+        target = this._nearestSoldierTarget(unit, cfg.defendRadius);
+      } else {
+        let radius = 0;
+        if (order === 'hold') radius = type.range + ((o && o.hold && o.hold.reachSlack) ?? 0.05);
+        else if (order === 'attackMove') radius = (st.moving || st.engaged) ? ((o && o.attackMove && o.attackMove.aggroRadius) ?? 9) : cfg.defendRadius;
+        else if (order === 'charge' || order === 'cavalryCharge') radius = (o && o.charge && o.charge.seekRadius) ?? 30;
+        else if (order === 'surround') radius = (o && o.surround && o.surround.retargetRadius) ?? 14;
+        if (radius > 0) target = this._nearestSoldierTarget(unit, radius);
+      }
       if (target) unit.soldierTargetId = target.id;
     }
     if (!target) {
-      if (unit.soldierChaseKey) this.unitSystem.stopUnit(unit);
+      if (unit.soldierChaseKey || unit.goal || unit.path) this.unitSystem.stopUnit(unit);
       unit.soldierChaseKey = null;
       unit.soldierGoal = null;
+      unit.chasing = false;
       return;
     }
     unit.soldierTargetId = target.id;
@@ -1733,11 +1807,24 @@ export class CombatSystem {
       if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
       unit.soldierChaseKey = null;
       unit.soldierGoal = null;
+      unit.chasing = false;
+      return;
+    }
+    // These orders never leave their place to chase: the formation or the surround ring moves them.
+    if (active && (order === 'hold' || order === 'move' || order === 'retreat' || order === 'surround')) {
+      if (unit.soldierChaseKey || unit.goal || unit.path) this.unitSystem.stopUnit(unit);
+      unit.soldierChaseKey = null;
+      unit.soldierGoal = null;
+      unit.chasing = false;
+      if (order === 'hold' || order === 'move' || order === 'retreat') unit.soldierTargetId = null;
       return;
     }
     const goalKey = `${target.id}:${Math.floor(target.x * 2)}:${Math.floor(target.z * 2)}`;
     if (unit.soldierChaseKey === goalKey && unit.goal && unit.soldierGoal &&
-      Math.hypot(unit.soldierGoal.x - target.x, unit.soldierGoal.z - target.z) <= 1) return;
+      Math.hypot(unit.soldierGoal.x - target.x, unit.soldierGoal.z - target.z) <= 1) {
+      unit.chasing = true;
+      return;
+    }
 
     let gx = target.x;
     let gz = target.z;
@@ -1751,15 +1838,18 @@ export class CombatSystem {
       if (!this.nav.isWalkableWorld(gx, gz, 'town')) {
         unit.soldierChaseKey = null;
         unit.soldierGoal = null;
+        unit.chasing = false;
         return;
       }
     }
     if (this.unitSystem.moveToPoint(unit, gx, gz, this.nav)) {
       unit.soldierChaseKey = goalKey;
       unit.soldierGoal = { x: target.x, z: target.z };
+      unit.chasing = true;
     } else {
       unit.soldierChaseKey = null;
       unit.soldierGoal = null;
+      unit.chasing = false;
     }
   }
 
@@ -1773,6 +1863,13 @@ export class CombatSystem {
       // A broken group drops its orders and runs home to the King or a warning horn post.
       if (courage && courage.isBroken(unit)) {
         if (unit.attackTimer > 0) unit.attackTimer = Math.max(0, unit.attackTimer - dt);
+        // Broken troops ignore orders: no formation, no bracing, no chase.
+        unit.order = 'broken';
+        unit.formActive = false;
+        unit.formFacing = null;
+        unit.formHold = false;
+        unit.chasing = false;
+        unit.braced = false;
         courage.updateBrokenTown(unit, now, dt);
         continue;
       }
@@ -1794,12 +1891,25 @@ export class CombatSystem {
         unit.soldierChaseKey = null;
         unit.soldierGoal = null;
       }
-      if (!target) continue;
+      // Update 14: ranged troops told to hold fire never shoot, even at a target in reach.
+      if (target && type.range > 3 && unit.fireMode === 'hold') {
+        target = null;
+        unit.soldierTargetId = null;
+      }
+      if (!target) {
+        unit.formHold = false;
+        continue;
+      }
       const d = Math.hypot(target.x - unit.x, target.z - unit.z);
-      if (d > type.range) continue;
+      if (d > type.range) {
+        unit.formHold = false;
+        continue;
+      }
       if (unit.goal || unit.path) this.unitSystem.stopUnit(unit);
       unit.soldierChaseKey = null;
       unit.soldierGoal = null;
+      unit.chasing = false;
+      unit.formHold = true;
       unit.facing = Math.atan2(target.x - unit.x, target.z - unit.z);
       if (unit.attackTimer > 0) continue;
       unit.attackTimer = type.attackInterval * (0.85 + Math.random() * 0.3) * (courage ? courage.intervalMult(unit) : 1);
@@ -1810,6 +1920,10 @@ export class CombatSystem {
         const lb = cfg.lineBreak || {};
         damage *= lb.damageMult || 1;
         courage?.shockRoman?.(target, lb.courageDamage || 0);
+      }
+      // Update 14: a charge that built up enough run-up hits harder once.
+      if (this.orders && (unit.order === 'charge' || unit.order === 'cavalryCharge')) {
+        damage *= this.orders.impactDamageMult(unit, target);
       }
       unit.xp = (unit.xp || 0) + cfg.xpPerAttack;
       this.damageUnit(target, damage, unit);

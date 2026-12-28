@@ -249,6 +249,39 @@
               <p id="scout-status" class="scout-status" aria-live="polite">Scout idle.</p>
             </div>
             <div id="soldier-controls" class="soldier-controls" hidden>
+              <div class="order-row order-row-orders" role="group" aria-label="Battle orders">
+                <span class="order-row-label">Orders</span>
+                <button type="button" class="follow-btn order-btn" data-order="move" title="Move: march in formation to a spot. Left-click the map, drag to set which way they face">Move</button>
+                <button type="button" class="follow-btn order-btn" data-order="attackMove" title="Attack-move: march in formation and fight Romans on the way. Left-click the map, drag to face">Attack-move</button>
+                <button type="button" class="follow-btn order-btn" data-order="hold" title="Hold ground (H): stay in place and only fight Romans in reach">Hold</button>
+                <button type="button" class="follow-btn order-btn" data-order="charge" title="Charge (Z): run at the nearest Roman or pick a target. A run-up hits harder">Charge</button>
+                <button type="button" class="follow-btn order-btn" data-order="retreat" title="Retreat (X): fall back to the King or the nearest horn">Retreat</button>
+                <button type="button" class="follow-btn order-btn" data-order="surround" title="Surround: spread around a Roman and strike its sides and back">Surround</button>
+              </div>
+              <div class="order-row order-row-ranged" role="group" aria-label="Ranged orders" hidden>
+                <span class="order-row-label">Ranged</span>
+                <button type="button" class="follow-btn order-btn" data-fire="atWill" title="Fire at will: ranged troops shoot Romans in reach">Fire at will</button>
+                <button type="button" class="follow-btn order-btn" data-fire="hold" title="Hold fire: ranged troops do not shoot or chase until told otherwise">Hold fire</button>
+              </div>
+              <div class="order-row order-row-cavalry" role="group" aria-label="Cavalry orders" hidden>
+                <span class="order-row-label">Cavalry</span>
+                <button type="button" class="follow-btn order-btn" data-order="cavalryCharge" title="Cavalry charge: ride back for a run-up, then charge the target hard. Stakes, spikes and braced shield walls stop it">Cavalry charge</button>
+              </div>
+              <div class="order-row order-row-formation" role="group" aria-label="Formations">
+                <span class="order-row-label">Formation</span>
+                <button type="button" class="follow-btn order-btn" data-formation="line" title="Line: a wide, shallow line">Line</button>
+                <button type="button" class="follow-btn order-btn" data-formation="column" title="Column: a narrow marching column">Column</button>
+                <button type="button" class="follow-btn order-btn" data-formation="wedge" title="Wedge: a pointed wedge to break the centre">Wedge</button>
+                <button type="button" class="follow-btn order-btn" data-formation="square" title="Square: a balanced block">Square</button>
+                <button type="button" class="follow-btn order-btn" data-formation="loose" title="Loose: spread out with gaps; moves a little faster">Loose</button>
+                <button type="button" class="follow-btn order-btn" data-formation="shieldWall" title="Shield wall: a tight wall with locked shields. Braced troops stop cavalry charges">Shield wall</button>
+                <button type="button" class="follow-btn order-btn order-mini" data-width="-1" title="Narrow: fewer files, deeper formation">Narrow</button>
+                <button type="button" class="follow-btn order-btn order-mini" data-width="1" title="Widen: more files, broader formation">Widen</button>
+                <button type="button" class="follow-btn order-btn order-custom-open" data-order-action="custom-editor" title="Open the custom formation editor (N). The game pauses while it is open">Custom…</button>
+                <button type="button" class="follow-btn order-btn" data-order-action="place" title="Place the current formation: left-click the map, drag to set which way it faces">Place</button>
+              </div>
+              <div class="order-row order-row-saved" role="group" aria-label="Saved custom formations" hidden></div>
+              <p id="order-status" class="order-status" aria-live="polite"></p>
               <div class="soldier-raid-row" role="group" aria-label="Raid Roman camps">
                 <button type="button" class="follow-btn soldier-raid-btn" data-action="raid" data-mode="attack" title="Attack the nearest Roman camp: fight its guards and destroy it">Attack camp</button>
                 <button type="button" class="follow-btn soldier-raid-btn" data-action="raid" data-mode="steal" title="Steal supplies from the nearest Roman camp for the town stores">Steal supplies</button>
@@ -1185,6 +1218,15 @@
               </dl>
             </section>
             <section>
+              <h3>Formations and battle orders</h3>
+              <dl>
+                <div><dt>Orders</dt><dd>Move, attack-move, hold (<kbd>H</kbd>), charge (<kbd>Z</kbd>), retreat (<kbd>X</kbd>) and surround.</dd></div>
+                <div><dt>Formations</dt><dd>Line, column, wedge, square, loose, shield wall, Narrow and Widen. Place: left-click the map, drag to face, <kbd>Esc</kbd> cancels.</dd></div>
+                <div><dt><kbd>N</kbd></dt><dd>Custom formation editor. Drag soldiers, name, save and reuse it. The game pauses.</dd></div>
+                <div><dt>Ranged / Cavalry</dt><dd>Fire at will or hold fire. Cavalry charge needs a run-up; stakes, spikes and braced shield walls stop it. Broken groups ignore orders.</dd></div>
+              </dl>
+            </section>
+            <section>
               <h3>Groups and building</h3>
               <dl>
                 <div><dt><kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>9</kbd></dt><dd>Save the selected group.</dd></div>
@@ -1236,6 +1278,35 @@
           <div id="research-upgrade" class="research-upgrade"></div>
           <div id="research-table" class="research-table"></div>
           <p class="research-note">One research runs at a time. Upgrading the hall needs resources plus 2 research items of the current tier. Every building except the town hall has 3 upgrade levels; the town hall upgrades by tier up to tier 7. Test buttons “Tier 4” to “Tier 7” jump ahead and give resources; “Siege attack” starts an attack with engineers and artillery.</p>
+        </div>
+      </div>
+
+      <div id="formation-editor" class="main-menu formation-editor" role="dialog" aria-modal="true" aria-labelledby="formation-editor-title" hidden>
+        <div class="menu-card panel formation-editor-card">
+          <div class="menu-head">
+            <span class="kicker">Custom formation</span>
+            <h2 id="formation-editor-title">Formation editor</h2>
+            <p class="menu-sub">Drag each soldier to the spot you want. The top of the board is the front. The game is paused while this is open.</p>
+          </div>
+          <p id="formation-editor-count" class="formation-editor-count"></p>
+          <div class="formation-editor-body">
+            <div class="formation-editor-board-wrap">
+              <canvas id="formation-editor-canvas" width="560" height="420" aria-label="Top-down formation board"></canvas>
+            </div>
+            <div class="formation-editor-side">
+              <label class="formation-editor-name-label" for="formation-editor-name">Name</label>
+              <input id="formation-editor-name" class="formation-editor-name" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="e.g. Boar's tusk">
+              <div class="formation-editor-actions">
+                <button type="button" id="formation-editor-save" class="menu-btn menu-primary">Save</button>
+                <button type="button" id="formation-editor-apply" class="menu-btn">Apply to selection</button>
+                <button type="button" id="formation-editor-reset" class="menu-btn">Reset board</button>
+              </div>
+              <h3 class="formation-editor-subtitle">Saved formations</h3>
+              <div id="formation-editor-saved" class="formation-editor-saved" role="list"></div>
+              <p id="formation-editor-message" class="menu-message formation-editor-message" role="status" aria-live="polite" hidden></p>
+              <button type="button" id="formation-editor-close" class="menu-btn formation-editor-close">Close (Esc)</button>
+            </div>
+          </div>
         </div>
       </div>
 

@@ -16,6 +16,7 @@ import { ShortageSystem } from './shortages.js';
 import { MoraleSystem } from './morale.js';
 import { LandSystem } from './land.js';
 import { RecordsSystem } from './records.js';
+import { FormationSystem } from './formations.js';
 import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
 import { DayNight } from './dayNight.js';
@@ -130,6 +131,7 @@ function startGame() {
   let morale;
   let land;
   let records;
+  let formations;
   let intelTestOn = false;
   let showCampsOn = false;
   const fog = new FogOfWar(scene, terrain, nav, SETTINGS);
@@ -471,6 +473,47 @@ function startGame() {
     onTogglePause: () => setPaused(!timePaused),
     onSetSpeed: (speed) => setGameSpeed(speed),
     onOpenMenu: () => handleOpenMenu(),
+    // Update 14: battle orders, formations and the custom formation editor.
+    onOrder: (order) => handleOrderButton(order),
+    onFireMode: (mode) => {
+      formations?.setFireModeSelected(mode);
+      syncSelection();
+    },
+    onFormation: (id) => {
+      formations?.setFormationSelected(id);
+      syncSelection();
+    },
+    onFormationAdjust: (dir) => {
+      formations?.adjustWidthSelected(dir);
+      syncSelection();
+    },
+    onPlaceFormation: () => {
+      formations?.placeSelected();
+      syncSelection();
+    },
+    onUseCustomFormation: (id) => {
+      formations?.useCustomSelected(id);
+      syncSelection();
+    },
+    onOpenFormationEditor: () => openFormationEditor(),
+    onCloseFormationEditor: () => closeFormationEditor(),
+    onFormationEditorDraft: (points, name) => formations?.editorDraft(points, name),
+    onFormationEditorName: (name) => formations?.editorName(name),
+    onFormationEditorSave: (name) => editorSave(name),
+    onFormationEditorApply: (name) => editorApply(name),
+    onFormationEditorReset: () => {
+      const data = formations?.editorReset();
+      if (data) ui.renderFormationEditor(data);
+    },
+    onFormationEditorLoad: (id) => {
+      const data = formations?.editorLoad(id);
+      if (data) ui.renderFormationEditor(data);
+    },
+    onFormationEditorDelete: (id) => {
+      const data = formations?.editorDelete(id);
+      if (data) ui.renderFormationEditor(data);
+      syncSelection();
+    },
     // Update 13: minimap, alerts and the compass.
     onMinimapMove: (x, z) => cameraRig.focusOn(x, z),
     onAlertJump: (x, z) => jumpToAlert(x, z),
@@ -538,6 +581,22 @@ function startGame() {
   records.attach({ town, unitSystem, combat, camps, weather, morale });
   records.resetNewGame();
   ui.records = records;
+
+  // Update 14: formations and battle orders. Groups keep their order and formation in this system.
+  formations = new FormationSystem({
+    settings: SETTINGS, scene, terrain, nav, unitSystem, combat, morale, ui,
+    callbacks: {
+      town,
+      getSelectedSoldiers: () => selectedSoldierUnits(),
+      pickGroundAt: (x, y) => pickGroundAt(x, y),
+      pickEnemyAt: (x, y) => pickEnemyAt(x, y),
+      notify: (message, tone) => ui.notify(message, tone),
+      onSelectionChanged: () => syncSelection(),
+      onPlacingChange: () => updateCursor(),
+    },
+  });
+  combat.orders = formations;
+  morale.orders = formations;
 
   const input = new Input(canvas, SETTINGS, {
     onKeyDown: handleKeyDown,
@@ -777,6 +836,8 @@ function startGame() {
       nearby: king ? town.nearbyCandidates(king).length : 0,
       scout: scouting.getScoutInfo(selected),
       soldier: town.getSoldierSelectionInfo(selectedSoldiers),
+      // Update 14: the group's current order and formation for the bottom bar.
+      orders: formations && selectedSoldiers.length > 0 ? formations.describeSelection(selectedSoldiers) : null,
       person: single ? {
         id: single.id,
         name: single.name || '',
@@ -935,7 +996,8 @@ function startGame() {
 
   function updateCursor() {
     const dragging = Boolean(state.drag && state.drag.dragging);
-    canvas.style.cursor = state.buildMode || state.landTool || dragging ? 'crosshair' : 'default';
+    const placing = Boolean(formations && formations.isPlacing());
+    canvas.style.cursor = state.buildMode || state.landTool || dragging || placing ? 'crosshair' : 'default';
   }
 
   // Update 10: the tree marking tool. Click a tree to mark it for felling, click it again to clear.
@@ -1201,18 +1263,14 @@ function startGame() {
       const enemy = pickEnemyAt(clientX, clientY);
       if (enemy) {
         town.cancelReturning(soldierUnits);
-        morale.courage.formTownGroup(soldierUnits);
-        for (const unit of soldierUnits) {
-          unit.soldierTargetId = enemy.id;
-          unit.soldierChaseKey = null;
-          unit.soldierGoal = null;
-          unit.thinkTimer = 0;
-          unitSystem.stopUnit(unit);
+        // Update 14: soldiers attack in formation. Broken groups ignore the order.
+        const res = formations.orderUnits(soldierUnits, 'attack', { targetId: enemy.id });
+        if (res.ok) {
+          ui.notify(
+            `${soldierUnits.length} ${soldierUnits.length === 1 ? 'soldier attacks' : 'soldiers attack'} the Roman.`,
+            'info',
+          );
         }
-        ui.notify(
-          `${soldierUnits.length} ${soldierUnits.length === 1 ? 'soldier attacks' : 'soldiers attack'} the Roman.`,
-          'info',
-        );
         syncSelection();
         return;
       }
@@ -1264,17 +1322,85 @@ function startGame() {
       unit.thinkTimer = 0;
     }
 
+    // Update 14: soldiers march in formation; right-clicking the ground is an attack-move.
     const marshalSoldiers = others.filter((unit) => unit.soldierType);
-    if (marshalSoldiers.length > 0) morale.courage.formTownGroup(marshalSoldiers);
+    const otherUnits = others.filter((unit) => !unit.soldierType);
+    if (marshalSoldiers.length > 0) {
+      const res = formations.orderUnits(marshalSoldiers, 'attackMove', { x: target.x, z: target.z, faceMode: 'fixed' });
+      if (!res.ok && otherUnits.length === 0) {
+        ui.notify(res.message || 'No way to reach that spot.', 'error');
+        return;
+      }
+    }
     const kingSelected = others.some((unit) => unit.isKing);
-    const result = unitSystem.commandMove(others, target, nav);
-    if (!result.ok) {
-      ui.notify(result.reason || 'No way to reach that spot.', 'error');
-      return;
+    if (otherUnits.length > 0) {
+      const result = unitSystem.commandMove(otherUnits, target, nav);
+      if (!result.ok) {
+        if (marshalSoldiers.length === 0) {
+          ui.notify(result.reason || 'No way to reach that spot.', 'error');
+          return;
+        }
+      }
     }
     if (scouts.length > 0) scouting.orderLook(scouts, target.x, target.z);
     // Followers move with the King, before or after the hall is built.
     if (kingSelected) town.orderFollowers(target);
+    syncSelection();
+  }
+
+  // ---------- Update 14: battle orders, formations and the editor ----------
+
+  function handleOrderButton(order) {
+    if (state.gameOver || !formations) return;
+    if (order === 'move' || order === 'attackMove') {
+      formations.beginMovePlacement(order);
+    } else {
+      formations.orderSelected(order);
+    }
+    syncSelection();
+  }
+
+  function refreshFormationEditor(message = undefined) {
+    if (!formations) return;
+    ui.renderFormationEditor(formations.editorData(message));
+  }
+
+  function openFormationEditor() {
+    if (state.gameOver || !formations) return;
+    if (ui.isBuildMenuOpen()) ui.closeBuildMenu();
+    if (state.buildMode) cancelBuildMode();
+    if (formations.isPlacing()) formations.cancelPlace();
+    if (state.drag) cancelDrag();
+    ui.closeTopDetail();
+    formations.openEditor();
+    refreshFormationEditor();
+    updateCursor();
+  }
+
+  function closeFormationEditor() {
+    if (!formations || !formations.isEditorOpen()) return;
+    formations.closeEditor();
+    refreshFormationEditor();
+    updateCursor();
+    syncSelection();
+  }
+
+  function editorSave(name) {
+    if (!formations || !formations.isEditorOpen()) return;
+    const res = formations.editorSave(name);
+    refreshFormationEditor(res.ok ? res.message : res.message);
+    syncSelection();
+  }
+
+  function editorApply(name) {
+    if (!formations || !formations.isEditorOpen()) return;
+    const res = formations.editorApply(name);
+    if (!res.ok) {
+      refreshFormationEditor(res.message);
+      return;
+    }
+    // Close the editor so the player sees the squad form up in the custom layout.
+    closeFormationEditor();
   }
 
   // ---------- Followers ----------
@@ -1472,10 +1598,22 @@ function startGame() {
       if (event.code === SETTINGS.controls.cancelKey) ui.closeResearch();
       return;
     }
-    if (state.gameOver) return;
     const controls = SETTINGS.controls;
+    // Update 14: while the custom formation editor is open the game waits; only Esc or N closes it.
+    if (formations && formations.isEditorOpen()) {
+      if (event.code === controls.cancelKey || event.code === controls.formationEditorKey) {
+        event.preventDefault();
+        closeFormationEditor();
+      }
+      return;
+    }
+    if (state.gameOver) return;
     if (event.code === controls.cancelKey) {
       // Esc backs out one step at a time.
+      if (formations && formations.isPlacing()) {
+        formations.cancelPlace();
+        return;
+      }
       if (ui.isTopDetailOpen()) {
         ui.closeTopDetail();
         return;
@@ -1575,10 +1713,34 @@ function startGame() {
       refreshPreview();
       return;
     }
+    // Update 14: the custom formation editor (N) and the order keys H, Z and X.
+    if (event.code === controls.formationEditorKey && !event.shiftKey) {
+      event.preventDefault();
+      openFormationEditor();
+      return;
+    }
+    if (event.code === controls.holdKey || event.code === controls.chargeKey || event.code === controls.retreatKey) {
+      if (ui.isBuildMenuOpen()) return;
+      const order = event.code === controls.holdKey ? 'hold' : event.code === controls.chargeKey ? 'charge' : 'retreat';
+      formations?.orderSelected(order);
+      syncSelection();
+    }
   }
 
   function handlePointerDown(event) {
     if (state.gameOver) return;
+    if (formations && formations.isEditorOpen()) return;
+    // Update 14: placing a formation or a move order uses left-click and drag only.
+    if (formations && formations.isPlacing()) {
+      if (event.button === 0) {
+        if (state.drag) cancelDrag();
+        formations.pointerDown(event.clientX, event.clientY);
+      } else if (event.button === 2) {
+        formations.cancelPlace();
+        updateCursor();
+      }
+      return;
+    }
     const active = document.activeElement;
     if (active && active !== document.body && typeof active.blur === 'function') {
       active.blur();
@@ -1617,6 +1779,12 @@ function startGame() {
   }
 
   function handlePointerMove(event) {
+    if (formations && formations.isPlacing()) {
+      if (event.target === canvas || (event.buttons & 1) !== 0) {
+        formations.pointerMove(event.clientX, event.clientY);
+      }
+      return;
+    }
     if (state.buildMode) return;
     const drag = state.drag;
     if (!drag || drag.cancelled || event.pointerId !== drag.pointerId) return;
@@ -1636,6 +1804,12 @@ function startGame() {
 
   function handlePointerUp(event) {
     if (event.button !== 0) return;
+    if (formations && formations.isPlacing()) {
+      formations.pointerUp(event.clientX, event.clientY);
+      updateCursor();
+      syncSelection();
+      return;
+    }
     const drag = state.drag;
     if (!drag || drag.cancelled) return;
     if (event.pointerId !== undefined && event.pointerId !== drag.pointerId) return;
@@ -1667,6 +1841,7 @@ function startGame() {
   }
 
   function handlePointerCancel() {
+    if (formations && formations.isPlacing()) formations.cancelPlace();
     cancelDrag();
   }
 
@@ -1743,7 +1918,7 @@ function startGame() {
       trailingSaveAt = null;
       return { ok: false, reason: 'no game' };
     }
-    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records });
+    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups });
     const summary = buildSummary(SETTINGS, snapshot);
     const record = makeRecord(SETTINGS, activeSlot, summary, snapshot);
     const result = writeSlot(SETTINGS, activeSlot, record);
@@ -1855,8 +2030,8 @@ function startGame() {
     ui.closeTopDetail();
     ui.clearAlerts();
     buildingAlertAt.clear();
-    savedGroups.clear();
     lastMinimapAt = -Infinity;
+    ui.renderFormationEditor(null);
     resetCameraView();
     toggleIntelTest(false);
     toggleCampsTest(false);
@@ -1883,11 +2058,14 @@ function startGame() {
   }
 
   function applyLoadedRecord(record, slotId) {
-    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records });
+    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups });
     finishStart(slotId);
   }
 
   function startFreshGame(slotId) {
+    // A new game starts with no saved groups, custom formations or orders.
+    savedGroups.clear();
+    formations.resetAll();
     finishStart(slotId);
     saveNow('newGame');
   }
@@ -1965,6 +2143,7 @@ function startGame() {
     ui.closeHelp();
     ui.closeBuildMenu();
     ui.closeTopDetail();
+    if (formations && formations.isEditorOpen()) closeFormationEditor();
     menuOpen = true;
     cancelDrag();
     if (state.buildMode) cancelBuildMode();
@@ -2163,15 +2342,19 @@ function startGame() {
       fpsTime = 0;
     }
 
-    // The camera always uses real time, so you can look around while paused.
-    if (!menuOpen) cameraRig.update(dt, input.getPanVector(), input.getRotateVector());
+    // The camera always uses real time, so you can look around while paused (not while the editor is open).
+    const editorOpen = Boolean(formations && formations.isEditorOpen());
+    if (!menuOpen && !editorOpen) cameraRig.update(dt, input.getPanVector(), input.getRotateVector());
     ui.updateCompass(cameraRig.yawDeg);
     if (!menuOpen && !state.gameOver) {
-      const gameDt = timePaused ? 0 : dt * gameSpeed;
+      // Update 14: the game pauses while the custom formation editor is open.
+      const gameDt = timePaused || editorOpen ? 0 : dt * gameSpeed;
       if (gameDt > 0) {
         town.update(gameDt);
         weather.update(gameDt);
         land.update(gameDt);
+        // Orders and formation slots are worked out before combat and movement read them.
+        formations.update(gameDt, town.time);
         combat.update(gameDt);
         scouting.update(gameDt, dayNight.phaseLabel(town.time));
         if (wasDirectControl && !town.directControl) {
@@ -2191,13 +2374,14 @@ function startGame() {
 
     dayNightInfo = dayNight.apply(lights, town.time);
     fog.sightMult = weather.sightMult();
-    if (!menuOpen && !state.gameOver && !timePaused) {
+    const runningNow = !menuOpen && !state.gameOver && !timePaused && !editorOpen;
+    if (runningNow) {
       fog.update(dt * gameSpeed, town.time, dayNightInfo.phase, town, unitSystem);
     } else {
       fog.update(0, town.time, dayNightInfo.phase, town, unitSystem);
     }
     // Simple weather looks: sky, ground, trees, rain, snow, flood water, flames and tracks.
-    weather.applyVisuals(!menuOpen && !state.gameOver && !timePaused ? dt * gameSpeed : 0, {
+    weather.applyVisuals(runningNow ? dt * gameSpeed : 0, {
       lights, camera: cameraRig,
     });
     syncCampVisibility();
@@ -2236,6 +2420,10 @@ function startGame() {
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
       fog, scouting, toggleIntelTest, camps, toggleCampsTest, weather, shortages, morale, courage: morale.courage,
       land, records, toggleLandTool, attemptTreeMark,
+      // Update 14 test helpers.
+      formations, savedGroups,
+      orderSelected: (order, opts) => formations.orderSelected(order, opts),
+      describeOrders: () => formations.describeSelection(selectedSoldierUnits()),
       jumpTier: (tier) => town.testJumpTier(tier),
       upgradeBuilding: (building) => town.upgradeBuilding(building),
       sendHorsesHome: (units) => town.sendHorseHome(units),
@@ -2314,7 +2502,7 @@ function startGame() {
       advanceCampStage: () => camps.advanceAllStage(),
       provokeEarlyAttack: (reason) => combat.provokeEarlyAttack(reason),
       pickCampAt,
-      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records }),
+      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups }),
     };
   }
 }

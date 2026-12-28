@@ -3,7 +3,7 @@
 const INTERACTIVE_SELECTOR = [
   'button', 'input', 'select', 'textarea', 'a',
   '.bottom-bar', '.minimap-cluster', '.build-menu', '.top-detail', '.test-panel',
-  '.alert-area', '.help-screen', '.main-menu', '.research-screen', '.records-screen', '.game-over',
+  '.alert-area', '.help-screen', '.main-menu', '.formation-editor', '.research-screen', '.records-screen', '.game-over',
 ].join(',');
 
 export class Input {

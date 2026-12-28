@@ -547,6 +547,30 @@ export class UnitSystem {
       soldierTargetId: null,
       soldierChaseKey: null,
       soldierGoal: null,
+      // Update 14: formations and battle orders.
+      order: 'attackMove',
+      fireMode: 'atWill',
+      formationId: null,
+      formActive: false,
+      formX: 0,
+      formZ: 0,
+      formFacing: null,
+      formHold: false,
+      chasing: false,
+      braced: false,
+      orderSpeedMult: 1,
+      formationSpeedMult: 1,
+      chargeRun: 0,
+      chargeImpact: false,
+      formPath: null,
+      formPathIndex: 0,
+      formPathAge: 0,
+      formStall: 0,
+      formStallTimer: 0,
+      formLastX: 0,
+      formLastZ: 0,
+      cavRun: 0,
+      cavStaggerUntil: 0,
       hasLadder: false,
       climbUid: 0,
       climbRemaining: -1,
@@ -1372,7 +1396,7 @@ export class UnitSystem {
         ? (this.settings.combat.injuries?.types || []).find((t) => t.id === unit.injury)
         : null;
       const injuryMult = injuryCfg && injuryCfg.speedMult ? injuryCfg.speedMult : 1;
-      const speed = unit.speed * (this.speedMult ? this.speedMult(unit) : 1) * injuryMult;
+      const speed = unit.speed * (this.speedMult ? this.speedMult(unit) : 1) * injuryMult * (unit.orderSpeedMult || 1) * (unit.formationSpeedMult || 1);
 
       if (unit.isRoman) {
         if (unit.searchPath && unit.searchPathIndex < unit.searchPath.length) {
@@ -1390,6 +1414,36 @@ export class UnitSystem {
         } else if (unit.flowDir) {
           pathDx = unit.flowDir.x * speed * dt;
           pathDz = unit.flowDir.z * speed * dt;
+        }
+      } else if (unit.formActive && !unit.chasing && (!unit.formHold || unit.order === 'surround')) {
+        // Update 14: a soldier in formation steers straight for his slot and slides around obstacles.
+        // Troops surrounding a Roman keep drifting to their ring slot while they strike.
+        const guard = unit.formPath && unit.formPathIndex < unit.formPath.length ? unit.formPath : null;
+        if (guard) {
+          const node = guard[unit.formPathIndex];
+          const gdx = node.x - unit.x;
+          const gdz = node.z - unit.z;
+          const gdist = Math.hypot(gdx, gdz);
+          if (gdist <= 0.42) {
+            unit.formPathIndex++;
+            if (unit.formPathIndex >= guard.length) {
+              unit.formPath = null;
+              unit.formPathIndex = 0;
+            }
+          } else {
+            const gstep = Math.min(speed * dt, gdist);
+            pathDx = (gdx / gdist) * gstep;
+            pathDz = (gdz / gdist) * gstep;
+          }
+        } else {
+          const fdx = unit.formX - unit.x;
+          const fdz = unit.formZ - unit.z;
+          const fdist = Math.hypot(fdx, fdz);
+          if (fdist > 0.12) {
+            const fstep = Math.min(speed * dt, fdist);
+            pathDx = (fdx / fdist) * fstep;
+            pathDz = (fdz / fdist) * fstep;
+          }
         }
       } else if (unit.path && unit.pathIndex < unit.path.length) {
         const waypoint = unit.path[unit.pathIndex];
@@ -1448,13 +1502,57 @@ export class UnitSystem {
       }
       const dx = unit.x - unit.prevX;
       const dz = unit.z - unit.prevZ;
-      if (Math.hypot(dx, dz) > 0.002) {
+      if (unit.formFacing !== null && unit.formFacing !== undefined && !unit.formHold && !unit.chasing) {
+        // Update 14: troops in formation face the way the formation faces.
+        let diff = ((unit.formFacing - unit.facing + Math.PI) % TWO_PI + TWO_PI) % TWO_PI - Math.PI;
+        unit.facing += diff * Math.min(1, u.turnSpeed * dt);
+      } else if (Math.hypot(dx, dz) > 0.002) {
         const targetFacing = Math.atan2(dx, dz);
         let diff = ((targetFacing - unit.facing + Math.PI) % TWO_PI + TWO_PI) % TWO_PI - Math.PI;
         unit.facing += diff * Math.min(1, u.turnSpeed * dt);
       }
 
-      const walking = (Boolean(unit.path) && unit.moving) || Boolean(unit.flowDir) ||
+      let formWalking = false;
+      if (unit.formActive && !unit.formHold && !unit.chasing && !unit.isRoman) {
+        formWalking = Boolean(unit.formPath && unit.formPathIndex < unit.formPath.length) ||
+          Math.hypot(unit.formX - unit.x, unit.formZ - unit.z) > 0.2;
+        // A soldier who cannot reach his slot (a tree, a wall, a ditch) finds a short way around.
+        unit.formStallTimer += dt;
+        if (unit.formStallTimer >= 0.5) {
+          const moved = Math.hypot(unit.x - unit.formLastX, unit.z - unit.formLastZ);
+          const far = Math.hypot(unit.formX - unit.x, unit.formZ - unit.z) > 0.9;
+          if (far && moved < 0.12) unit.formStall += unit.formStallTimer;
+          else unit.formStall = 0;
+          unit.formStallTimer = 0;
+          unit.formLastX = unit.x;
+          unit.formLastZ = unit.z;
+          if (unit.formStall >= 0.9 && this.nav && !unit.formPath) {
+            const p = this.nav.findPath({ x: unit.x, z: unit.z }, { x: unit.formX, z: unit.formZ });
+            if (p && p.length > 0) {
+              unit.formPath = p;
+              unit.formPathIndex = 0;
+              unit.formPathAge = 0;
+            }
+            unit.formStall = 0;
+          }
+        }
+        if (unit.formPath) {
+          unit.formPathAge += dt;
+          if (unit.formPathAge > 3) {
+            unit.formPath = null;
+            unit.formPathIndex = 0;
+          }
+        }
+      } else {
+        unit.formPath = null;
+        unit.formPathIndex = 0;
+        unit.formStall = 0;
+        unit.formStallTimer = 0;
+        unit.formLastX = unit.x;
+        unit.formLastZ = unit.z;
+      }
+
+      const walking = formWalking || (Boolean(unit.path) && unit.moving) || Boolean(unit.flowDir) ||
         Boolean(unit.searchPath && unit.searchPathIndex < unit.searchPath.length);
       if (walking) unit.bobPhase += dt * u.bobRate;
       const targetBob = walking ? Math.abs(Math.sin(unit.bobPhase)) * u.bobHeight : 0;

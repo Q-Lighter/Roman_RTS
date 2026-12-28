@@ -52,6 +52,33 @@ export class UI {
     this.soldierRetreatBtn = this.soldierControls ? this.soldierControls.querySelector('[data-action="retreat"]') : null;
     this.soldierHorsesBtn = this.soldierControls ? this.soldierControls.querySelector('[data-action="send-horses-home"]') : null;
     this.soldierKey = null;
+    // Update 14: battle orders, formations and the custom formation editor.
+    this.orderRows = {
+      ranged: this.soldierControls ? this.soldierControls.querySelector('.order-row-ranged') : null,
+      cavalry: this.soldierControls ? this.soldierControls.querySelector('.order-row-cavalry') : null,
+      saved: this.soldierControls ? this.soldierControls.querySelector('.order-row-saved') : null,
+    };
+    this.orderStatus = document.getElementById('order-status');
+    this.orderButtons = this.soldierControls ? Array.from(this.soldierControls.querySelectorAll('[data-order]')) : [];
+    this.fireButtons = this.soldierControls ? Array.from(this.soldierControls.querySelectorAll('[data-fire]')) : [];
+    this.formationButtons = this.soldierControls ? Array.from(this.soldierControls.querySelectorAll('[data-formation]')) : [];
+    this.widthButtons = this.soldierControls ? Array.from(this.soldierControls.querySelectorAll('[data-width]')) : [];
+    this.placeBtn = this.soldierControls ? this.soldierControls.querySelector('[data-order-action="place"]') : null;
+    this.savedRowKey = null;
+    this.orders = null;
+    this.editorEl = document.getElementById('formation-editor');
+    this.editorCanvas = document.getElementById('formation-editor-canvas');
+    this.editorCount = document.getElementById('formation-editor-count');
+    this.editorName = document.getElementById('formation-editor-name');
+    this.editorSaved = document.getElementById('formation-editor-saved');
+    this.editorMessage = document.getElementById('formation-editor-message');
+    this.editorSaveBtn = document.getElementById('formation-editor-save');
+    this.editorApplyBtn = document.getElementById('formation-editor-apply');
+    this.editorResetBtn = document.getElementById('formation-editor-reset');
+    this.editorCloseBtn = document.getElementById('formation-editor-close');
+    this.editor = null;
+    this.editorDrag = null;
+    this.editorSavedKey = null;
     // Update 12: names, records pages, Chronicles and the game over report.
     this.personControls = document.getElementById('person-controls');
     this.personNameInput = document.getElementById('person-name-input');
@@ -285,7 +312,46 @@ export class UI {
         else if (button.dataset.action === 'retreat') this.cb.onRetreatSoldiers?.();
         else if (button.dataset.action === 'send-horses-home') this.cb.onSendHorsesHome?.();
       });
+      // Update 14: order, fire mode, formation and editor buttons.
+      this.soldierControls.addEventListener('click', (event) => {
+        const button = event.target.closest('button');
+        if (!button || button.disabled) return;
+        if (button.dataset.order) {
+          button.blur();
+          this.cb.onOrder?.(button.dataset.order);
+          return;
+        }
+        if (button.dataset.fire) {
+          button.blur();
+          this.cb.onFireMode?.(button.dataset.fire);
+          return;
+        }
+        if (button.dataset.formation) {
+          button.blur();
+          this.cb.onFormation?.(button.dataset.formation);
+          return;
+        }
+        if (button.dataset.width) {
+          button.blur();
+          this.cb.onFormationAdjust?.(Number(button.dataset.width));
+          return;
+        }
+        if (button.dataset.customId) {
+          button.blur();
+          this.cb.onUseCustomFormation?.(button.dataset.customId);
+          return;
+        }
+        const act = button.dataset.orderAction;
+        if (act === 'custom-editor') {
+          button.blur();
+          this.cb.onOpenFormationEditor?.();
+        } else if (act === 'place') {
+          button.blur();
+          this.cb.onPlaceFormation?.();
+        }
+      });
     }
+    this._bindFormationEditor();
 
     // Update 12: rename the selected person and open their soldier stats page.
     if (this.personControls) {
@@ -553,6 +619,213 @@ export class UI {
       this.minimapCanvas.style.width = `${this.settings.ui.minimapSizePx}px`;
       this.minimapCanvas.style.height = `${this.settings.ui.minimapSizePx}px`;
     }
+  }
+
+  // ---------- Update 14: battle orders and the custom formation editor ----------
+
+  syncOrders(info) {
+    this.orders = info || null;
+    const on = this.soldierControls ? !this.soldierControls.hidden : false;
+    const show = on && info ? info : null;
+    if (this.orderRows.ranged) this.orderRows.ranged.hidden = !(show && show.hasRanged);
+    if (this.orderRows.cavalry) this.orderRows.cavalry.hidden = !(show && show.hasCavalry);
+    for (const b of this.orderButtons) {
+      const active = Boolean(show && !show.broken && show.order === b.dataset.order);
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      b.disabled = Boolean(show && show.broken);
+    }
+    for (const b of this.fireButtons) {
+      const active = Boolean(show && show.hasRanged && show.fireMode === b.dataset.fire);
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      b.disabled = Boolean(show && show.broken);
+    }
+    for (const b of this.formationButtons) {
+      const active = Boolean(show && show.formationId === b.dataset.formation);
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      b.disabled = Boolean(show && show.broken);
+    }
+    for (const b of this.widthButtons) {
+      const dir = Number(b.dataset.width);
+      b.disabled = Boolean(!show || show.broken || show.customFormation || (dir > 0 ? !show.canWiden : !show.canNarrow));
+    }
+    if (this.placeBtn) this.placeBtn.disabled = Boolean(!show || show.broken);
+    const savedRow = this.orderRows.saved;
+    if (savedRow) {
+      const list = show ? show.custom || [] : [];
+      const key = list.map((c) => `${c.id}:${c.name}`).join('|');
+      if (key !== this.savedRowKey) {
+        this.savedRowKey = key;
+        savedRow.innerHTML = '';
+        if (list.length > 0) {
+          const label = document.createElement('span');
+          label.className = 'order-row-label';
+          label.textContent = 'Saved';
+          savedRow.appendChild(label);
+          for (const c of list) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'follow-btn order-btn';
+            btn.dataset.customId = c.id;
+            btn.textContent = c.name;
+            btn.title = `Form up in your saved "${c.name}" formation (${c.count} positions)`;
+            savedRow.appendChild(btn);
+          }
+        }
+      }
+      savedRow.hidden = list.length === 0;
+      for (const btn of savedRow.querySelectorAll('[data-custom-id]')) btn.disabled = Boolean(!show || show.broken);
+    }
+    if (this.orderStatus) setText(this.orderStatus, show ? show.statusText : '');
+  }
+
+  _bindFormationEditor() {
+    if (!this.editorEl || !this.editorCanvas) return;
+    this.editorEl.addEventListener('click', (event) => {
+      if (event.target === this.editorEl) this.cb.onCloseFormationEditor?.();
+    });
+    this.editorCanvas.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || !this.editor || !this.editor.open) return;
+      const p = this._editorPoint(event);
+      const hit = this._editorTokenAt(p);
+      if (hit < 0) return;
+      event.preventDefault();
+      try { this.editorCanvas.setPointerCapture(event.pointerId); } catch { /* optional */ }
+      this.editorDrag = { index: hit, pointerId: event.pointerId };
+      this.editorCanvas.classList.add('is-dragging');
+      this._drawEditor(this.editor);
+    });
+    this.editorCanvas.addEventListener('pointermove', (event) => {
+      if (!this.editorDrag || !this.editor || !this.editor.open) return;
+      const p = this._editorPoint(event);
+      const pts = this.editor.points.map((q) => ({ x: q.x, z: q.z }));
+      const i = this.editorDrag.index;
+      if (!pts[i]) return;
+      pts[i] = this._clampEditorPoint(p, pts, i);
+      this.editor.points = pts;
+      this.cb.onFormationEditorDraft?.(pts, this.editorName ? this.editorName.value : undefined);
+      this._drawEditor(this.editor);
+    });
+    const endDrag = (event) => {
+      if (!this.editorDrag) return;
+      this.editorDrag = null;
+      this.editorCanvas.classList.remove('is-dragging');
+      try { this.editorCanvas.releasePointerCapture(event.pointerId); } catch { /* optional */ }
+      if (this.editor) this._drawEditor(this.editor);
+    };
+    this.editorCanvas.addEventListener('pointerup', endDrag);
+    this.editorCanvas.addEventListener('pointercancel', endDrag);
+    if (this.editorName) {
+      this.editorName.addEventListener('input', () => {
+        this.cb.onFormationEditorName?.(this.editorName.value);
+      });
+      this.editorName.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') return; // Let the window handler close the editor.
+        event.stopPropagation();
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          this.cb.onFormationEditorSave?.(this.editorName.value);
+        }
+      });
+    }
+    this.editorSaveBtn?.addEventListener('click', () => {
+      this.editorSaveBtn.blur();
+      this.cb.onFormationEditorSave?.(this.editorName ? this.editorName.value : '');
+    });
+    this.editorApplyBtn?.addEventListener('click', () => {
+      this.editorApplyBtn.blur();
+      this.cb.onFormationEditorApply?.(this.editorName ? this.editorName.value : '');
+    });
+    this.editorResetBtn?.addEventListener('click', () => {
+      this.editorResetBtn.blur();
+      this.cb.onFormationEditorReset?.();
+    });
+    this.editorCloseBtn?.addEventListener('click', () => {
+      this.editorCloseBtn.blur();
+      this.cb.onCloseFormationEditor?.();
+    });
+    if (this.editorSaved) {
+      this.editorSaved.addEventListener('click', (event) => {
+        const del = event.target.closest('[data-editor-delete]');
+        if (del) { del.blur(); this.cb.onFormationEditorDelete?.(del.dataset.editorDelete); return; }
+        const load = event.target.closest('[data-editor-load]');
+        if (load) { load.blur(); this.cb.onFormationEditorLoad?.(load.dataset.editorLoad); }
+      });
+    }
+  }
+
+  _editorPoint(event) {
+    const rect = this.editorCanvas.getBoundingClientRect();
+    const size = this.settings.formations.editor;
+    return {
+      x: ((event.clientX - rect.left) / Math.max(1, rect.width)) * size.widthPx,
+      y: ((event.clientY - rect.top) / Math.max(1, rect.height)) * size.heightPx,
+    };
+  }
+
+  _editorCoords() {
+    const size = this.settings.formations.editor;
+    const ext = this.settings.formations.custom.maxExtent;
+    return {
+      W: size.widthPx,
+      H: size.heightPx,
+      cx: size.widthPx / 2,
+      cy: size.heightPx / 2 + 8,
+      half: Math.min(size.widthPx, size.heightPx) / 2 - 30,
+      extent: ext,
+    };
+  }
+
+  _editorTokenAt(p) {
+    const ed = this.editor;
+    if (!ed) return -1;
+    const c = this._editorCoords();
+    let best = -1;
+    let bestD = this.settings.formations.editor.pickRadiusPx;
+    ed.points.forEach((q, i) => {
+      const x = c.cx + (q.x / c.extent) * c.half;
+      const y = c.cy - (q.z / c.extent) * c.half;
+      const d = Math.hypot(x - p.x, y - p.y);
+      if (d <= bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+
+  // Turns a pointer position on the board into formation space (x right, z forward), snapped to the grid.
+  _clampEditorPoint(p, pts, index) {
+    const c = this._editorCoords();
+    const custom = this.settings.formations.custom;
+    const step = custom.gridStep;
+    const lim = c.extent;
+    const snap = (v) => Math.max(-lim, Math.min(lim, Math.round(v / step) * step));
+    let x = snap(((p.x - c.cx) / c.half) * c.extent);
+    let z = snap(-((p.y - c.cy) / c.half) * c.extent);
+    const minD = custom.minTokenDistance;
+    for (let pass = 0; pass < 8; pass++) {
+      let moved = false;
+      for (let j = 0; j < pts.length; j++) {
+        if (j === index) continue;
+        const dx = x - pts[j].x;
+        const dz = z - pts[j].z;
+        const d = Math.hypot(dx, dz);
+        if (d >= minD - 1e-6) continue;
+        if (d < 1e-4) {
+          x = snap(x + step);
+        } else {
+          const push = minD - d;
+          x = snap(x + (dx / d) * push);
+          z = snap(z + (dz / d) * push);
+        }
+        moved = true;
+      }
+      if (!moved) break;
+    }
+    return { x, z };
   }
 
   // ---------- Town stores, people and day ----------
@@ -1560,7 +1833,7 @@ export class UI {
 
   // ---------- Selection card: units or a building ----------
 
-  syncSelection({ king = 0, people = 0, soldiers = 0, directControl = true, followers = 0, followerLabels = [], nearby = 0, scout = null, soldier = null, person = null } = {}) {
+  syncSelection({ king = 0, people = 0, soldiers = 0, directControl = true, followers = 0, followerLabels = [], nearby = 0, scout = null, soldier = null, person = null, orders = null } = {}) {
     this.panelMode = 'units';
     this.controlsKey = null;
     this._setBottomSelection(king + people + soldiers > 0);
@@ -1673,6 +1946,7 @@ export class UI {
         this.soldierKey = null;
       }
     }
+    this.syncOrders(soldiers > 0 ? orders : null);
 
     if (this.scoutControls) {
       this.scoutControls.hidden = scoutCount === 0;
@@ -2453,6 +2727,127 @@ export class UI {
   }
 
   // ---------- Notices and drag box ----------
+
+  // Shows or hides the custom formation editor and redraws it from the formation system's data.
+  renderFormationEditor(data) {
+    this.editor = data || null;
+    const open = Boolean(data && data.open);
+    if (this.editorEl) this.editorEl.hidden = !open;
+    if (!open) {
+      this.editorDrag = null;
+      if (this.editorCanvas) this.editorCanvas.classList.remove('is-dragging');
+      return;
+    }
+    if (this.editorName) {
+      this.editorName.maxLength = data.nameMaxLength || 24;
+      if (document.activeElement !== this.editorName) this.editorName.value = data.name || '';
+    }
+    if (this.editorCount) setText(this.editorCount, data.countText || '');
+    if (this.editorMessage) {
+      setText(this.editorMessage, data.message || '');
+      this.editorMessage.hidden = !data.message;
+      this.editorMessage.dataset.tone = 'info';
+    }
+    this._renderEditorSaved(data);
+    this._drawEditor(data);
+  }
+
+  _renderEditorSaved(data) {
+    const wrap = this.editorSaved;
+    if (!wrap) return;
+    const list = data.saved || [];
+    const key = list.map((c) => `${c.id}:${c.name}:${c.count}`).join('|') + `#${data.selectedId || ''}`;
+    if (key === this.editorSavedKey) return;
+    this.editorSavedKey = key;
+    wrap.innerHTML = '';
+    if (list.length === 0) {
+      const p = document.createElement('p');
+      p.className = 'formation-editor-saved-empty';
+      p.textContent = 'No saved formations yet. Drag the soldiers, name the shape and press Save.';
+      wrap.appendChild(p);
+      return;
+    }
+    for (const c of list) {
+      const item = document.createElement('div');
+      item.className = 'formation-editor-saved-item';
+      const load = document.createElement('button');
+      load.type = 'button';
+      load.className = 'menu-btn' + (data.selectedId === c.id ? ' menu-primary' : '');
+      load.dataset.editorLoad = c.id;
+      load.textContent = `${c.name} (${c.count})`;
+      load.title = `Load "${c.name}" onto the board`;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'menu-btn formation-editor-delete';
+      del.dataset.editorDelete = c.id;
+      del.textContent = 'Delete';
+      del.title = `Delete "${c.name}"`;
+      item.appendChild(load);
+      item.appendChild(del);
+      wrap.appendChild(item);
+    }
+  }
+
+  _drawEditor(data) {
+    const canvas = this.editorCanvas;
+    const ctx = canvas ? canvas.getContext('2d') : null;
+    if (!ctx || !data) return;
+    const ed = this.settings.formations.editor;
+    const custom = this.settings.formations.custom;
+    const c = this._editorCoords();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, c.W, c.H);
+    ctx.fillStyle = ed.boardColor;
+    ctx.fillRect(0, 0, c.W, c.H);
+    // Grid: light lines every grid step, stronger lines every whole unit.
+    ctx.lineWidth = 1;
+    for (let g = -c.extent; g <= c.extent + 1e-6; g += custom.gridStep) {
+      const major = Math.abs(g - Math.round(g)) < 1e-6;
+      const px = c.cx + (g / c.extent) * c.half;
+      const py = c.cy - (g / c.extent) * c.half;
+      ctx.strokeStyle = major ? ed.majorGridColor : ed.gridColor;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(px) + 0.5, c.cy - c.half);
+      ctx.lineTo(Math.round(px) + 0.5, c.cy + c.half);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(c.cx - c.half, Math.round(py) + 0.5);
+      ctx.lineTo(c.cx + c.half, Math.round(py) + 0.5);
+      ctx.stroke();
+    }
+    // Front marker: the top of the board is the way the formation faces.
+    ctx.fillStyle = 'rgba(127, 209, 255, 0.75)';
+    ctx.beginPath();
+    ctx.moveTo(c.cx, c.cy - c.half - 16);
+    ctx.lineTo(c.cx - 7, c.cy - c.half - 4);
+    ctx.lineTo(c.cx + 7, c.cy - c.half - 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = '700 10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('FRONT', c.cx, c.cy - c.half + 10);
+    // Soldier tokens.
+    const pts = data.points || [];
+    const r = ed.tokenRadiusPx;
+    for (let i = 0; i < pts.length; i++) {
+      const q = pts[i];
+      const x = c.cx + (q.x / c.extent) * c.half;
+      const y = c.cy - (q.z / c.extent) * c.half;
+      const drag = this.editorDrag && this.editorDrag.index === i;
+      ctx.beginPath();
+      ctx.arc(x, y, drag ? r + 2 : r, 0, Math.PI * 2);
+      ctx.fillStyle = drag ? ed.dragColor : ed.tokenColor;
+      ctx.fill();
+      ctx.lineWidth = drag ? 2.5 : 1.5;
+      ctx.strokeStyle = ed.tokenEdge;
+      ctx.stroke();
+      ctx.fillStyle = ed.tokenText;
+      ctx.font = '700 10px system-ui, sans-serif';
+      ctx.fillText(String(i + 1), x, y + 0.5);
+    }
+    ctx.textBaseline = 'alphabetic';
+  }
 
   notify(message, tone = 'error') {
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);

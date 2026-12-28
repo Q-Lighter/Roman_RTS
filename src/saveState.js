@@ -2,6 +2,7 @@ import { createPlacedBuilding, updateConstructionVisual } from './buildings.js';
 import { decodeExplored } from './fog.js';
 import { validateLandState } from './land.js';
 import { validateRecordsState } from './records.js';
+import { validateFormationsRaw, validateFormationsState } from './formations.js';
 
 // Capture, restore and validate a complete game snapshot.
 // Everything needed to carry on exactly is here: buildings and rotation, every person
@@ -44,7 +45,7 @@ export function summarizeSnapshot(snapshot, settings) {
   };
 }
 
-export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps, weather, shortages, morale, land, records }) {
+export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups }) {
   const liveUnitIds = new Set(unitSystem.units.map((unit) => unit.id));
   const liveBuildingIds = new Set(state.buildings.map((building) => building.uid));
   const units = unitSystem.units.map((unit) => ({
@@ -278,11 +279,13 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     land: land ? land.captureState() : null,
     // Update 12: weapons, drops, soldier records, memorial, milestones and stats.
     records: records ? records.captureState() : null,
+    // Update 14: battle orders, formations, custom formations and saved groups (optional in older saves).
+    formations: formations ? formations.captureState(savedGroups || null) : null,
     settingsDayLength: settings.town.dayLengthSeconds,
   };
 }
 
-export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages, morale, land, records }) {
+export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups = null }) {
   // Empty the current world.
   for (const unit of unitSystem.units.slice()) unitSystem.removeUnit(unit);
   unitSystem.personIndex = 0;
@@ -617,6 +620,11 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     if (snapshot.morale) morale.applyState(snapshot.morale);
     else morale.restoreLegacy();
     morale.afterLoad();
+  }
+  // Update 14: battle orders, formations, custom formations and saved groups. Older saves start with defaults.
+  if (formations) {
+    const clean = snapshot.formations ? validateFormationsState(snapshot.formations, settings) : null;
+    formations.applyState(clean, savedGroups);
   }
   // Update 10: land works, dams, water, carts and Roman roads. Land goes last because it
   // builds its water and work grids from the restored buildings and clears route history.
@@ -1313,5 +1321,10 @@ export function validateSnapshot(snapshot, settings) {
   // Update 12 records are optional so older saves still load.
   const recordsErr = validateRecordsState(snapshot.records, settings);
   if (recordsErr) return fail(recordsErr);
+  // Update 14 formations and orders are optional so older saves still load.
+  if (snapshot.formations !== undefined && snapshot.formations !== null) {
+    const formationsErr = validateFormationsRaw(snapshot.formations, settings);
+    if (formationsErr) return fail(formationsErr);
+  }
   return { ok: true, error: null };
 }
