@@ -42,6 +42,8 @@ export class CombatSystem {
     this.weather = null;
     // Update 9: morale (town spirit, group courage, leaders and elections), set by main.
     this.morale = null;
+    // Update 10: shaping the land - routes, carts to ambush and high ground.
+    this.land = null;
     // Update 7: early attacks, heavy-defeat rests and prepared next waves.
     this.earlyPending = false;
     this.restUntil = 0;
@@ -706,7 +708,7 @@ export class CombatSystem {
     if (cell < 0 || cell >= nav.cols * nav.cols) return [];
     const cx = cell % cols;
     const cz = (cell / cols) | 0;
-    const allowed = (index) => nav.romanWalkable[index] === 1 || nav.defenseGrid[index] === 1;
+    const allowed = (index) => nav.romanPassable(index);
     for (let ring = 0; ring <= rings; ring++) {
       const found = [];
       for (let dz = -ring; dz <= ring; dz++) {
@@ -727,13 +729,25 @@ export class CombatSystem {
   _kingSeeds(king) {
     const nav = this.nav;
     const cell = nav.cellAt(king.x, king.z);
-    const allowed = (index) => nav.romanWalkable[index] === 1 || nav.defenseGrid[index] === 1;
+    const allowed = (index) => nav.romanPassable(index);
     if (cell >= 0 && allowed(cell)) return [cell];
     return this._nearbyAllowedCells(cell, 6);
   }
 
-  _getFlow(target, now) {
+  _getFlow(target, now, unit = null) {
     let flow = null;
+    const flowKey = target.kind === 'king' ? 'king' : `b:${target.ref.uid}`;
+    const navV = this.nav.version || 0;
+    // A Roman who has not seen the latest land change keeps following the route it knew.
+    this._refreshFlowSignature();
+    if (unit && unit.flowRef && unit.flowKey === flowKey && unit.knownNavVersion !== navV) {
+      const old = unit.flowRef;
+      if (target.kind === 'king') {
+        old.goalX = target.ref.x;
+        old.goalZ = target.ref.z;
+      }
+      return old;
+    }
     if (target.kind === 'king') {
       const king = target.ref;
       const cell = this.nav.cellAt(king.x, king.z);
@@ -751,6 +765,11 @@ export class CombatSystem {
       }
       flow.goalX = king.x;
       flow.goalZ = king.z;
+      if (unit) {
+        unit.flowRef = flow;
+        unit.flowKey = flowKey;
+        unit.knownNavVersion = navV;
+      }
       return flow;
     }
 
@@ -765,7 +784,70 @@ export class CombatSystem {
       flow.builtAt = now;
       this.flows.set(key, flow);
     }
+    if (unit) {
+      unit.flowRef = flow;
+      unit.flowKey = flowKey;
+      unit.knownNavVersion = navV;
+    }
     return flow;
+  }
+
+  // Update 10: a Roman adopts a new land map only when it is within sight of a change (or
+  // when no unseen change exists). Otherwise it keeps its old flow route for now.
+  _updateRomanKnowledge(unit) {
+    const navV = this.nav.version || 0;
+    if (unit.knownNavVersion === undefined || unit.knownNavVersion === null) {
+      unit.knownNavVersion = navV;
+      unit.flowRef = null;
+      unit.flowKey = null;
+      return;
+    }
+    if (unit.knownNavVersion === navV) return;
+    const sight = this.settings.land.romanSightRadius;
+    const changes = this.nav.changes || [];
+    let unseen = 0;
+    let seen = false;
+    for (const c of changes) {
+      if (c.version <= unit.knownNavVersion) continue;
+      unseen += 1;
+      if (Math.hypot(unit.x - c.x, unit.z - c.z) <= Math.max(sight, c.radius || 0)) {
+        seen = true;
+        break;
+      }
+    }
+    if (unseen === 0 || seen) {
+      unit.knownNavVersion = navV;
+      unit.flowRef = null;
+      unit.flowKey = null;
+    }
+  }
+
+  // Update 10: Roman soldiers near a town cart break off to attack it.
+  _romanCartThink(unit) {
+    if (!this.land) return false;
+    const cfg = this.settings.land.carts;
+    let cart = unit.ambushCartId ? this.land.cartById(unit.ambushCartId) : null;
+    if (!cart) cart = this.land.nearestCart(unit.x, unit.z, cfg.ambushRadius);
+    if (!cart) {
+      unit.ambushCartId = 0;
+      return false;
+    }
+    unit.ambushCartId = cart.id;
+    const d = Math.hypot(cart.x - unit.x, cart.z - unit.z);
+    if (d <= this._romanRange(unit) + cfg.hitRadius) {
+      unit.flowDir = null;
+      unit.breachUid = 0;
+      unit.facing = Math.atan2(cart.x - unit.x, cart.z - unit.z);
+    } else {
+      const dx = cart.x - unit.x;
+      const dz = cart.z - unit.z;
+      const len = Math.hypot(dx, dz) || 1;
+      unit.breachUid = 0;
+      unit.searchPath = null;
+      unit.searchTarget = null;
+      unit.flowDir = { x: dx / len, z: dz / len };
+    }
+    return true;
   }
 
   _dirTowardRect(unit, building) {
@@ -826,6 +908,7 @@ export class CombatSystem {
   _romanThink(unit, now) {
     const r = this.c.romans;
     if (this.scouting) this.scouting.soldierSight(unit, now);
+    this._updateRomanKnowledge(unit);
 
     // Stone walls: a Roman with a ladder walks to the wall, climbs it, and drops down the far side.
     if (unit.climbUid) {
@@ -854,6 +937,9 @@ export class CombatSystem {
       }
     }
 
+    // Update 10: attack a town cart in reach first.
+    if (!unit.isCampGarrison && this._romanCartThink(unit)) return;
+
     const target = this._resolveTarget(unit, true);
     if (!target) {
       unit.flowDir = null;
@@ -872,8 +958,16 @@ export class CombatSystem {
       return;
     }
 
-    const flow = this._getFlow(target, now);
-    const step = flow.query(unit.x, unit.z);
+    const flow = this._getFlow(target, now, unit);
+    let step = flow.query(unit.x, unit.z);
+    if (!step && unit.knownNavVersion !== (this.nav.version || 0)) {
+      // The route it knew no longer works, so it sees the block right in front of it.
+      unit.knownNavVersion = this.nav.version || 0;
+      unit.flowRef = null;
+      unit.flowKey = null;
+      const fresh = this._getFlow(target, now, unit);
+      step = fresh.query(unit.x, unit.z);
+    }
     if (step && step.defenseUid) {
       const defense = this._buildingByUid(step.defenseUid);
       const defenseDef = defense ? this.settings.buildings.types[defense.type] : null;
@@ -996,6 +1090,28 @@ export class CombatSystem {
 
   _romanTryAttack(unit) {
     const r = this.c.romans;
+    // Update 10: keep hitting a town cart in reach.
+    if (unit.ambushCartId && this.land) {
+      const cart = this.land.cartById(unit.ambushCartId);
+      if (!cart) {
+        unit.ambushCartId = 0;
+      } else {
+        const cfg = this.settings.land.carts;
+        const d = Math.hypot(cart.x - unit.x, cart.z - unit.z);
+        if (d <= this._romanRange(unit) + cfg.hitRadius) {
+          unit.flowDir = null;
+          unit.facing = Math.atan2(cart.x - unit.x, cart.z - unit.z);
+          if (unit.attackTimer <= 0) {
+            const cm = this.morale?.courage;
+            unit.attackTimer = (unit.attackIntervalBase || r.attackInterval) * (0.9 + Math.random() * 0.2) * (cm ? cm.intervalMult(unit) : 1);
+            const dmg = Math.max(5, unit.damage) * (cm ? cm.damageMult(unit) : 1);
+            this.land._damageCart(cart, dmg);
+          }
+          return;
+        }
+        unit.ambushCartId = 0;
+      }
+    }
     if (unit.breachUid) {
       const breach = this._buildingByUid(unit.breachUid);
       if (breach && breach.health > 0) {
@@ -1023,6 +1139,8 @@ export class CombatSystem {
       let dmg = unit.damage * (cm ? cm.damageMult(unit) : 1);
       // Update 8: rain weakens slings and bows on both sides.
       if ((unit.attackRange || 0) > r.attackRange + 0.01 && this.weather) dmg *= this.weather.rangedMult();
+      // Update 10: high ground gives an advantage.
+      if (this.land?.highGroundAt(unit.x, unit.z)) dmg *= 1 + this.settings.land.mound.highGroundDamageBonus;
       this.damageUnit(target.ref, dmg, unit);
     } else {
       this._attackBuilding(unit, target.ref);
@@ -1039,6 +1157,7 @@ export class CombatSystem {
     if (def?.climbable) return;
     let dmg = unit.damage * (unit.buildingDamageMult || 1) * (cm ? cm.damageMult(unit) : 1);
     if ((unit.attackRange || 0) > r.attackRange + 0.01 && this.weather) dmg *= this.weather.rangedMult();
+    if (this.land?.highGroundAt(unit.x, unit.z)) dmg *= 1 + this.settings.land.mound.highGroundDamageBonus;
     this.damageBuilding(building, dmg, unit);
     if (building.destroyed || building.health <= 0) return;
     // Sharpened stakes and spike pits hurt the Romans who strike them.
@@ -1046,12 +1165,13 @@ export class CombatSystem {
       this.damageUnit(unit, def.thorns, building);
       if (unit.dead || unit.wounded) return;
     }
-    // Wooden defences can catch fire when Romans attack them. Rain makes this much harder.
-    if (def?.material === 'wood' && def.defense && !building.burning) {
+    // Wooden defences and wooden bridges can catch fire when Romans attack them.
+    if (def?.material === 'wood' && (def.defense || def.landWork === 'bridge') && !building.burning) {
       const chance = r.fire.igniteChance * (this.weather ? this.weather.fireIgniteMult() : 1);
       if (Math.random() < chance) {
         building.burning = true;
-        building.burnRemaining = r.fire.burnSeconds;
+        building.burnRemaining = def.landWork === 'bridge'
+          ? this.settings.land.bridge.burnSeconds : r.fire.burnSeconds;
         building.fireCause = 'romans';
         this.cb.notify?.(`The Romans set fire to the ${building.label.toLowerCase()}!`, 'error');
         this.cb.onMajorEvent?.('fire', building);
@@ -1161,6 +1281,27 @@ export class CombatSystem {
           continue;
         }
       }
+
+      // Update 10: a Roman that cannot move for a while has seen the new obstacle (or
+      // squads across the map have not moved at all, so this only fires when blocked).
+      if (unit._lastX !== undefined && (unit.flowDir || unit.searchPath)) {
+        const moved = Math.hypot(unit.x - unit._lastX, unit.z - unit._lastZ);
+        const stalled = moved < this.settings.land.romanStuckDistance * dt * 0.5;
+        unit._stuckTime = stalled ? (unit._stuckTime || 0) + dt : 0;
+        if (unit._stuckTime >= this.settings.land.romanStuckSeconds) {
+          unit._stuckTime = 0;
+          unit.knownNavVersion = this.nav.version || 0;
+          unit.flowRef = null;
+          unit.flowKey = null;
+          unit.breachUid = 0;
+          unit.searchPath = null;
+          unit.searchTarget = null;
+          unit.thinkTimer = 0;
+          this._romanThink(unit, now);
+        }
+      }
+      unit._lastX = unit.x;
+      unit._lastZ = unit.z;
 
       if (unit.thinkTimer <= 0) {
         unit.thinkTimer = this.c.romans.thinkInterval * (0.75 + Math.random() * 0.5);
@@ -1505,6 +1646,13 @@ export class CombatSystem {
   damageUnit(unit, amount, source = null) {
     if (!unit || unit.dead || unit.wounded || amount <= 0) return;
     let dmg = amount;
+    // Update 10: high ground gives an advantage to whoever stands on a mound.
+    if (this.land) {
+      if (source && (source.isRoman || source.team === 'town') && this.land.highGroundAt(source.x, source.z)) {
+        dmg *= 1 + this.settings.land.mound.highGroundDamageBonus;
+      }
+      if (this.land.highGroundAt(unit.x, unit.z)) dmg *= this.settings.land.mound.highGroundTakenMult;
+    }
     if (unit.isRoman) {
       // Armour of the Roman troop type and post-cap waves, and tactics against town ranged fire.
       if (unit.armour > 0) dmg *= 1 - Math.min(0.85, unit.armour);

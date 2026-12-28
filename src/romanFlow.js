@@ -84,7 +84,19 @@ export class RomanFlowField {
   }
 
   _allowed(index) {
-    return this.nav.romanWalkable[index] === 1 || this.nav.defenseGrid[index] === 1;
+    return this.nav.romanPassable(index);
+  }
+
+  // Cost of entering a cell: defenses are breached at extra cost, water is waded at high cost,
+  // ditches and mounds slow the flow, and Roman roads speed it up.
+  _enterCost(cell, nav) {
+    if (nav.defenseGrid[cell]) return nav.defenseGate[cell] ? this.gateCost : this.defenseCost;
+    const L = nav.landCfg || {};
+    if (nav.waterPassable(cell)) return Math.max(1, L.flowWaterCost ?? 16);
+    let mult = nav.landCost[cell] || 1;
+    if (nav.landSlow[cell] < 0.99 && mult <= 1) mult = 1 / Math.max(0.1, nav.landSlow[cell]);
+    if (nav.romanRoadMask[cell]) mult = Math.min(mult, L.romanRoad?.pathCost ?? 0.7);
+    return Math.max(0.1, mult);
   }
 
   // Dijkstra from the target cells outward. Fence and gate cells are allowed at extra cost.
@@ -113,7 +125,7 @@ export class RomanFlowField {
       const base = dist[cur];
       // Costs are charged for the cell the Roman would step from (cur) into the target side,
       // so leaving a defense seed outward still pays the breach cost of that defense.
-      const enterCur = nav.defenseGrid[cur] ? (nav.defenseGate[cur] ? this.gateCost : this.defenseCost) : 1;
+      const enterCur = this._enterCost(cur, nav);
       for (let d = 0; d < 8; d++) {
         const nx = cx + DIRS[d][0];
         const nz = cz + DIRS[d][1];

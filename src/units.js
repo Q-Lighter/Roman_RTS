@@ -940,10 +940,10 @@ export class UnitSystem {
 
     for (let pass = 0; pass < 2; pass++) {
       for (const building of buildings) {
-        if (team === 'town') {
-          const def = defs[building.type];
-          if (def && def.opensForTownsfolk) continue;
-        }
+        const def = defs[building.type];
+        // Update 10: ditches, mounds, roads and bridges never block movement.
+        if (def && def.unitsPass) continue;
+        if (team === 'town' && def && def.opensForTownsfolk) continue;
         const minX = building.x - building.width / 2 - radius - this.u.buildingClearance;
         const maxX = building.x + building.width / 2 + radius + this.u.buildingClearance;
         const minZ = building.z - building.depth / 2 - radius - this.u.buildingClearance;
@@ -1472,6 +1472,33 @@ export class UnitSystem {
           unit.goal = null;
           unit.moving = false;
         }
+      }
+      this._syncTransform(unit);
+    }
+  }
+
+  // Update 10: called after ditches, mounds, roads, bridges, dams, floods, felled trees or river
+  // water change the land. Townsfolk and scouts re-plan routes at once; Romans wake their AI
+  // (they adopt the new routes only once they have seen the change or get blocked).
+  onLandChanged(nav) {
+    for (const unit of this.units) {
+      if (unit.dead) continue;
+      if ((unit.team !== 'roman' || unit.isRomanScout) && unit.goal) {
+        const path = nav.findPath({ x: unit.x, z: unit.z }, unit.goal);
+        if (path && path.length > 0) {
+          unit.path = path;
+          unit.pathIndex = 0;
+          unit.moving = true;
+        } else {
+          unit.path = null;
+          unit.pathIndex = 0;
+          unit.goal = null;
+          unit.moving = false;
+        }
+      }
+      if (unit.isRoman) {
+        unit.thinkTimer = 0;
+        unit.chaseRepath = 0;
       }
       this._syncTransform(unit);
     }

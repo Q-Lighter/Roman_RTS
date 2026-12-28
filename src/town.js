@@ -30,6 +30,8 @@ export class Town {
     // Update 8: weather and shortages, set by main once they exist.
     this.weather = null;
     this.shortages = null;
+    // Update 10: shaping the land - set by main once it exists.
+    this.land = null;
     // Update 6: completed research, one active project, and the highest hall tier reached.
     this.research = { completed: {}, activeId: null, remaining: 0 };
     this.maxTier = 1;
@@ -129,7 +131,8 @@ export class Town {
     const def = this.types[typeId];
     if (!def || typeId === 'townHall') return null;
     const needs = [];
-    if (this.maxTier < (def.tier || 1)) needs.push(`tier ${def.tier}`);
+    const testTier = Boolean(def.testTier && this.land?.stoneUnlocked);
+    if (this.maxTier < (def.tier || 1) && !testTier) needs.push(`tier ${def.tier}`);
     if (def.research && !this.hasResearch(def.research)) {
       const item = this._researchItem(def.research);
       needs.push(item ? item.name : def.research);
@@ -165,6 +168,8 @@ export class Town {
       tier,
       campBlock: (x, z) => this.camps?.blocksBuildAt(x, z) ?? false,
       campBlockReason: 'A Roman camp is in the way.',
+      // Update 10: the river and dam/bridge rules checked on the snapped footprint.
+      landCheck: (block) => (this.land ? this.land.checkPlacement(typeId, block) : null),
     };
   }
 
@@ -1005,6 +1010,7 @@ export class Town {
         this.callbacks.notify?.(`${def.label} finished.`, 'info');
       }
       this.callbacks.onMajorEvent?.('buildingFinished', site);
+      this.callbacks.onBuildingFinished?.(site);
     }
   }
 
@@ -1254,7 +1260,8 @@ export class Town {
     for (const unit of this._townUnits()) {
       if (
         unit.isKing || unit.employer || unit.following || unit.repairer || unit.militia ||
-        unit.wounded || unit.hiding || unit.soldierType || unit.inTraining || unit.returningToWork
+        unit.wounded || unit.hiding || unit.soldierType || unit.inTraining || unit.returningToWork ||
+        unit.treeTask != null
       ) {
         unit.wanderPause = null;
         continue;
@@ -1968,6 +1975,7 @@ export class Town {
 
     let hint;
     let note;
+    let damInfo = null;
     if (!building.completed) {
       const percent = Math.min(100, Math.floor((building.buildProgress / def.buildWork) * 100));
       const count = building.type === 'townHall' ? building.workers.length : building.builderCount;
@@ -1989,6 +1997,11 @@ export class Town {
     } else if (building.type === 'trainingCamp') {
       hint = `${healthNote}Training camp`;
       note = def.note || '';
+    } else if (building.completed && this.land?.isDam?.(building)) {
+      // Update 10: dam panel with lake and sluice status.
+      damInfo = this.land.getDamInfo(building);
+      hint = damInfo.hint;
+      note = damInfo.note;
     } else if (def.defense || building.type === 'healer') {
       const prefix = building.type === 'healer' ? 'Basic doctor · ' : '';
       const burningText = building.burning ? 'Burning · ' : '';
@@ -2079,6 +2092,7 @@ export class Town {
       health: Math.max(0, Math.ceil(building.health ?? maxHealth)),
       maxHealth,
       hall,
+      sluice: damInfo,
     };
   }
 }

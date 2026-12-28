@@ -14,6 +14,7 @@ import { CampSystem } from './camps.js';
 import { WeatherSystem } from './weather.js';
 import { ShortageSystem } from './shortages.js';
 import { MoraleSystem } from './morale.js';
+import { LandSystem } from './land.js';
 import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
 import { DayNight } from './dayNight.js';
@@ -92,6 +93,7 @@ function startGame() {
     selectedBuilding: null,
     drag: null,
     buildRotation: 0,
+    landTool: null,
     gameOver: false,
   };
 
@@ -121,6 +123,7 @@ function startGame() {
   let weather;
   let shortages;
   let morale;
+  let land;
   let intelTestOn = false;
   let showCampsOn = false;
   const fog = new FogOfWar(scene, terrain, nav, SETTINGS);
@@ -132,6 +135,7 @@ function startGame() {
       refreshBuildCounts();
       ui.updateResearch(town.getResearchInfo());
     },
+    onBuildingFinished: (building) => land?.onBuildingFinished(building),
   });
   combat = new CombatSystem(scene, terrain, SETTINGS, unitSystem, town, nav, {
     removeBuilding: (building) => removeBuilding(building),
@@ -314,6 +318,41 @@ function startGame() {
       ui.updateTown({ ...town.getSummary(), phase: dayNightInfo?.phase || dayNight.phaseLabel(town.time) });
       refreshBuildCounts();
     },
+    // Update 10: land works, tree marking, dirt, sluice, bridge wash test and stone test.
+    onLandTool: (tool) => toggleLandTool(tool),
+    onGiveDirt: () => {
+      const added = land.giveTestDirt();
+      ui.notify(added > 0 ? `Added ${added} dirt to the stores.` : 'The dirt store is full.', 'info');
+      ui.updateTown({ ...town.getSummary(), phase: dayNightInfo?.phase || dayNight.phaseLabel(town.time) });
+      refreshBuildCounts();
+    },
+    onOpenSluice: () => {
+      const result = land.openSluiceForTest();
+      if (!result.ok) ui.notify(result.reason, 'info');
+      weatherUiTick();
+      refreshPanel();
+    },
+    onOpenSluiceBuilding: () => {
+      if (!state.selectedBuilding) return;
+      const result = land.openSluice(state.selectedBuilding);
+      if (!result.ok) ui.notify(result.reason, 'info');
+      else ui.notify('The sluice opens. Water floods the low ground below the dam.', 'info');
+      weatherUiTick();
+      refreshPanel();
+    },
+    onWashBridge: () => {
+      const result = land.washBridgeForTest();
+      if (!result.ok) ui.notify(result.reason, 'info');
+      weatherUiTick();
+      refreshPanel();
+    },
+    onToggleStoneTest: () => {
+      const on = land.toggleStoneTest();
+      ui.setStoneTest(on);
+      ui.notify(on ? 'Stone test on: stone bridge and stone dam can be built.' : 'Stone test off.', 'info');
+      refreshBuildCounts();
+      syncSelection();
+    },
     onOpenResearch: () => {
       ui.updateResearch(town.getResearchInfo());
     },
@@ -382,6 +421,21 @@ function startGame() {
   morale.resetNewGame();
 
   camps.resetNewGame();
+  // Update 10: shaping the land - river, lakes, trees, ditches, mounds, roads, carts and dams.
+  land = new LandSystem({
+    scene, terrain, nav, settings: SETTINGS, town, combat, unitSystem, camps, weather,
+    callbacks: {
+      notify: (message, tone) => ui.notify(message, tone),
+      removeBuilding: (building) => removeBuilding(building),
+      onMajorEvent: (kind) => handleMajorEvent(kind),
+    },
+  });
+  weather.land = land;
+  town.land = land;
+  combat.land = land;
+  unitSystem.land = land;
+  unitSystem.speedMult = (unit) => weather.moveMult(unit) * land.speedMult(unit);
+  land.resetNewGame();
 
   const input = new Input(canvas, SETTINGS, {
     onKeyDown: handleKeyDown,
@@ -753,7 +807,34 @@ function startGame() {
 
   function updateCursor() {
     const dragging = Boolean(state.drag && state.drag.dragging);
-    canvas.style.cursor = state.buildMode || dragging ? 'crosshair' : 'default';
+    canvas.style.cursor = state.buildMode || state.landTool || dragging ? 'crosshair' : 'default';
+  }
+
+  // Update 10: the tree marking tool. Click a tree to mark it for felling, click it again to clear.
+  function toggleLandTool(tool) {
+    if (state.gameOver) return;
+    const next = state.landTool === tool ? null : tool;
+    state.landTool = next;
+    if (next && state.buildMode) cancelBuildMode();
+    ui.setLandTool(next);
+    updateCursor();
+    if (next === 'trees') {
+      ui.notify('Mark trees: click a tree to mark it for felling. Click it again to clear the mark.', 'info');
+    }
+  }
+
+  function attemptTreeMark(clientX, clientY) {
+    const hit = pickGroundAt(clientX, clientY);
+    if (!hit) {
+      ui.notify('Can only mark trees inside the map.', 'error');
+      return;
+    }
+    const result = land.toggleTreeMarkAt(hit.x, hit.z);
+    if (!result.ok) {
+      ui.notify(result.reason, 'info');
+      return;
+    }
+    ui.notify(result.marked ? 'Tree marked to be felled.' : 'Tree mark removed.', 'info');
   }
 
   // ---------- Building placement ----------
@@ -801,6 +882,11 @@ function startGame() {
     if (state.buildMode === type) {
       cancelBuildMode();
       return;
+    }
+    if (state.landTool) {
+      state.landTool = null;
+      ui.setLandTool(null);
+      updateCursor();
     }
     if (def.unique && state.counts[type] > 0) {
       ui.notify(`Only one ${def.label.toLowerCase()} is allowed.`, 'info');
@@ -866,6 +952,7 @@ function startGame() {
 
     nav.setBuildings(state.buildings);
     unitSystem.onBuildingsChanged(state.buildings, nav);
+    land?.onBuildingPlaced(building);
     refreshBuildCounts();
 
     state.selectedBuilding = building;
@@ -895,6 +982,7 @@ function startGame() {
     scouting.onBuildingRemoved(building);
     nav.setBuildings(state.buildings);
     unitSystem.onBuildingsChanged(state.buildings, nav);
+    land?.onBuildingRemoved(building);
     refreshBuildCounts();
     syncSelection();
     return true;
@@ -905,6 +993,7 @@ function startGame() {
   function moveBlockedMessage(reason) {
     if (reason === 'outside') return 'That spot is outside the map.';
     if (reason === 'building') return 'A building is in the way.';
+    if (reason === 'water') return 'That is water. Build a bridge to cross.';
     if (reason === 'flood') return 'That low ground is flooded. Wait for the water to drain.';
     if (reason === 'steep') return 'That ground is too steep to stand on.';
     return 'No way to reach that spot.';
@@ -1118,6 +1207,12 @@ function startGame() {
         cancelDrag();
         return;
       }
+      if (state.landTool) {
+        state.landTool = null;
+        ui.setLandTool(null);
+        updateCursor();
+        return;
+      }
       if (state.buildMode) {
         cancelBuildMode();
         return;
@@ -1142,6 +1237,10 @@ function startGame() {
       handleDismissFollowers();
       return;
     }
+    if (event.code === SETTINGS.controls.markTreesKey) {
+      toggleLandTool('trees');
+      return;
+    }
     if (state.buildMode && event.code === SETTINGS.controls.rotateKey) {
       state.buildRotation = (state.buildRotation + 1) % SETTINGS.buildings.rotationSteps;
       ui.setBuildRotation(state.buildRotation);
@@ -1162,6 +1261,10 @@ function startGame() {
     if (event.button === 0) {
       if (state.buildMode) {
         attemptPlace(event.clientX, event.clientY);
+        return;
+      }
+      if (state.landTool) {
+        attemptTreeMark(event.clientX, event.clientY);
         return;
       }
       if (state.drag) cancelDrag();
@@ -1273,6 +1376,8 @@ function startGame() {
 
   function handleMajorEvent(kind) {
     if (!sessionStarted || state.gameOver || combat.gameOver) return;
+    // Trees felled and carts delivered happen often; they are saved with the next autosave.
+    if (kind === 'treeFelled' || kind === 'cartDelivered') return;
     queueAutosave(kind);
   }
 
@@ -1286,7 +1391,7 @@ function startGame() {
       trailingSaveAt = null;
       return { ok: false, reason: 'no game' };
     }
-    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale });
+    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land });
     const summary = buildSummary(SETTINGS, snapshot);
     const record = makeRecord(SETTINGS, activeSlot, summary, snapshot);
     const result = writeSlot(SETTINGS, activeSlot, record);
@@ -1398,6 +1503,9 @@ function startGame() {
     ui.updateCamps(camps.getSummary());
     refreshBuildCounts();
     ui.setBuildMode(null);
+    state.landTool = null;
+    ui.setLandTool(null);
+    ui.setStoneTest(Boolean(land?.stoneUnlocked));
     syncSelection();
     updateTimeUi();
     updateCursor();
@@ -1413,7 +1521,7 @@ function startGame() {
   }
 
   function applyLoadedRecord(record, slotId) {
-    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale });
+    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land });
     finishStart(slotId);
   }
 
@@ -1697,6 +1805,7 @@ function startGame() {
       if (gameDt > 0) {
         town.update(gameDt);
         weather.update(gameDt);
+        land.update(gameDt);
         combat.update(gameDt);
         scouting.update(gameDt, dayNight.phaseLabel(town.time));
         if (wasDirectControl && !town.directControl) {
@@ -1748,6 +1857,7 @@ function startGame() {
       state, unitSystem, town, combat, nav, terrain, cameraRig, preview, buildGrid, input,
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
       fog, scouting, toggleIntelTest, camps, toggleCampsTest, weather, shortages, morale, courage: morale.courage,
+      land, toggleLandTool, attemptTreeMark,
       moraleUiTick: () => moraleUiTick(),
       nextSeason: () => handleNextSeason(),
       setWeather: (type) => handleSetWeather(type),
@@ -1790,6 +1900,7 @@ function startGame() {
         state.counts[type] += 1;
         nav.setBuildings(state.buildings);
         unitSystem.onBuildingsChanged(state.buildings, nav);
+        land?.onBuildingPlaced(building);
         refreshBuildCounts();
         state.selectedBuilding = building;
         state.selection.clear();
@@ -1815,7 +1926,7 @@ function startGame() {
       advanceCampStage: () => camps.advanceAllStage(),
       provokeEarlyAttack: (reason) => combat.provokeEarlyAttack(reason),
       pickCampAt,
-      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale }),
+      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land }),
     };
   }
 }

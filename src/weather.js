@@ -36,6 +36,8 @@ export class WeatherSystem {
     this.unitSystem = null;
     this.lights = null;
     this.camera = null;
+    // Update 10: the land system handles firebreaks, flood wash-away and dam lakes.
+    this.land = null;
 
     this._tmpA = new THREE.Color();
     this._tmpB = new THREE.Color();
@@ -152,7 +154,11 @@ export class WeatherSystem {
   waterMult() {
     if (this.current === 'rain') return this.w.rain.waterMult;
     if (this.current === 'flood') return this.w.flood.waterMult;
-    if (this.current === 'drought') return this.w.drought.waterMult;
+    if (this.current === 'drought') {
+      // Update 10: a lake behind a dam keeps wells and crops going through a drought.
+      if (this.land?.hasLake?.()) return this.w.drought.lakeWaterMult ?? this.w.drought.waterMult;
+      return this.w.drought.waterMult;
+    }
     return 1;
   }
 
@@ -181,7 +187,15 @@ export class WeatherSystem {
   }
 
   inFloodZone(x, z) {
-    for (const zone of this.w.flood.zones) {
+    if (this.floodActive) {
+      for (const zone of this.w.flood.zones) {
+        const dx = x - zone.x;
+        const dz = z - zone.z;
+        if (dx * dx + dz * dz <= zone.radius * zone.radius) return true;
+      }
+    }
+    const releases = this.land?.releaseZones?.() || [];
+    for (const zone of releases) {
       const dx = x - zone.x;
       const dz = z - zone.z;
       if (dx * dx + dz * dz <= zone.radius * zone.radius) return true;
@@ -190,7 +204,7 @@ export class WeatherSystem {
   }
 
   floodBlocksAt(x, z) {
-    return this.floodActive && this.inFloodZone(x, z);
+    return (this.floodActive || (this.land?.releaseZones?.().length || 0) > 0) && this.inFloodZone(x, z);
   }
 
   // ---------- State reset, save and load ----------
@@ -219,7 +233,12 @@ export class WeatherSystem {
     this.burnedTrees = new Set();
     if (this.trees) {
       for (let i = 0; i < this.trees.length; i++) {
-        this.trees[i].alive = 1;
+        const tree = this.trees[i];
+        tree.alive = 1;
+        tree.marked = 0;
+        tree.felled = 0;
+        tree.regrowAt = null;
+        tree.growth = 1;
         this._refreshTree(i);
       }
     }
@@ -263,6 +282,17 @@ export class WeatherSystem {
       cells: this.cells.map((c) => ({ x: c.x, z: c.z, heat: c.heat, age: c.age })),
       burnedTrees: [...this.burnedTrees].slice(0, 4000),
       tracks: this.tracks.map((t) => ({ x: t.x, z: t.z, a: t.a, at: t.at })),
+      // Update 10: marked and felled trees and regrowth timers (optional for older saves).
+      trees: this.trees.map((t, i) => ((t.alive && !t.marked && !t.felled)
+        ? null
+        : {
+          i,
+          alive: t.alive ? 1 : 0,
+          marked: t.marked ? 1 : 0,
+          felled: t.felled ? 1 : 0,
+          regrowAt: finite(t.regrowAt) ? t.regrowAt : null,
+          growth: finite(t.growth) ? t.growth : 1,
+        })).filter(Boolean),
     };
   }
 
@@ -302,8 +332,38 @@ export class WeatherSystem {
     }
     const burnt = Array.isArray(state.burnedTrees) ? state.burnedTrees : [];
     this.burnedTrees = new Set(burnt.filter((i) => Number.isInteger(i) && i >= 0 && i < this.trees.length));
+    const treeCfg = this.settings.land.trees;
+    const burntRegrow = (treeCfg.burntRegrowDays || 8) * this.dayLength;
+    const savedTrees = new Map();
+    if (Array.isArray(state.trees)) {
+      for (const entry of state.trees) {
+        if (!entry || typeof entry !== 'object') continue;
+        if (!Number.isInteger(entry.i) || entry.i < 0 || entry.i >= this.trees.length) continue;
+        savedTrees.set(entry.i, entry);
+      }
+    }
     for (let i = 0; i < this.trees.length; i++) {
-      this.trees[i].alive = this.burnedTrees.has(i) ? 0 : 1;
+      const t = this.trees[i];
+      const saved = savedTrees.get(i);
+      if (saved) {
+        t.alive = saved.alive ? 1 : 0;
+        t.marked = saved.marked ? 1 : 0;
+        t.felled = saved.felled ? 1 : 0;
+        t.growth = finite(saved.growth) ? Math.max(0.1, Math.min(1, saved.growth)) : (t.alive ? 1 : 0);
+        t.regrowAt = finite(saved.regrowAt)
+          ? saved.regrowAt
+          : (t.alive ? null : this.clock + burntRegrow);
+        if (t.alive) {
+          t.felled = 0;
+          t.regrowAt = null;
+        }
+      } else {
+        t.alive = this.burnedTrees.has(i) ? 0 : 1;
+        t.marked = 0;
+        t.felled = 0;
+        t.growth = t.alive ? 1 : 0;
+        t.regrowAt = t.alive ? null : this.clock + burntRegrow;
+      }
       this._refreshTree(i);
     }
     this.tracks = [];
@@ -493,6 +553,8 @@ export class WeatherSystem {
   // ---------- Wildfire ----------
 
   _hasFuel(x, z) {
+    // Update 10: a ditch firebreak has no fuel, and felled trees leave clear ground.
+    if (this.land?.firebreakAt?.(x, z)) return false;
     const reach = this.w.wildfire.cellSize * 1.2;
     for (const tree of this.trees) {
       if (tree.alive && Math.hypot(tree.x - x, tree.z - z) <= reach) return true;
@@ -586,6 +648,9 @@ export class WeatherSystem {
         const weight = Math.max(0.04, (down + 0.25) / (cosA + 0.25));
         if (Math.random() > wf.spreadChance * weight) continue;
         if (!this.terrain.inBounds(tree.x, tree.z, 3) || tooClose(tree.x, tree.z)) continue;
+        // Update 10: fire cannot cross a ditch firebreak.
+        if (this.land?.firebreakAt?.(tree.x, tree.z)) continue;
+        if (this.land?.fireBreakBetween?.(cell.x, cell.z, tree.x, tree.z)) continue;
         fresh.push({ x: tree.x, z: tree.z });
         if (full()) break;
       }
@@ -604,6 +669,10 @@ export class WeatherSystem {
       if (!tree.alive) continue;
       if (Math.hypot(tree.x - cell.x, tree.z - cell.z) > wf.burnRadius + 0.6) continue;
       tree.alive = 0;
+      tree.felled = 0;
+      tree.marked = 0;
+      tree.growth = 0;
+      tree.regrowAt = this.clock + this.settings.land.trees.burntRegrowDays * this.dayLength;
       this.burnedTrees.add(i);
       this._refreshTree(i);
       burntTree = true;
@@ -618,6 +687,7 @@ export class WeatherSystem {
       if (b.health <= 0 || b.destroyed || !this.isFlammable(b.type)) continue;
       const reach = wf.burnRadius + Math.max(b.width, b.depth) * 0.5;
       if (Math.hypot(b.x - cell.x, b.z - cell.z) > reach) continue;
+      if (this.land?.fireBreakBetween?.(cell.x, cell.z, b.x, b.z)) continue;
       if (b.burning && b.fireCause === 'wildfire') {
         b.burnRemaining = Math.max(b.burnRemaining, wf.igniteSeconds);
         continue;
@@ -849,10 +919,27 @@ export class WeatherSystem {
 
   // ---------- Flood ----------
 
+  // Every flood zone in force: weather floods plus any water released by a sluice or a broken dam.
+  _allFloodZones() {
+    const zones = [];
+    if (this.floodActive) zones.push(...this.w.flood.zones);
+    const releases = this.land?.releaseZones?.() || [];
+    for (const zone of releases) zones.push(zone);
+    return zones;
+  }
+
   _syncFloodNav() {
-    const active = this.current === 'flood';
-    this.floodActive = active;
-    this.nav.setFlood?.(this.w.flood.zones, active);
+    const zones = this._allFloodZones();
+    this.nav.setFlood?.(zones, zones.length > 0);
+  }
+
+  // Called by the land system when a sluice or dam release starts or ends.
+  syncFlood() {
+    this._syncFloodNav();
+  }
+
+  cancelFloodedOrders() {
+    this._cancelFloodedOrders();
   }
 
   _nearestDrySpot(x, z, maxRadius) {
@@ -927,7 +1014,9 @@ export class WeatherSystem {
         this.unitSystem.stopUnit(u);
         u.goal = null;
       }
-      if (u.flowDir) u.flowDir = null;
+      // Update 10: only Romans standing in the new water lose their route here; the rest
+      // keep their old route until they have seen the change or get blocked.
+      if (u.flowDir && this.inFloodZone(u.x, u.z)) u.flowDir = null;
       if (u.searchPath) {
         u.searchPath = null;
         u.searchTarget = null;
@@ -950,14 +1039,37 @@ export class WeatherSystem {
 
   _setFlood(active) {
     const next = Boolean(active);
-    if (this.floodActive === next) return;
-    this.floodActive = next;
-    this.nav.setFlood?.(this.w.flood.zones, next);
     if (next) {
+      // Update 10: a full lake behind a dam holds a natural flood back.
+      if (this.land?.containsFlood?.()) {
+        const wasFlooded = this.floodActive;
+        this.floodActive = false;
+        if (wasFlooded) this._cancelFloodedOrders();
+        this._syncFloodNav();
+        this.cb.notify?.('The dam holds the flood back. The low ground stays dry.', 'info');
+        this.cb.onMajorEvent?.('floodHeld');
+        return;
+      }
+      if (this.floodActive) {
+        this._syncFloodNav();
+        return;
+      }
+      this.floodActive = true;
+      // Wooden bridges in the flood may wash away before the water settles.
+      this.land?.onFloodStart?.();
+      this._syncFloodNav();
       this._evacuateFlood();
       this._cancelFloodedOrders();
+      this.cb.onMajorEvent?.('flood');
+      return;
     }
-    this.cb.onMajorEvent?.(next ? 'flood' : 'floodEnd');
+    if (!this.floodActive) {
+      this._syncFloodNav();
+      return;
+    }
+    this.floodActive = false;
+    this._syncFloodNav();
+    this.cb.onMajorEvent?.('floodEnd');
   }
 
   // ---------- Snow tracks ----------
@@ -1020,6 +1132,7 @@ export class WeatherSystem {
     this._updateWildfire(dt);
     this._updateFirefighters(dt);
     this._updateTracks(dt);
+    this._updateTrees(dt);
   }
 
   // ---------- Read-only summaries ----------
@@ -1039,7 +1152,11 @@ export class WeatherSystem {
     }
     let alertText = null;
     if (!pending) {
-      if (this.current === 'flood') alertText = 'Flood: low ground is under water and blocked.';
+      if (this.current === 'flood') {
+        alertText = this.floodActive
+          ? 'Flood: low ground is under water and blocked.'
+          : 'Flood: the dam holds the water back, so the low ground stays dry.';
+      }
       else if (this.current === 'wildfire') {
         const n = this.cells.length;
         alertText = `Wildfire! ${n} fire ${n === 1 ? 'spot' : 'spots'} burning. Free civilians and water carriers are fighting it.`;
@@ -1127,6 +1244,10 @@ export class WeatherSystem {
         rot: rand() * Math.PI * 2,
         shade: 0.86 + rand() * 0.26,
         alive: 1,
+        marked: 0,
+        felled: 0,
+        regrowAt: null,
+        growth: 1,
       });
     }
     this.trees = trees;
@@ -1164,12 +1285,13 @@ export class WeatherSystem {
     if (!t || !this.foliage || !this.trunks) return;
     const dummy = this._dummy;
     const alive = t.alive === 1;
+    const grow = alive ? Math.max(0.2, Math.min(1, t.growth ?? 1)) : 1;
     dummy.position.set(t.x, t.y - 0.02, t.z);
     dummy.rotation.set(0, t.rot, 0);
-    dummy.scale.set(t.scale, alive ? t.scale : t.scale * 0.3, t.scale);
+    dummy.scale.set(t.scale * grow, alive ? t.scale * grow : t.scale * 0.3, t.scale * grow);
     dummy.updateMatrix();
     this.trunks.setMatrixAt(i, dummy.matrix);
-    const fs = alive ? t.scale : 0.001;
+    const fs = alive ? t.scale * grow : 0.001;
     dummy.scale.set(fs, fs, fs);
     dummy.updateMatrix();
     this.foliage.setMatrixAt(i, dummy.matrix);
@@ -1182,6 +1304,57 @@ export class WeatherSystem {
     }
     this.foliage.setColorAt(i, this._tmpB);
     if (this.foliage.instanceColor) this.foliage.instanceColor.needsUpdate = true;
+  }
+
+  // Update 10: marked trees are felled by free civilians (through the land system).
+  toggleTreeMark(index) {
+    const tree = this.trees[index];
+    if (!tree || !tree.alive) return false;
+    tree.marked = tree.marked ? 0 : 1;
+    return Boolean(tree.marked);
+  }
+
+  fellTree(index) {
+    const tree = this.trees[index];
+    if (!tree || !tree.alive) return false;
+    const T = this.settings.land.trees;
+    tree.alive = 0;
+    tree.felled = 1;
+    tree.marked = 0;
+    tree.growth = 0;
+    tree.regrowAt = this.clock + T.regrowDays * this.dayLength;
+    this._refreshTree(index);
+    return true;
+  }
+
+  // Felled and burnt trees slowly regrow.
+  _updateTrees(dt) {
+    if (!this.trees) return;
+    const T = this.settings.land.trees;
+    const growSeconds = Math.max(0.001, T.regrowDays * this.dayLength);
+    let changed = false;
+    for (let i = 0; i < this.trees.length; i++) {
+      const tree = this.trees[i];
+      if (!tree.alive) {
+        if (tree.regrowAt !== null && tree.regrowAt !== undefined && this.clock >= tree.regrowAt) {
+          tree.alive = 1;
+          tree.felled = 0;
+          tree.marked = 0;
+          tree.growth = T.regrowMinScale;
+          tree.regrowAt = null;
+          this.burnedTrees.delete(i);
+          this._refreshTree(i);
+          changed = true;
+        }
+        continue;
+      }
+      if (tree.growth < 1) {
+        tree.growth = Math.min(1, tree.growth + dt / growSeconds);
+        this._refreshTree(i);
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   _buildVisuals() {

@@ -1,5 +1,6 @@
 import { createPlacedBuilding, updateConstructionVisual } from './buildings.js';
 import { decodeExplored } from './fog.js';
+import { validateLandState } from './land.js';
 
 // Capture, restore and validate a complete game snapshot.
 // Everything needed to carry on exactly is here: buildings and rotation, every person
@@ -42,7 +43,7 @@ export function summarizeSnapshot(snapshot, settings) {
   };
 }
 
-export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps, weather, shortages, morale }) {
+export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps, weather, shortages, morale, land }) {
   const liveUnitIds = new Set(unitSystem.units.map((unit) => unit.id));
   const liveBuildingIds = new Set(state.buildings.map((building) => building.uid));
   const units = unitSystem.units.map((unit) => ({
@@ -242,11 +243,13 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     shortages: shortages ? shortages.captureState() : null,
     // Update 9: town spirit sources, group courage, leaders and elections.
     morale: morale ? morale.captureState() : null,
+    // Update 10: dams, sluice releases, carts, Roman roads and the stone test flag.
+    land: land ? land.captureState() : null,
     settingsDayLength: settings.town.dayLengthSeconds,
   };
 }
 
-export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages, morale }) {
+export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages, morale, land }) {
   // Empty the current world.
   for (const unit of unitSystem.units.slice()) unitSystem.removeUnit(unit);
   unitSystem.personIndex = 0;
@@ -538,6 +541,12 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     if (snapshot.morale) morale.applyState(snapshot.morale);
     else morale.restoreLegacy();
     morale.afterLoad();
+  }
+  // Update 10: land works, dams, water, carts and Roman roads. Land goes last because it
+  // builds its water and work grids from the restored buildings and clears route history.
+  if (land) {
+    if (snapshot.land) land.applyState(snapshot.land);
+    else land.restoreLegacy();
   }
 
   return { ok: true };
@@ -894,6 +903,13 @@ function validateWeatherState(w, settings) {
       if (!plainObject(t) || !finite(t.x) || !finite(t.z)) return 'snow tracks are not valid';
     }
   }
+  // Update 10: marked and felled trees and regrowth timers (optional for older saves).
+  if (w.trees !== undefined) {
+    if (!Array.isArray(w.trees) || w.trees.length > 4000) return 'tree state is not valid';
+    for (const t of w.trees) {
+      if (!plainObject(t) || !integer(t.i) || t.i < 0 || t.i > 5000) return 'tree state is not valid';
+    }
+  }
   return null;
 }
 
@@ -1151,6 +1167,11 @@ export function validateSnapshot(snapshot, settings) {
   // Update 9 morale is optional so older saves still load.
   if (snapshot.morale !== undefined && snapshot.morale !== null) {
     const err = validateMoraleState(snapshot.morale, settings);
+    if (err) return fail(err);
+  }
+  // Update 10 land state is optional so older saves still load.
+  if (snapshot.land !== undefined && snapshot.land !== null) {
+    const err = validateLandState(snapshot.land, settings);
     if (err) return fail(err);
   }
   return { ok: true, error: null };

@@ -93,6 +93,16 @@ export class Navigation {
     this.defenseGate = new Uint8Array(this.count);
     this.defenseClimbable = new Uint8Array(this.count);
     this.defenseUid = new Int32Array(this.count);
+    // Update 10: river and lake water, land-work costs, roads, bridges and Roman roads.
+    this.landCfg = settings.land || {};
+    this.waterMask = new Uint8Array(this.count);
+    this.landCost = new Float32Array(this.count).fill(1);
+    this.landSlow = new Float32Array(this.count).fill(1);
+    this.roadMask = new Uint8Array(this.count);
+    this.bridgeMask = new Uint8Array(this.count);
+    this.romanRoadMask = new Uint8Array(this.count);
+    // Recent land changes, so Romans only react to changes near enough to see.
+    this.changes = [];
     this.buildings = [];
     this._buildBaseGrid();
     this.walkable.set(this.baseWalkable);
@@ -142,22 +152,119 @@ export class Navigation {
         }
       }
     }
-    this.setBuildings(this.buildings);
+    this._rebuild();
+    if (this.floodZones.length > 0) {
+      for (const zone of this.floodZones) this.noteChange(zone.x, zone.z, zone.radius || 0);
+    }
+  }
+
+  // The river and lake mask from the land system. Water blocks all movement unless a bridge crosses it.
+  setWater(mask) {
+    if (mask && mask.length === this.count) this.waterMask.set(mask);
+    else this.waterMask.fill(0);
+    this._rebuild();
+  }
+
+  // Roman-built roads: Romans move and path faster on them.
+  setRomanRoad(mask) {
+    if (mask && mask.length === this.count) this.romanRoadMask.set(mask);
+    else this.romanRoadMask.fill(0);
+    this._rebuild();
+  }
+
+  // Remembers where the land changed. `version` is the grid version after the change.
+  noteChange(x, z, radius = 0) {
+    this.changes.push({ version: this.version, x, z, radius });
+    const limit = this.landCfg.changeHistory || 48;
+    if (this.changes.length > limit) this.changes.splice(0, this.changes.length - limit);
+  }
+
+  // A cell Romans can enter: open ground, a defense to breach, or water to wade across.
+  romanPassable(index) {
+    if (index < 0 || index >= this.count) return false;
+    return this.romanWalkable[index] === 1 || this.defenseGrid[index] === 1 || this.waterPassable(index);
+  }
+
+  // River or flood water without a bridge deck over it. Romans can wade it at high cost.
+  waterPassable(index) {
+    if (index < 0 || index >= this.count) return false;
+    if (this.waterMask[index] === 1 && this.bridgeMask[index] !== 1) return true;
+    return this.floodActive && this.floodMask[index] === 1;
+  }
+
+  isWaterCell(index) {
+    if (index < 0 || index >= this.count) return false;
+    return this.waterMask[index] === 1 || (this.floodActive && this.floodMask[index] === 1);
   }
 
   setBuildings(buildings) {
     this.buildings = buildings;
+    this._rebuild();
+  }
+
+  _rebuild() {
+    const L = this.landCfg;
     this.walkable.set(this.baseWalkable);
     this.romanWalkable.set(this.baseWalkable);
     this.defenseGrid.fill(0);
     this.defenseGate.fill(0);
     this.defenseClimbable.fill(0);
     this.defenseUid.fill(0);
+    this.landCost.fill(1);
+    this.landSlow.fill(1);
+    this.roadMask.fill(0);
+    this.bridgeMask.fill(0);
 
     const defs = this.settings.buildings.types;
     const padding = this.maxUnitRadius + this.nav.buildingPadding;
-    for (const building of buildings) {
+    const ditch = L.ditch || {};
+    const mound = L.mound || {};
+    const road = L.road || {};
+    const bridge = L.bridge || {};
+
+    // Completed land works change costs, roads and bridge decks. They never block.
+    for (const building of this.buildings) {
       const def = defs[building.type] || {};
+      if (!def.landWork || !building.completed) continue;
+      const kind = def.landWork;
+      const i0 = Math.max(0, Math.floor((building.x - building.width / 2 + this.half) / this.cell));
+      const i1 = Math.min(this.cols - 1, Math.floor((building.x + building.width / 2 + this.half) / this.cell));
+      const j0 = Math.max(0, Math.floor((building.z - building.depth / 2 + this.half) / this.cell));
+      const j1 = Math.min(this.cols - 1, Math.floor((building.z + building.depth / 2 + this.half) / this.cell));
+      for (let iz = j0; iz <= j1; iz++) {
+        const row = iz * this.cols;
+        for (let ix = i0; ix <= i1; ix++) {
+          const index = row + ix;
+          if (kind === 'ditch') {
+            this.landSlow[index] = Math.min(this.landSlow[index], ditch.slowMult ?? 1);
+            this.landCost[index] = Math.max(this.landCost[index], ditch.pathCost ?? 1);
+          } else if (kind === 'mound') {
+            this.landSlow[index] = Math.min(this.landSlow[index], mound.slowMult ?? 1);
+            this.landCost[index] = Math.max(this.landCost[index], mound.pathCost ?? 1);
+          } else if (kind === 'road') {
+            this.roadMask[index] = 1;
+            this.landCost[index] = Math.min(this.landCost[index], road.pathCost ?? 1);
+          } else if (kind === 'bridge') {
+            this.bridgeMask[index] = 1;
+            this.roadMask[index] = 1;
+            this.landCost[index] = Math.min(this.landCost[index], road.pathCost ?? 1);
+            this.landSlow[index] = Math.min(this.landSlow[index], 1 / Math.max(0.1, bridge.deckSpeedMult ?? 1));
+          }
+        }
+      }
+    }
+
+    // River and lake water is blocked unless a completed bridge covers the cell.
+    for (let i = 0; i < this.count; i++) {
+      if (this.waterMask[i] && this.bridgeMask[i] !== 1) {
+        this.walkable[i] = 0;
+        this.romanWalkable[i] = 0;
+      }
+    }
+
+    for (const building of this.buildings) {
+      const def = defs[building.type] || {};
+      if (def.unitsPass) continue;
       const opensForTownsfolk = Boolean(def.opensForTownsfolk);
       const isDefense = Boolean(def.defense);
       const climbable = Boolean(def.climbable);
@@ -201,6 +308,8 @@ export class Navigation {
     const padding = this.maxUnitRadius + this.nav.buildingPadding;
     for (const building of this.buildings) {
       const def = defs[building.type];
+      // Update 10: ditches, mounds, roads and bridges can be walked on.
+      if (def && def.unitsPass) continue;
       if (team === 'town' && def && def.opensForTownsfolk) continue;
       if (
         Math.abs(x - building.x) <= building.width / 2 + padding &&
@@ -213,6 +322,7 @@ export class Navigation {
     const index = this.cellAt(x, z);
     if (index < 0) return 'outside';
     if (this.floodActive && this.floodMask[index]) return 'flood';
+    if (this.waterMask[index] && this.bridgeMask[index] !== 1) return 'water';
     const grid = team === 'roman' ? this.romanWalkable : this.walkable;
     if (grid[index] === 0) return 'steep';
     return null;
@@ -311,13 +421,15 @@ export class Navigation {
 
     const goalIx = goalCell % cols;
     const goalIz = (goalCell / cols) | 0;
+    // Roads make a step cheaper than 1, so scale the heuristic to stay admissible.
+    const minCost = Math.min(1, this.landCfg.road?.pathCost ?? 1);
 
     const heuristic = (index) => {
       const ix = index % cols;
       const iz = (index / cols) | 0;
       const dx = Math.abs(ix - goalIx);
       const dz = Math.abs(iz - goalIz);
-      return dx + dz + (SQRT2 - 2) * Math.min(dx, dz);
+      return (dx + dz + (SQRT2 - 2) * Math.min(dx, dz)) * minCost;
     };
 
     gScore[startInfo.cell] = 0;
@@ -349,7 +461,7 @@ export class Navigation {
           // Do not cut the corner between two blocked cells.
           if (this.walkable[cz * cols + nx] === 0 || this.walkable[nz * cols + cx] === 0) continue;
         }
-        const tentative = currentG + stepCost;
+        const tentative = currentG + stepCost * this.landCost[next];
         if (tentative < gScore[next] - 1e-6) {
           cameFrom[next] = current;
           gScore[next] = tentative;
@@ -386,7 +498,7 @@ export class Navigation {
     let i = 0;
     while (i < raw.length) {
       let far = raw.length - 1;
-      while (far > i && !this.lineWalkable(anchor.x, anchor.z, raw[far].x, raw[far].z)) {
+      while (far > i && !this._lineCheap(anchor.x, anchor.z, raw[far].x, raw[far].z)) {
         far--;
       }
       const next = raw[far];
@@ -397,5 +509,26 @@ export class Navigation {
     }
 
     return path.length > 0 ? path : [{ x: goal.x, z: goal.z }];
+  }
+
+  // Straight-line check that keeps paths off slow ground (ditches and mounds) and keeps
+  // a road-to-road stretch on the road so the road's speed bonus is not lost.
+  _lineCheap(x1, z1, x2, z2) {
+    if (!this.lineWalkable(x1, z1, x2, z2)) return false;
+    const startCell = this.cellAt(x1, z1);
+    const goalCell = this.cellAt(x2, z2);
+    const onRoad = startCell >= 0 && goalCell >= 0 && this.roadMask[startCell] === 1 && this.roadMask[goalCell] === 1;
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const length = Math.hypot(dx, dz);
+    const steps = Math.max(1, Math.ceil(length / this.nav.lineCheckStep));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const idx = this.cellAt(x1 + dx * t, z1 + dz * t);
+      if (idx < 0) return false;
+      if (this.landCost[idx] > 1.01 && idx !== goalCell) return false;
+      if (onRoad && this.roadMask[idx] !== 1) return false;
+    }
+    return true;
   }
 }

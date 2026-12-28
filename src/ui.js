@@ -155,7 +155,10 @@ export class UI {
       else if (action === 'stand-down') this.cb.onStandDown?.();
       else if (action === 'train-scout') this.cb.onTrainScout?.();
       else if (action === 'train-soldier') this.cb.onTrainSoldier?.(button.dataset.soldier);
+      else if (action === 'open-sluice') this.cb.onOpenSluiceBuilding?.();
     });
+    this.landToolBtn = document.querySelector('.test-btn[data-test="markTrees"]');
+    this.stoneTestBtn = document.querySelector('.test-btn[data-test="stoneTest"]');
 
     if (this.scoutControls) {
       this.scoutControls.addEventListener('click', (event) => {
@@ -204,6 +207,12 @@ export class UI {
         else if (button.dataset.test === 'spiritDown') this.cb.onLowerSpirit?.();
         else if (button.dataset.test === 'breakGroup') this.cb.onBreakGroup?.();
         else if (button.dataset.test === 'removeKing') this.cb.onRemoveKing?.();
+        // Update 10: land works.
+        else if (button.dataset.test === 'markTrees') this.cb.onLandTool?.('trees');
+        else if (button.dataset.test === 'giveDirt') this.cb.onGiveDirt?.();
+        else if (button.dataset.test === 'openSluice') this.cb.onOpenSluice?.();
+        else if (button.dataset.test === 'washBridge') this.cb.onWashBridge?.();
+        else if (button.dataset.test === 'stoneTest') this.cb.onToggleStoneTest?.();
       });
     }
 
@@ -727,6 +736,20 @@ export class UI {
     if (this.activeType) this._updatePlacementText();
   }
 
+  // Update 10: tree marking tool and stone test button states.
+  setLandTool(tool) {
+    if (!this.landToolBtn) return;
+    const active = tool === 'trees';
+    this.landToolBtn.classList.toggle('is-active', active);
+    this.landToolBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+
+  setStoneTest(on) {
+    if (!this.stoneTestBtn) return;
+    this.stoneTestBtn.classList.toggle('is-active', Boolean(on));
+    this.stoneTestBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
   _updatePlacementText() {
     if (!this.activeType) return;
     const def = this.settings.buildings.types[this.activeType];
@@ -929,6 +952,7 @@ export class UI {
       info.maxWorkers,
       info.hall ? 1 : 0,
       info.isLodge ? 1 : 0,
+      info.sluice ? `${info.sluice.open ? 1 : 0}:${info.sluice.canOpen ? 1 : 0}` : '',
       info.jobs.map((job) => `${job.id}:${job.locked ? 1 : 0}`).join(','),
       info.trainingCamp
         ? info.trainingCamp.options.map((o) => `${o.id}:${o.unlocked ? 1 : 0}:${o.needsSmith ? 1 : 0}`).join(',')
@@ -1009,6 +1033,17 @@ export class UI {
       `);
     }
 
+    if (info.sluice) {
+      parts.push(`
+        <div class="worker-row sluice-row">
+          <span class="worker-label">Sluice</span>
+          <span class="worker-spacer"></span>
+          <span class="worker-count" data-sluice-status></span>
+          <button type="button" class="follow-btn" data-action="open-sluice">Open sluice</button>
+        </div>
+      `);
+    }
+
     if (info.jobs.length > 0) {
       const rows = info.jobs.map((job, index) => `
         <li class="job-row${job.locked ? ' is-locked' : ''}" data-job="${job.id}">
@@ -1051,6 +1086,18 @@ export class UI {
       unassign.title = info.canRemove ? 'Return one civilian to the free pool' : 'No workers here.';
     }
     setText(this.buildingControls.querySelector('[data-worker-count]'), String(info.workers));
+
+    if (info.sluice) {
+      const sluiceBtn = this.buildingControls.querySelector('[data-action="open-sluice"]');
+      const sluiceStatus = this.buildingControls.querySelector('[data-sluice-status]');
+      if (sluiceStatus) setText(sluiceStatus, info.sluice.open ? 'Open · refilling' : 'Closed');
+      if (sluiceBtn) {
+        sluiceBtn.disabled = !info.sluice.canOpen;
+        sluiceBtn.title = info.sluice.canOpen
+          ? 'Open the sluice: water floods the low ground below the dam and the lake refills over a season'
+          : info.sluice.status;
+      }
+    }
 
     if (info.isLodge) {
       const train = this.buildingControls.querySelector('[data-action="train-scout"]');

@@ -262,6 +262,12 @@ export function validatePlacement({ terrain, buildings, typeId, x, z, settings, 
     return { ...context, ok: false, reason: extra.campBlockReason || 'A Roman camp is in the way.' };
   }
 
+  // Update 10: river water, bridges and dams need the right ground under the footprint.
+  if (extra && typeof extra.landCheck === 'function') {
+    const landReason = extra.landCheck({ ...block, maxSlope, baseY, ok: true });
+    if (landReason) return { ...context, ok: false, reason: landReason };
+  }
+
   if (extra && !extra.ok) {
     return { ...context, ok: false, reason: extra.reason };
   }
