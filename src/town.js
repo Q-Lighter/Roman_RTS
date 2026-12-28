@@ -336,7 +336,7 @@ export class Town {
   }
 
   testJumpTier(tier) {
-    const target = tier >= 5 ? 5 : 4;
+    const target = tier >= 7 ? 7 : tier >= 6 ? 6 : tier >= 5 ? 5 : 4;
     const hall = this._hall();
     if (!hall) return { ok: false, reason: 'Place a town hall first.' };
     if (!hall.completed) {
@@ -565,11 +565,11 @@ export class Town {
 
   hornExtraWarningSeconds() {
     let extra = 0;
-    const cfg = this._byTypeCfg('warningHornPost');
     for (const b of this.buildings) {
-      if (b.type === 'warningHornPost' && b.completed && b.health > 0) {
-        extra = Math.max(extra, (this.types.warningHornPost.hornExtraWarningSeconds || 0) + (cfg.hornExtraWarningPerLevel || 0) * this.buildingLevel(b));
-      }
+      const def = this.types[b.type];
+      if (!def || !(def.hornExtraWarningSeconds > 0) || !b.completed || b.health <= 0) continue;
+      const cfg = this._byTypeCfg(b.type);
+      extra = Math.max(extra, (def.hornExtraWarningSeconds || 0) + (cfg.hornExtraWarningPerLevel || 0) * this.buildingLevel(b));
     }
     return extra;
   }
@@ -630,6 +630,11 @@ export class Town {
     const type = this.soldiersCfg.types[typeId];
     if (!type) return false;
     unit.soldierType = typeId;
+    unit.warHorn = Boolean(type.warHorn);
+    unit.testudo = false;
+    unit.shieldBlock = 0;
+    unit.cavalryCounter = 0;
+    unit.siege = false;
     unit.gearQueue = Array.isArray(type.gear) ? type.gear.map((req) => ({ ...req })) : [];
     unit.hasGear = unit.gearQueue.length === 0;
     unit.hasHorse = false;
@@ -688,6 +693,11 @@ export class Town {
     unit.hasGear = true;
     unit.gearNote = null;
     unit.soldierType = null;
+    unit.warHorn = false;
+    unit.testudo = false;
+    unit.shieldBlock = 0;
+    unit.cavalryCounter = 0;
+    unit.siege = false;
     unit.returningToWork = false;
     unit.returningAt = null;
     unit.returnCampUid = 0;
@@ -1161,9 +1171,12 @@ export class Town {
 
   _foodUsePerDay() {
     const base = this._peopleCount() * this.t.foodPerPersonPerDay;
-    const people = this.hasResearch('foodPreserving')
+    let people = this.hasResearch('foodPreserving')
       ? base * this.researchCfg.effects.foodPreservingUseMultiplier
       : base;
+    if (this.hasResearch('winterStores') && this.weather?.seasonId?.() === 'winter') {
+      people *= this.researchCfg.effects.winterStoresFoodUseMultiplier;
+    }
     const horses = this._horseCount() * (this.horseCfg.foodPerDay || 0);
     return people + horses;
   }
@@ -1401,6 +1414,7 @@ export class Town {
         if (alloc.jobId === 'farm') {
           if (this.hasResearch('cropPlots')) rate *= this.researchCfg.effects.cropPlotFarmMultiplier;
           if (this.hasResearch('betterPloughs')) rate *= this.researchCfg.effects.betterPloughsFarmMultiplier;
+          if (this.hasResearch('greatHarvest')) rate *= this.researchCfg.effects.greatHarvestFarmMultiplier;
           // Update 8: crops grow from spring to autumn, not in winter, and follow rain and drought.
           if (weather) rate *= weather.cropMult();
         } else if (alloc.jobId === 'herd' && weather) {

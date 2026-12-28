@@ -226,10 +226,12 @@ export class FogOfWar {
     const bSight = this.sc.buildingSight;
     const list = [];
 
+    const scoutSight = town.hasResearch?.('scoutingSkills')
+      ? (this.settings.research.effects.scoutingSightMultiplier || 1) : 1;
     for (const unit of unitSystem.units) {
       if (unit.dead || unit.team !== 'town') continue;
       if (unit.isScout) {
-        list.push({ x: unit.x, z: unit.z, r: night ? s.scoutNight : s.scoutDay });
+        list.push({ x: unit.x, z: unit.z, r: (night ? s.scoutNight : s.scoutDay) * scoutSight });
       } else if (unit.isKing) {
         list.push({ x: unit.x, z: unit.z, r: night ? s.kingNight : s.kingDay });
       } else if (unit.kind === 'person' && !unit.wounded) {

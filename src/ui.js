@@ -218,6 +218,9 @@ export class UI {
         else if (button.dataset.test === 'stoneTest') this.cb.onToggleStoneTest?.();
         else if (button.dataset.test === 'tier4') this.cb.onJumpTier?.(4);
         else if (button.dataset.test === 'tier5') this.cb.onJumpTier?.(5);
+        else if (button.dataset.test === 'tier6') this.cb.onJumpTier?.(6);
+        else if (button.dataset.test === 'tier7') this.cb.onJumpTier?.(7);
+        else if (button.dataset.test === 'siegeAttack') this.cb.onSiegeAttack?.();
       });
     }
 

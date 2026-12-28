@@ -278,6 +278,10 @@ function startGame() {
       const result = combat.startAttackNow();
       if (!result.ok) ui.notify(result.reason, 'info');
     },
+    onSiegeAttack: () => {
+      const result = combat.startSiegeAttackNow();
+      if (!result.ok) ui.notify(result.reason, 'info');
+    },
     onSpawnStress: () => {
       const result = combat.spawnStressTest();
       if (!result.ok) ui.notify(result.reason, 'info');

@@ -166,6 +166,10 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     hasHorse: Boolean(unit.hasHorse),
     horseDismissed: Boolean(unit.horseDismissed),
     injury: unit.injury ?? null,
+    // Update 11B: testudo, seen-shield block and seen-cavalry counter (optional).
+    testudo: Boolean(unit.testudo),
+    shieldBlock: finite(unit.shieldBlock) ? unit.shieldBlock : 0,
+    cavalryCounter: finite(unit.cavalryCounter) ? unit.cavalryCounter : 0,
   }));
 
   const buildings = state.buildings.map((b) => ({
@@ -247,6 +251,11 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
       regroupReported: Boolean(combat.regroupReported),
       attackInProgress: Boolean(combat.attackInProgress),
       waveStats: combat.waveStats ? { ...combat.waveStats } : null,
+      // Update 11B: what the Romans have seen (optional in older saves).
+      romanSeen: {
+        ranged: finite(combat.romanSeen?.ranged) ? combat.romanSeen.ranged : 0,
+        cavalry: finite(combat.romanSeen?.cavalry) ? combat.romanSeen.cavalry : 0,
+      },
     },
     sight: {
       explored: fog ? fog.exportExplored() : '',
@@ -439,6 +448,9 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
       unit.waveId = finite(su.waveId) ? su.waveId : null;
       unit.guardSpot = copyPoint(su.guardSpot);
       unit.guardFacing = finite(su.guardFacing) ? su.guardFacing : unit.facing;
+      unit.testudo = Boolean(su.testudo);
+      unit.shieldBlock = finite(su.shieldBlock) ? Math.max(0, Math.min(0.85, su.shieldBlock)) : 0;
+      unit.cavalryCounter = finite(su.cavalryCounter) ? Math.max(0, Math.min(0.85, su.cavalryCounter)) : 0;
     }
     if (plainObject(su.campTask) && typeof su.campTask.mode === 'string' && integer(su.campTask.campId)) {
       unit.campTask = {
@@ -469,6 +481,7 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     unitSystem.setFollowing(unit, su.following);
     unitSystem.setWeapon(unit, su.weapon);
     unitSystem.setSoldier(unit, unit.soldierType);
+    unit.warHorn = Boolean(unit.soldierType && settings.combat.soldiers.types[unit.soldierType]?.warHorn);
     unitSystem.setMounted(unit, Boolean(unit.hasHorse && unit.soldierType && settings.combat.soldiers.types[unit.soldierType]?.mounted));
     unitSystem.setSelected(unit, false);
     unitSystem._syncTransform(unit);
@@ -546,6 +559,11 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
   combat.regroupReported = Boolean(sc.regroupReported);
   combat.attackInProgress = Boolean(sc.attackInProgress);
   combat.waveStats = plainObject(sc.waveStats) ? { ...sc.waveStats } : null;
+  combat.romanSeen = {
+    ranged: finite(sc.romanSeen?.ranged) ? Math.max(0, Math.floor(sc.romanSeen.ranged)) : 0,
+    cavalry: finite(sc.romanSeen?.cavalry) ? Math.max(0, Math.floor(sc.romanSeen.cavalry)) : 0,
+  };
+  combat.adaptScanTimer = 0;
 
   // Update 5: explored land, Roman knowledge and scout orders. Old saves have neither.
   if (scouting) {
@@ -732,6 +750,10 @@ function validateUnit(su, settings, index) {
   }
   if (su.tacticBlock !== undefined && (!finite(su.tacticBlock) || su.tacticBlock < 0 || su.tacticBlock > 1)) {
     return `${where}: bad tacticBlock`;
+  }
+  if (su.testudo !== undefined && typeof su.testudo !== 'boolean') return `${where}: bad testudo`;
+  for (const key of ['shieldBlock', 'cavalryCounter']) {
+    if (su[key] !== undefined && (!finite(su[key]) || su[key] < 0 || su[key] > 1)) return `${where}: bad ${key}`;
   }
   for (const key of ['attackRange', 'attackIntervalBase', 'buildingDamageMult']) {
     if (su[key] !== undefined && (!finite(su[key]) || su[key] < 0)) return `${where}: bad ${key}`;
@@ -1198,6 +1220,14 @@ export function validateSnapshot(snapshot, settings) {
   }
   if (c.waveStats !== undefined && c.waveStats !== null && !plainObject(c.waveStats)) {
     return fail('wave stats are not valid');
+  }
+  if (c.romanSeen !== undefined && c.romanSeen !== null) {
+    if (!plainObject(c.romanSeen)) return fail('Roman seen state is not valid');
+    for (const key of ['ranged', 'cavalry']) {
+      if (c.romanSeen[key] !== undefined && (!finite(c.romanSeen[key]) || c.romanSeen[key] < 0)) {
+        return fail('Roman seen state is not valid');
+      }
+    }
   }
   if (snapshot.settingsDayLength !== undefined && snapshot.settingsDayLength !== settings.town.dayLengthSeconds) {
     return fail('save uses a different day length');

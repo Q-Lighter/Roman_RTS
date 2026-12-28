@@ -105,6 +105,9 @@
             <button type="button" class="test-btn" data-test="stoneTest" aria-pressed="false" title="Test only: unlock stone bridge and stone dam without town hall tier 5">Stone test</button>
             <button type="button" class="test-btn" data-test="tier4" title="Test only: jump the town hall to tier 4, finish tier 1–3 research and give resources for tier 4">Tier 4</button>
             <button type="button" class="test-btn" data-test="tier5" title="Test only: jump the town hall to tier 5, finish tier 1–4 research and give resources for tier 5">Tier 5</button>
+            <button type="button" class="test-btn" data-test="tier6" title="Test only: jump the town hall to tier 6, finish tier 1–5 research and give resources for tier 6">Tier 6</button>
+            <button type="button" class="test-btn" data-test="tier7" title="Test only: jump the town hall to tier 7, finish tier 1–6 research and give resources for tier 7">Tier 7</button>
+            <button type="button" class="test-btn" data-test="siegeAttack" title="Test only: grow a camp into a military encampment and start an attack with siege weapons">Siege attack</button>
           </div>
           <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
           <p id="camps-readout" class="intel-readout" aria-live="polite" hidden></p>
@@ -999,6 +1002,99 @@
                   <span class="build-note">4 wood · 4 iron</span>
                 </span>
               </button>
+              <button type="button" class="build-btn" data-building="stoneWatchtower" aria-pressed="false" title="Stone watchtower — tall stone defence. Romans must climb it with ladders or bring siege weapons. Needs Stone watchtower research">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="8" y="10" width="12" height="16" fill="#969188"/>
+                    <rect x="6" y="7" width="16" height="4" fill="#aaa59b"/>
+                    <rect x="6" y="4" width="3" height="3" fill="#8f8b82"/>
+                    <rect x="12.5" y="4" width="3" height="3" fill="#8f8b82"/>
+                    <rect x="19" y="4" width="3" height="3" fill="#8f8b82"/>
+                    <rect x="13" y="16" width="2" height="4" fill="#3e3832"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Stone watchtower</span>
+                  <span class="build-note">25 wood · 30 stone</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="boulderDrop" aria-pressed="false" title="Boulder drop — stone platform that drops boulders on nearby Romans. Needs War horns, boulder drop research">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="3" y="18" width="22" height="6" fill="#8f8b82"/>
+                    <rect x="8" y="13" width="5" height="5" rx="2" fill="#6f6b62"/>
+                    <rect x="15" y="13" width="5" height="5" rx="2" fill="#6f6b62"/>
+                    <rect x="5" y="10" width="18" height="3" fill="#a7a298"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Boulder drop</span>
+                  <span class="build-note">16 wood · 24 stone</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="signalBeacon" aria-pressed="false" title="Signal beacon — warns the town 20 seconds earlier before Roman attacks. Needs Signal beacons research">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="12" y="12" width="4" height="13" fill="#6b543b"/>
+                    <rect x="8" y="23" width="12" height="3" fill="#8f8b82"/>
+                    <polygon points="14,2 20,9 8,9" fill="#ffb347"/>
+                    <polygon points="14,5 17,11 11,11" fill="#ff7a2f"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Signal beacon</span>
+                  <span class="build-note">18 wood · 8 stone</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="greatStoneWall" aria-pressed="false" title="Great stone wall — only siege weapons can damage it; ladders take longer. Needs Great stone wall research">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="2" y="12" width="24" height="13" fill="#969188"/>
+                    <rect x="2" y="8" width="5" height="5" fill="#aaa59b"/>
+                    <rect x="8" y="8" width="5" height="5" fill="#aaa59b"/>
+                    <rect x="15" y="8" width="5" height="5" fill="#aaa59b"/>
+                    <rect x="21" y="8" width="5" height="5" fill="#aaa59b"/>
+                    <rect x="2" y="17" width="24" height="1.5" fill="#7f7a70"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Great stone wall</span>
+                  <span class="build-note">12 wood · 60 stone</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="stoneGatehouse" aria-pressed="false" title="Stone gatehouse — townsfolk pass through; Romans need siege weapons to break it. Needs Great stone wall research">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <rect x="4" y="6" width="6" height="18" fill="#969188"/>
+                    <rect x="18" y="6" width="6" height="18" fill="#969188"/>
+                    <rect x="10" y="5" width="8" height="6" fill="#aaa59b"/>
+                    <rect x="12" y="12" width="4" height="12" fill="#3e3832"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Stone gatehouse</span>
+                  <span class="build-note">24 wood · 70 stone</span>
+                </span>
+              </button>
+
+              <button type="button" class="build-btn" data-building="hillfortRing" aria-pressed="false" title="Hillfort ring — thick ring of stone and bank. Only siege weapons can damage it. Needs Great stone wall research">
+                <span class="build-icon" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" focusable="false">
+                    <polygon points="14,14 26,20 14,26 2,20" fill="#969188"/>
+                    <polygon points="14,9 22,13 14,17 6,13" fill="#7f7a70"/>
+                    <polygon points="14,4 18,9 14,13 10,9" fill="#aaa59b"/>
+                  </svg>
+                </span>
+                <span class="build-copy">
+                  <span class="build-name">Hillfort ring</span>
+                  <span class="build-note">20 wood · 90 stone</span>
+                </span>
+              </button>
+
             </div>
           </div>
         </div>
@@ -1018,7 +1114,7 @@
           <p id="research-summary" class="research-summary"></p>
           <div id="research-upgrade" class="research-upgrade"></div>
           <div id="research-table" class="research-table"></div>
-          <p class="research-note">One research runs at a time. Upgrading the hall needs resources plus 2 research items of the current tier. Every building except the town hall has 3 upgrade levels; the town hall upgrades by tier up to tier 5. Test buttons “Tier 4” and “Tier 5” jump ahead and give resources.</p>
+          <p class="research-note">One research runs at a time. Upgrading the hall needs resources plus 2 research items of the current tier. Every building except the town hall has 3 upgrade levels; the town hall upgrades by tier up to tier 7. Test buttons “Tier 4” to “Tier 7” jump ahead and give resources; “Siege attack” starts an attack with engineers and artillery.</p>
         </div>
       </div>
 

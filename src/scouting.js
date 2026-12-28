@@ -513,7 +513,9 @@ export class ScoutingSystem {
       }
 
       // Report Roman army size when any Romans are in sight of the scout.
-      const sightRadius = (this.night ? this.sc.sight.scoutNight : this.sc.sight.scoutDay) * this._sightMult();
+      const scoutSkillSight = this.town.hasResearch?.('scoutingSkills')
+        ? (this.settings.research.effects.scoutingSightMultiplier || 1) : 1;
+      const sightRadius = (this.night ? this.sc.sight.scoutNight : this.sc.sight.scoutDay) * this._sightMult() * scoutSkillSight;
       let soldiers = 0;
       let scouts = 0;
       for (const other of this.unitSystem.units) {
@@ -546,6 +548,8 @@ export class ScoutingSystem {
     for (const scout of this.unitSystem.units) {
       if (!scout.isScout || scout.dead || scout.wounded) continue;
       const factor = scout.scoutMode === 'quick' ? scoutCfg.detectFactorQuick : scoutCfg.detectFactorCareful;
+      const skillDetect = this.town.hasResearch?.('scoutingSkills')
+        ? (this.settings.research.effects.scoutingDetectFactor || 1) : 1;
       let detectedBy = null;
       let bestDist = Infinity;
       for (const roman of this.unitSystem.units) {
@@ -555,7 +559,7 @@ export class ScoutingSystem {
         if (roman.kind === 'roman') base = this.night ? cfg.spotScoutRangeNight : cfg.spotScoutRangeDay;
         else base = (this.night ? rs.sightNight : rs.sightDay) * 0.7;
         // Fog hides scouts: Roman eyes are shorter in fog.
-        const range = base * factor * this._sightMult() * this._detectMult();
+        const range = base * factor * skillDetect * this._sightMult() * this._detectMult();
         const d = Math.hypot(roman.x - scout.x, roman.z - scout.z);
         if (d <= range && d < bestDist) {
           bestDist = d;

@@ -577,6 +577,14 @@ export class UnitSystem {
       strength: 0,
       isRomanLeader: false,
       warHorn: false,
+      // Update 11B: siege weapons, testudo and what the Romans have seen.
+      siege: false,
+      isArtillery: false,
+      rangedRoman: false,
+      canTestudo: false,
+      testudo: false,
+      shieldBlock: 0,
+      cavalryCounter: 0,
     };
     if (team === 'town') {
       if (isKing) unit.name = 'The King';
@@ -886,7 +894,7 @@ export class UnitSystem {
     if (unit.soldierGear) {
       const gear = unit.soldierGear;
       gear.group.visible = soldier;
-      const shieldAndHelmet = soldier && ['basicSoldier', 'spearWarrior', 'swordsman', 'lightCavalry'].includes(unit.soldierType);
+      const shieldAndHelmet = soldier && ['basicSoldier', 'spearWarrior', 'swordsman', 'lightCavalry', 'nobleHorsemen'].includes(unit.soldierType);
       gear.helmet.visible = shieldAndHelmet;
       gear.shield.visible = shieldAndHelmet;
       gear.javelin.visible = soldier && ['javelinThrower', 'archer'].includes(unit.soldierType);

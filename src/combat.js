@@ -52,6 +52,9 @@ export class CombatSystem {
     this.regroupReported = false;
     this.waveStats = null;
     this.attackInProgress = false;
+    // Update 11B: what the Romans have seen, and the testudo scan timer.
+    this.romanSeen = { ranged: 0, cavalry: 0 };
+    this.adaptScanTimer = 0;
 
     this.healthBars = new HealthBars(scene, settings);
   }
@@ -207,6 +210,11 @@ export class CombatSystem {
     const overCap = Math.max(0, number - capWave + 1);
     const tacticLevel = Math.min(pc.maxTacticLevel || 0, Math.floor(overCap / Math.max(1, pc.tacticEveryWaves || 1)));
     const rawCount = w.baseCount + w.countGrowth * (number - 1);
+    // Update 11B: Romans adapt only to what they have seen: shields against ranged
+    // troops and counters against cavalry.
+    const adapt = r.adapt || {};
+    const seenRanged = (this.romanSeen?.ranged || 0) > 0;
+    const seenCavalry = (this.romanSeen?.cavalry || 0) > 0;
     return {
       overCap,
       capWave,
@@ -215,10 +223,17 @@ export class CombatSystem {
       tacticLevel,
       tacticBlock: Math.min(pc.tacticBlockMax || 0, tacticLevel * (pc.tacticBlockPerLevel || 0)),
       buildingDamageMult: 1 + Math.max(0, tacticLevel - 1) * (pc.tacticBuildingDamagePerLevel || 0),
+      seenRanged,
+      seenCavalry,
+      seenRangedBlock: seenRanged ? (adapt.rangedShieldBlock || 0) : 0,
+      seenCavalryCounter: seenCavalry ? (adapt.cavalryCounter || 0) : 0,
       extraWeights: {
         veteran: pc.extraVeteran || 0,
         cavalry: pc.extraCavalry || 0,
         slinger: pc.extraSlinger || 0,
+        archer: pc.extraArcher || 0,
+        engineer: pc.extraEngineer || 0,
+        artillery: pc.extraArtillery || 0,
       },
     };
   }
@@ -233,6 +248,7 @@ export class CombatSystem {
   // Starts a wave from the Roman camps. Camps limit the count to what they can house.
   // When every camp is gone, the new force marches in from the map edge instead.
   _startWave(now, options = {}) {
+    const siege = Boolean(options.siege);
     this.wave += 1;
     const number = this.wave;
     const w = this.c.waves;
@@ -264,7 +280,7 @@ export class CombatSystem {
       capacity = camps.waveCapacity();
       if (capacity > 0) {
         const count = Math.min(targetCount, room, capacity);
-        const result = camps.spawnWave(count, { waveNumber: number, strength, profile, early });
+        const result = camps.spawnWave(count, { waveNumber: number, strength, profile, early, siege });
         spawned = result.spawned;
         fromCamps = true;
         if (wanted > capacity) camps.noteShortfall(wanted, capacity, now);
@@ -332,6 +348,21 @@ export class CombatSystem {
       this.cb.notify?.(`Test attack: ${result.count} Romans are attacking.`, 'error');
     } else {
       this.cb.notify?.('Test attack: the Roman camps cannot send soldiers yet.', 'error');
+    }
+    return { ok: true, ...result };
+  }
+
+  // Update 11B: test button starts a wave with engineers and artillery.
+  startSiegeAttackNow() {
+    if (this.gameOver) return { ok: false, reason: 'The game is over.' };
+    const now = this._now();
+    if (this.camps) this.camps.ensureTestSiegeCapacity(now);
+    const result = this._startWave(now, { siege: true });
+    if (result.count > 0) {
+      this.attackInProgress = true;
+      this.cb.notify?.(`Test siege attack: ${result.count} Romans are attacking with siege weapons.`, 'error');
+    } else {
+      this.cb.notify?.('Test siege attack: the Roman camps cannot send soldiers yet.', 'error');
     }
     return { ok: true, ...result };
   }
@@ -497,7 +528,7 @@ export class CombatSystem {
     const every = Math.max(1, rc.ladderEvery || 3);
     const profile = options.profile || null;
     const waveId = 'waveId' in options ? options.waveId : (this.wave > 0 ? this.wave : null);
-    const order = ['legionary', 'auxiliary', 'slinger', 'cavalry', 'veteran'];
+    const order = ['legionary', 'auxiliary', 'slinger', 'cavalry', 'veteran', 'archer', 'engineer', 'artillery'];
     let spawned = 0;
     const batch = [];
     for (let i = 0; i < positions.length && spawned < count; i++) {
@@ -559,6 +590,10 @@ export class CombatSystem {
     unit.cavalry = Boolean(type.cavalry);
     unit.isGeneral = Boolean(type.general);
     unit.isRomanLeader = Boolean(type.leader);
+    unit.siege = Boolean(type.siege);
+    unit.isArtillery = Boolean(type.artillery);
+    unit.rangedRoman = Boolean(type.ranged || (type.range || 0) > 3);
+    unit.canTestudo = Boolean(type.canTestudo);
     this.unitSystem.setRomanType?.(unit, unit.romanType);
     return type;
   }
@@ -572,6 +607,10 @@ export class CombatSystem {
     unit.speed = this.c.romans.speed * (type.speedMult || 1);
     unit.armour = Math.min(0.85, (type.armour || 0) + (profile?.armour || 0));
     unit.tacticBlock = profile?.tacticBlock || 0;
+    // Update 11B: adaptation from what Romans have seen, and testudo starts off.
+    unit.shieldBlock = profile?.seenRangedBlock || 0;
+    unit.cavalryCounter = profile?.seenCavalryCounter || 0;
+    unit.testudo = false;
     if (profile && profile.buildingDamageMult) unit.buildingDamageMult *= profile.buildingDamageMult;
     unit.isCampGarrison = Boolean(options.garrison);
     return unit;
@@ -1006,7 +1045,7 @@ export class CombatSystem {
       const defense = this._buildingByUid(step.defenseUid);
       const defenseDef = defense ? this.settings.buildings.types[defense.type] : null;
       if (defense && defense.health > 0 && defenseDef?.defense) {
-        if (defenseDef.climbable) {
+        if (defenseDef.climbable && !unit.siege) {
           if (unit.hasLadder) {
             unit.climbUid = defense.uid;
             unit.climbRemaining = -1;
@@ -1040,7 +1079,7 @@ export class CombatSystem {
     }
 
     // No full route: break a nearby defense, or walk straight at the target.
-    const defense = this._nearestDefense(unit);
+    const defense = this._nearestDefense(unit, Boolean(unit.siege));
     if (defense) {
       unit.breachUid = defense.uid;
       if (this._buildingEdgeDistance(unit, defense) <= this._romanBreachRange(unit)) {
@@ -1187,9 +1226,13 @@ export class CombatSystem {
     const cm = this.morale?.courage;
     unit.attackTimer = (unit.attackIntervalBase || r.attackInterval) * (0.85 + Math.random() * 0.3) * (cm ? cm.intervalMult(unit) : 1);
     const def = this.settings.buildings.types[building.type];
-    // Stone walls cannot be pulled down by hand; soldiers must climb them with ladders.
-    if (def?.climbable) return;
+    // Update 11B: stone defences can only be broken by siege weapons. Other Romans
+    // still climb climbable stone walls with ladders (handled in _romanThink).
+    const stoneDefence = Boolean(def?.defense && def?.material === 'stone');
+    if (def?.climbable && !unit.siege) return;
+    if (stoneDefence && !unit.siege) return;
     let dmg = unit.damage * (unit.buildingDamageMult || 1) * (cm ? cm.damageMult(unit) : 1);
+    if (stoneDefence && unit.siege) dmg *= r.siege?.stoneDamageMult ?? 1;
     if (def?.romanDamageTakenMult !== undefined) dmg *= def.romanDamageTakenMult;
     if ((unit.attackRange || 0) > r.attackRange + 0.01 && this.weather) dmg *= this.weather.rangedMult();
     if (this.land?.highGroundAt(unit.x, unit.z)) dmg *= 1 + this.settings.land.mound.highGroundDamageBonus;
@@ -1267,12 +1310,69 @@ export class CombatSystem {
       building.trapCooldown = def.trapInterval || 3;
       const damage = (def.trapDamage || 0) + (cfg.trapDamagePerLevel || 0) * level;
       for (const roman of targets) this.damageUnit(roman, damage, building);
-      this.cb.notify?.('The rolling log trap hits the Romans.', 'info');
+      this.cb.notify?.(building.type === 'rollingLogTrap'
+        ? 'The rolling log trap hits the Romans.'
+        : `The ${def.label.toLowerCase()} hits the Romans.`, 'info');
+    }
+  }
+
+  // Update 11B: Romans notice town ranged troops and cavalry only when they are in sight.
+  _refreshRomanAdaptation() {
+    const r = this.c.romans;
+    const adapt = r.adapt || {};
+    const testudoCfg = r.testudo || {};
+    const sight = adapt.sightRadius || 26;
+    const town = this.town._soldiers ? this.town._soldiers() : [];
+    const fighters = town.filter((u) => u && !u.dead && !u.wounded && !u.returningToWork && !u.inTraining);
+    const attackers = this.unitSystem.units.filter((u) =>
+      u.isRoman && !u.dead && !u.wounded && !u.isCampGarrison && !u.isRomanScout && !u.routing);
+    let sawRanged = false;
+    let sawCavalry = false;
+    for (const roman of attackers) {
+      for (const soldier of fighters) {
+        const st = this.soldierCfg.types[soldier.soldierType];
+        if (!st) continue;
+        if (Math.hypot(soldier.x - roman.x, soldier.z - roman.z) > sight) continue;
+        if (st.range > 3) sawRanged = true;
+        if (st.mounted || soldier.hasHorse) sawCavalry = true;
+        if (sawRanged && sawCavalry) break;
+      }
+      if (sawRanged && sawCavalry) break;
+    }
+    if (sawRanged && !(this.romanSeen.ranged > 0)) {
+      this.romanSeen.ranged = 1;
+      this.cb.notify?.('The Romans have seen your ranged troops and raise their shields.', 'error');
+    }
+    if (sawCavalry && !(this.romanSeen.cavalry > 0)) {
+      this.romanSeen.cavalry = 1;
+      this.cb.notify?.('The Romans have seen your cavalry and prepare counters.', 'error');
+    }
+    if (!testudoCfg.enabled) return;
+    const allowed = new Set(testudoCfg.types || []);
+    const radius = testudoCfg.allyRadius || 2.4;
+    const minAllies = Math.max(1, testudoCfg.minAllies || 2);
+    const eligible = attackers.filter((u) => allowed.has(u.romanType));
+    for (const u of eligible) {
+      let near = 1;
+      for (const o of eligible) {
+        if (o !== u && Math.hypot(o.x - u.x, o.z - u.z) <= radius) near += 1;
+      }
+      const form = (this.romanSeen.ranged > 0) && near >= minAllies;
+      const type = r.types[u.romanType] || {};
+      const baseSpeed = r.speed * (type.speedMult || 1);
+      if (u.testudo !== form) u.testudo = form;
+      const wantSpeed = baseSpeed * (form ? (testudoCfg.speedMult || 1) : 1);
+      if (Math.abs((u.speed || 0) - wantSpeed) > 1e-6) u.speed = wantSpeed;
     }
   }
 
   _updateRomans(now, dt) {
     const r = this.c.romans;
+    this.adaptScanTimer = Math.max(0, (this.adaptScanTimer || 0) - dt);
+    if (this.adaptScanTimer <= 0) {
+      this.adaptScanTimer = r.adapt?.scanIntervalSeconds || 1;
+      this._refreshRomanAdaptation();
+    }
     for (const unit of this.unitSystem.units) {
       if (!unit.isRoman || unit.dead || unit.wounded) continue;
       if (unit.attackTimer > 0) unit.attackTimer = Math.max(0, unit.attackTimer - dt);
@@ -1694,6 +1794,12 @@ export class CombatSystem {
       unit.attackTimer = type.attackInterval * (0.85 + Math.random() * 0.3) * (courage ? courage.intervalMult(unit) : 1);
       let damage = this._soldierAttackDamage(unit, type);
       if (type.cavalryBonus && target.cavalry) damage *= type.cavalryBonus;
+      // Update 11B: noble horsemen break Roman lines and shock their group.
+      if (type.lineBreak && target && !target.cavalry) {
+        const lb = cfg.lineBreak || {};
+        damage *= lb.damageMult || 1;
+        courage?.shockRoman?.(target, lb.courageDamage || 0);
+      }
       unit.xp = (unit.xp || 0) + cfg.xpPerAttack;
       this.damageUnit(target, damage, unit);
       if (target.dead || target.wounded) {
@@ -1727,11 +1833,18 @@ export class CombatSystem {
       if (inj && inj.damageMult) dmg *= inj.damageMult;
     }
     if (unit.isRoman) {
-      // Armour of the Roman troop type and post-cap waves, and tactics against town ranged fire.
+      // Armour of the Roman troop type and post-cap waves, and tactics/seen shields
+      // against town ranged fire. Seen cavalry counters reduce mounted attacks.
       if (unit.armour > 0) dmg *= 1 - Math.min(0.85, unit.armour);
-      if (unit.tacticBlock > 0 && source && source.soldierType) {
+      if (source && source.soldierType) {
         const st = this.soldierCfg.types[source.soldierType];
-        if (st && st.range > 3) dmg *= 1 - Math.min(0.8, unit.tacticBlock);
+        if (st && st.range > 3) {
+          const block = Math.min(0.85, (unit.tacticBlock || 0) + (unit.shieldBlock || 0));
+          if (block > 0) dmg *= 1 - block;
+          if (unit.testudo) dmg *= this.c.romans.testudo?.damageTakenMult ?? 1;
+        } else if (st && (st.mounted || source.hasHorse) && unit.cavalryCounter > 0) {
+          dmg *= 1 - Math.min(0.8, unit.cavalryCounter);
+        }
       }
     }
     unit.health = Math.max(0, unit.health - dmg);
@@ -1870,8 +1983,13 @@ export class CombatSystem {
   damageBuilding(building, amount, source = null) {
     if (!building || building.destroyed || building.health <= 0 || amount <= 0) return;
     const def = this.settings.buildings.types[building.type];
-    // Stone walls need siege weapons; Roman foot soldiers cannot pull them down by hand.
-    if (def?.climbable && source && source.isRoman) return;
+    // Update 11B: stone defences need siege weapons; Roman foot soldiers cannot pull
+    // them down by hand. Ladder-climbing is separate and still works.
+    const stoneDefence = Boolean(def?.defense && def?.material === 'stone');
+    if ((def?.climbable || stoneDefence) && source && source.isRoman && !source.siege) return;
+    if (stoneDefence && source && source.isRoman && source.siege) {
+      amount *= this.c.romans.siege?.stoneDamageMult ?? 1;
+    }
     building.health = Math.max(0, building.health - amount);
     building.lastDamagedAt = this._now();
     this._lootBuilding(building);

@@ -487,6 +487,19 @@ export class CampSystem {
     return this.waveCapacity() > 0;
   }
 
+  // Update 11B: "Start siege attack" test button. Grow the best camp into a military
+  // encampment so the coming wave includes engineers and artillery.
+  ensureTestSiegeCapacity(now) {
+    const living = this.living();
+    if (living.length === 0) return false;
+    living.sort((a, b) => (this._siteMaxStage(b) - this._siteMaxStage(a)) || (b.stage - a.stage));
+    const camp = living[0];
+    const top = this.stages.length - 1;
+    if (camp.stage < top) this._growCamp(camp, top, now, true);
+    this.cb.notify?.(`Test: the ${camp.siteName} camp is a ${this.stageOf(camp).label.toLowerCase()} and sends a siege attack.`, 'info');
+    return true;
+  }
+
   _pickWaveType(camp, stage, profile) {
     const weights = { ...(stage.troops || { legionary: 1 }) };
     if (profile && profile.overCap > 0) {
@@ -510,7 +523,7 @@ export class CampSystem {
     return 'legionary';
   }
 
-  spawnWave(count, { waveNumber, strength, profile, early }) {
+  spawnWave(count, { waveNumber, strength, profile, early, siege = false }) {
     const camps = this.camps.filter((camp) =>
       !camp.destroyed && this.stageOf(camp).sendsWaves && this.effectiveCapacity(camp) > 0);
     if (camps.length === 0 || count <= 0) return { spawned: 0, capacity: 0, camps: 0, general: false };
@@ -541,12 +554,19 @@ export class CampSystem {
       if (n <= 0) continue;
       const stage = this.stageOf(camp);
       const spots = this._spawnSpots(camp, n);
+      const siegePool = (stage.minSiegeTypes || []).filter((id) => types[id]);
+      const siegeWant = siegePool.length === 0 ? 0
+        : Math.min(n, Math.max(stage.minSiege || 0, siege ? (rc.siege?.testMinSiege || 0) : 0));
+      let siegeCount = 0;
       for (let i = 0; i < n; i++) {
         const spot = spots[i % Math.max(1, spots.length)];
         let typeId;
         if (stage.hasGeneral && i === 0 && !generalSpawned && profile?.allowGeneral !== false) {
           typeId = 'general';
           generalSpawned = true;
+        } else if (siegeCount < siegeWant) {
+          typeId = siegePool[siegeCount % siegePool.length];
+          siegeCount += 1;
         } else {
           typeId = this._pickWaveType(camp, stage, profile);
         }

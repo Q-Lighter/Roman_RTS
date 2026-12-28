@@ -19,6 +19,7 @@ const SOURCE_LABELS = {
   kingNearby: 'The King is nearby',
   walls: 'Strong walls',
   meetingHall: 'Meeting hall',
+  oralHistories: 'Oral histories',
   badWeather: 'Bad weather',
   longFight: 'Long fighting',
   burning: 'Burning buildings',
@@ -282,6 +283,9 @@ export class MoraleSystem {
     }
     if (needsMet && wallScore >= cfg.walls.strongAt) add('walls', SOURCE_LABELS.walls, cfg.walls.perDay);
     if (needsMet && hasHall) add('meetingHall', SOURCE_LABELS.meetingHall, cfg.meetingHallPerDay);
+    if (needsMet && town.hasResearch?.('oralHistories')) {
+      add('oralHistories', SOURCE_LABELS.oralHistories, this.settings.research.effects.oralHistoriesSpiritPerDay || 0);
+    }
 
     // Lowers: bad weather, long fighting, burning buildings and no King.
     const weatherNow = this.weather ? this.weather.current : 'clear';
@@ -911,7 +915,10 @@ export class CourageSystem {
       }
       this._pruneOrRefresh(old, now);
     }
-    const start = Math.max(this.cfg.townStartMin, this._clamp(this.m.spirit ?? 50));
+    let start = Math.max(this.cfg.townStartMin, this._clamp(this.m.spirit ?? 50));
+    if (this.m.town?.hasResearch?.('oralHistories')) {
+      start += this.settings.research.effects.oralHistoriesCourageBonus || 0;
+    }
     const group = {
       id: `town-${this.nextGroupId++}`,
       side: 'town',
@@ -945,7 +952,8 @@ export class CourageSystem {
     const now = this.m._now();
     const cfg = this.cfg;
     const list = (units || []).filter((u) =>
-      u && u.isRoman && !u.dead && !u.isGeneral && !u.groupId);
+      u && u.isRoman && !u.dead && !u.isGeneral && !u.groupId
+      && !this.settings.combat.romans.types[u.romanType]?.siege);
     if (list.length === 0) return [];
     const size = Math.max(2, Math.floor(cfg.romanGroupSize));
     const created = [];
@@ -1263,6 +1271,16 @@ export class CourageSystem {
       this._refreshState(group, now);
     }
     if (affected) this.m.cb.notify?.('The Roman groups waver without their general!', 'error');
+  }
+
+  // Update 11B: noble horsemen shock a Roman group and lower its courage.
+  shockRoman(unit, amount) {
+    if (!unit || !unit.isRoman || !(amount > 0)) return;
+    this._syncMap();
+    const group = this.groupOf(unit);
+    if (!group || group.side !== 'roman') return;
+    group.courage = this._clamp(group.courage - amount);
+    this._refreshState(group, this.m._now());
   }
 
   // ---------- Per-frame group update ----------
