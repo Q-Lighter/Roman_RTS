@@ -115,6 +115,10 @@ function startGame() {
   let suppressCloseSave = false;
   let dayNightInfo = null;
   let wasDirectControl = true;
+  // Update 13: saved control groups and the building alert cooldown map.
+  const savedGroups = new Map();
+  const buildingAlertAt = new Map();
+  let lastMinimapAt = -Infinity;
 
   let town;
   let ui;
@@ -148,6 +152,8 @@ function startGame() {
     },
     onGameOver: (reason) => handleGameOver(reason),
     onMajorEvent: (kind, unit) => handleMajorEvent(kind, unit),
+    onBuildingAttacked: (building, source) => handleBuildingAttacked(building, source),
+    onWaveStarted: (info) => handleWaveStarted(info),
   });
   scouting = new ScoutingSystem({
     scene, terrain, nav, settings: SETTINGS, unitSystem, town, combat, fog,
@@ -465,6 +471,10 @@ function startGame() {
     onTogglePause: () => setPaused(!timePaused),
     onSetSpeed: (speed) => setGameSpeed(speed),
     onOpenMenu: () => handleOpenMenu(),
+    // Update 13: minimap, alerts and the compass.
+    onMinimapMove: (x, z) => cameraRig.focusOn(x, z),
+    onAlertJump: (x, z) => jumpToAlert(x, z),
+    onResetCamera: () => resetCameraView(),
   });
 
   // Update 8: seasons, weather, floods, wildfire, snow tracks and shortages.
@@ -536,6 +546,10 @@ function startGame() {
     onPointerUp: handlePointerUp,
     onPointerCancel: handlePointerCancel,
     onBlur: handleWindowBlur,
+    // Update 13: camera orbiting, zoom and middle-button drag.
+    onMiddleDrag: (dx) => cameraRig.rotateByDegrees(-dx * SETTINGS.camera.middleDragRotateDegPerPx),
+    onCameraRotate: (degrees) => cameraRig.rotateByDegrees(degrees),
+    onCameraZoom: (delta) => cameraRig.zoomBy(delta),
   });
 
   saveMenu = new SaveMenu(SETTINGS, {
@@ -822,6 +836,11 @@ function startGame() {
     const report = records.archiveGame(reason);
     ui.closeResearch();
     ui.closeRecords();
+    ui.closeHelp();
+    ui.closeBuildMenu();
+    ui.closeTopDetail();
+    ui.clearAlerts();
+    buildingAlertAt.clear();
     cancelDrag();
     if (state.buildMode) cancelBuildMode();
     state.selection.clear();
@@ -1287,6 +1306,146 @@ function startGame() {
     syncSelection();
   }
 
+  // ---------- Update 13: alerts, minimap jumps, groups and camera reset ----------
+
+  function defaultCameraSpot() {
+    const hall = town._hall();
+    if (hall) return { x: hall.x, z: hall.z };
+    return { x: SETTINGS.camera.start.x, z: SETTINGS.camera.start.z };
+  }
+
+  function jumpToAlert(x, z) {
+    if (Number.isFinite(x) && Number.isFinite(z)) {
+      cameraRig.focusOn(x, z);
+    } else {
+      const spot = defaultCameraSpot();
+      cameraRig.focusOn(spot.x, spot.z);
+    }
+    ui.closeTopDetail();
+  }
+
+  function resetCameraView() {
+    cameraRig.resetView();
+    ui.updateCompass(cameraRig.yawDeg);
+  }
+
+  // Short alert: a building is under Roman attack. Clicking it jumps to the building.
+  function handleBuildingAttacked(building, source) {
+    if (!building || !sessionStarted || state.gameOver) return;
+    if (!source || !source.isRoman) return;
+    const now = performance.now();
+    const last = buildingAlertAt.get(building.uid) ?? -Infinity;
+    if (now - last < SETTINGS.ui.buildingAlertCooldownMs) return;
+    buildingAlertAt.set(building.uid, now);
+    ui.pushAlert({
+      id: `building:${building.uid}`,
+      text: `${building.label} under attack`,
+      tone: 'attack',
+      target: () => ({ x: building.x, z: building.z }),
+    });
+  }
+
+  function handleWaveStarted(info) {
+    if (!sessionStarted || state.gameOver) return;
+    const count = info?.count || 0;
+    ui.pushAlert({
+      id: 'roman-wave',
+      text: count > 0 ? `Romans attack! ${count} ${count === 1 ? 'soldier is' : 'soldiers are'} coming` : 'Romans attack!',
+      tone: 'attack',
+      target: () => {
+        const roman = unitSystem.units.find((unit) => unit.isRoman && !unit.dead && !unit.wounded && !unit.hiddenByFog);
+        if (roman) return { x: roman.x, z: roman.z };
+        return defaultCameraSpot();
+      },
+    });
+  }
+
+  function unitTypeKey(unit) {
+    if (unit.isKing) return 'king';
+    if (unit.isScout) return 'scout';
+    if (unit.soldierType) return `soldier:${unit.soldierType}`;
+    return 'person';
+  }
+
+  // Ctrl+click selects every unit of the same type that is visible on screen.
+  function selectSameTypeOnScreen(source) {
+    if (!source) return;
+    const key = unitTypeKey(source);
+    const hits = [];
+    for (const unit of unitSystem.units) {
+      if (!canSelectDirectly(unit) || unitTypeKey(unit) !== key) continue;
+      const point = unitScreenPosition(unit);
+      if (!point.visible) continue;
+      if (point.x < 0 || point.x > window.innerWidth || point.y < 0 || point.y > window.innerHeight) continue;
+      hits.push(unit);
+    }
+    if (hits.length === 0) hits.push(source);
+    state.selectedBuilding = null;
+    state.selection.clear();
+    for (const unit of hits) state.selection.add(unit);
+    syncSelection();
+    ui.notify(`${hits.length} ${hits.length === 1 ? 'unit' : 'units'} of this type selected on screen.`, 'info');
+  }
+
+  // Backquote selects all soldiers; if there are none yet, it selects the King.
+  function selectAllTroops() {
+    let troops = unitSystem.units.filter((unit) => canSelectDirectly(unit) && unit.soldierType);
+    if (troops.length === 0) troops = unitSystem.units.filter((unit) => canSelectDirectly(unit) && unit.isKing);
+    if (troops.length === 0) {
+      ui.notify('No troops to select.', 'info');
+      return;
+    }
+    state.selectedBuilding = null;
+    state.selection.clear();
+    for (const unit of troops) state.selection.add(unit);
+    syncSelection();
+  }
+
+  function saveGroup(number) {
+    const selected = unitSystem.units.filter((unit) => state.selection.has(unit) && canSelectDirectly(unit));
+    if (selected.length === 0) {
+      ui.notify('Select units before saving a group.', 'info');
+      return;
+    }
+    savedGroups.set(number, selected.map((unit) => unit.id));
+    ui.notify(`Group ${number} saved: ${selected.length} ${selected.length === 1 ? 'unit' : 'units'}.`, 'info');
+  }
+
+  function recallGroup(number) {
+    const ids = savedGroups.get(number);
+    if (!ids || ids.length === 0) {
+      ui.notify(`Group ${number} is not saved.`, 'info');
+      return;
+    }
+    const idSet = new Set(ids);
+    const units = unitSystem.units.filter((unit) => idSet.has(unit.id) && canSelectDirectly(unit));
+    if (units.length === 0) {
+      savedGroups.delete(number);
+      ui.notify(`Group ${number} has no units left.`, 'info');
+      return;
+    }
+    state.selectedBuilding = null;
+    state.selection.clear();
+    for (const unit of units) state.selection.add(unit);
+    syncSelection();
+  }
+
+  function changeSpeedBy(direction) {
+    const speeds = SETTINGS.time.speeds;
+    let index = speeds.indexOf(gameSpeed);
+    if (index < 0) index = 0;
+    const next = Math.max(0, Math.min(speeds.length - 1, index + direction));
+    setGameSpeed(speeds[next]);
+  }
+
+  function groupIndexForCode(code) {
+    const controls = SETTINGS.controls;
+    let index = controls.groupDigitKeys.indexOf(code);
+    if (index >= 0) return index + 1;
+    index = controls.groupNumpadKeys.indexOf(code);
+    return index >= 0 ? index + 1 : 0;
+  }
+
   // ---------- Input callbacks ----------
 
   function handleKeyDown(event) {
@@ -1301,6 +1460,10 @@ function startGame() {
       }
       return;
     }
+    if (ui.isHelpOpen()) {
+      if (event.code === SETTINGS.controls.cancelKey) ui.closeHelp();
+      return;
+    }
     if (ui.isRecordsOpen()) {
       if (event.code === SETTINGS.controls.cancelKey) ui.closeRecords();
       return;
@@ -1310,12 +1473,17 @@ function startGame() {
       return;
     }
     if (state.gameOver) return;
-    if (event.code === SETTINGS.controls.pauseKey) {
-      event.preventDefault();
-      if (!event.repeat) setPaused(!timePaused);
-      return;
-    }
-    if (event.code === SETTINGS.controls.cancelKey) {
+    const controls = SETTINGS.controls;
+    if (event.code === controls.cancelKey) {
+      // Esc backs out one step at a time.
+      if (ui.isTopDetailOpen()) {
+        ui.closeTopDetail();
+        return;
+      }
+      if (ui.isBuildMenuOpen()) {
+        ui.closeBuildMenu();
+        return;
+      }
       if (state.drag) {
         cancelDrag();
         return;
@@ -1337,31 +1505,76 @@ function startGame() {
       }
       return;
     }
+    if (event.code === controls.testPanelKey && event.shiftKey) {
+      event.preventDefault();
+      if (!event.repeat) ui.toggleTestPanel();
+      return;
+    }
+    if (event.code === controls.pauseKey) {
+      event.preventDefault();
+      if (!event.repeat) setPaused(!timePaused);
+      return;
+    }
     if (event.repeat) return;
-    if (event.code === SETTINGS.controls.intelKey) {
+    if (controls.speedDownKeys.includes(event.code)) {
+      event.preventDefault();
+      changeSpeedBy(-1);
+      return;
+    }
+    if (controls.speedUpKeys.includes(event.code)) {
+      event.preventDefault();
+      changeSpeedBy(1);
+      return;
+    }
+    if (event.code === controls.buildMenuKey) {
+      event.preventDefault();
+      if (ui.isBuildMenuOpen()) {
+        ui.closeBuildMenu();
+      } else {
+        if (state.buildMode) cancelBuildMode();
+        ui.openBuildMenu();
+      }
+      return;
+    }
+    if (event.code === controls.selectAllTroopsKey) {
+      event.preventDefault();
+      selectAllTroops();
+      return;
+    }
+    const groupNumber = groupIndexForCode(event.code);
+    if (groupNumber > 0) {
+      event.preventDefault();
+      if (event.shiftKey) saveGroup(groupNumber);
+      else if (ui.isBuildMenuOpen()) ui.pickBuildMenuItem(event.code);
+      else recallGroup(groupNumber);
+      return;
+    }
+    if (ui.isBuildMenuOpen() && ui.pickBuildMenuItem(event.code)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.code === controls.intelKey) {
       toggleIntelTest();
       return;
     }
-    if (event.code === SETTINGS.controls.followKey) {
+    if (event.code === controls.followKey) {
       handleAskFollow();
       return;
     }
-    if (event.code === SETTINGS.controls.dismissKey) {
+    if (event.code === controls.dismissKey) {
       handleDismissFollowers();
       return;
     }
-    if (event.code === SETTINGS.controls.markTreesKey) {
+    if (event.code === controls.markTreesKey && !event.shiftKey) {
       toggleLandTool('trees');
       return;
     }
-    if (state.buildMode && event.code === SETTINGS.controls.rotateKey) {
+    if (state.buildMode && event.code === controls.rotateKey) {
       state.buildRotation = (state.buildRotation + 1) % SETTINGS.buildings.rotationSteps;
       ui.setBuildRotation(state.buildRotation);
       refreshPreview();
       return;
     }
-    const type = SETTINGS.controls.buildKeys[event.code];
-    if (type) toggleBuildMode(type);
   }
 
   function handlePointerDown(event) {
@@ -1370,6 +1583,8 @@ function startGame() {
     if (active && active !== document.body && typeof active.blur === 'function') {
       active.blur();
     }
+    ui.closeTopDetail();
+    if (ui.isBuildMenuOpen()) ui.closeBuildMenu();
 
     if (event.button === 0) {
       if (state.buildMode) {
@@ -1432,8 +1647,12 @@ function startGame() {
     updateCursor();
 
     const travelled = Math.hypot(drag.currentX - drag.startX, drag.currentY - drag.startY);
+    const ctrlClick = Boolean(event.ctrlKey || event.metaKey) && !drag.additive;
     if (drag.dragging || travelled >= SETTINGS.units.dragThresholdPx) {
-      selectInBox(dragRect(drag), drag.additive);
+      selectInBox(dragRect(drag), drag.additive || ctrlClick);
+    } else if (ctrlClick && pickUnitAt(drag.startX, drag.startY)) {
+      // Ctrl+click selects all of that unit type that is on screen.
+      selectSameTypeOnScreen(pickUnitAt(drag.startX, drag.startY));
     } else if (selectedScouts().length > 0 && !drag.additive &&
       selectedScouts().length === unitSystem.units.filter((u) => state.selection.has(u) && canSelectDirectly(u)).length &&
       !state.selectedBuilding &&
@@ -1493,6 +1712,22 @@ function startGame() {
     if (kind === 'hallUpgrade') records.syncMilestones();
     else if (kind === 'winterSurvived') records.addMilestone('winterSurvived');
     else if (kind === 'campDestroyed') records.addMilestone('firstCampDestroyed');
+    // Update 13: short alerts for fires and the fall of the King. Clicking jumps there.
+    if (kind === 'fire' && unit) {
+      ui.pushAlert({
+        id: `fire:${unit.uid}`,
+        text: `${unit.label} on fire`,
+        tone: 'warning',
+        target: () => ({ x: unit.x, z: unit.z }),
+      });
+    } else if (kind === 'death' && unit && unit.isKing) {
+      ui.pushAlert({
+        id: 'king-fallen',
+        text: 'The King has fallen',
+        tone: 'attack',
+        target: () => ({ x: unit.x, z: unit.z }),
+      });
+    }
     // Trees felled and carts delivered happen often; they are saved with the next autosave.
     if (kind === 'treeFelled' || kind === 'cartDelivered') return;
     queueAutosave(kind);
@@ -1615,6 +1850,14 @@ function startGame() {
     wasDirectControl = town.directControl;
     saveMenu.hide();
     ui.closeResearch();
+    ui.closeHelp();
+    ui.closeBuildMenu();
+    ui.closeTopDetail();
+    ui.clearAlerts();
+    buildingAlertAt.clear();
+    savedGroups.clear();
+    lastMinimapAt = -Infinity;
+    resetCameraView();
     toggleIntelTest(false);
     toggleCampsTest(false);
     ui.updateCamps(camps.getSummary());
@@ -1719,6 +1962,9 @@ function startGame() {
     if (!sessionStarted) return;
     if (!menuOpen) saveNow('menu');
     ui.closeResearch();
+    ui.closeHelp();
+    ui.closeBuildMenu();
+    ui.closeTopDetail();
     menuOpen = true;
     cancelDrag();
     if (state.buildMode) cancelBuildMode();
@@ -1918,7 +2164,8 @@ function startGame() {
     }
 
     // The camera always uses real time, so you can look around while paused.
-    if (!menuOpen) cameraRig.update(dt, input.getPanVector());
+    if (!menuOpen) cameraRig.update(dt, input.getPanVector(), input.getRotateVector());
+    ui.updateCompass(cameraRig.yawDeg);
     if (!menuOpen && !state.gameOver) {
       const gameDt = timePaused ? 0 : dt * gameSpeed;
       if (gameDt > 0) {
@@ -1959,10 +2206,22 @@ function startGame() {
     ui.updateTown({ ...town.getSummary(), phase: dayNightInfo.phase });
     ui.updateResearch(town.getResearchInfo());
     ui.updateCombat(combat.getStatus());
+    ui.updateScouting(scouting.playerReport);
     ui.updateCamps(camps.getSummary());
     weatherUiTick();
     ui.updateTestInfo({ fps, units: unitSystem.units.length });
     refreshPanel();
+    if (!menuOpen && now - lastMinimapAt >= SETTINGS.ui.minimapUpdateMs) {
+      lastMinimapAt = now;
+      ui.drawMinimap({
+        terrain,
+        fog,
+        buildings: state.buildings,
+        camps: camps.living().filter((camp) => campKnownAt(camp)).map((camp) => ({ x: camp.x, z: camp.z })),
+        units: unitSystem.units,
+        camera: { x: cameraRig.target.x, z: cameraRig.target.z, yawRad: cameraRig.yaw },
+      });
+    }
     combat.updateHealthBars(cameraRig.camera);
 
     renderer.render(scene, cameraRig.camera);
@@ -1985,6 +2244,13 @@ function startGame() {
       setWeather: (type) => handleSetWeather(type),
       openResearch: () => ui.openResearch(),
       closeResearch: () => ui.closeResearch(),
+      // Update 13 test helpers.
+      saveGroup: (n) => saveGroup(n),
+      recallGroup: (n) => recallGroup(n),
+      selectAllTroops: () => selectAllTroops(),
+      selectSameTypeOnScreen: (unit) => selectSameTypeOnScreen(unit),
+      jumpToAlert: (x, z) => jumpToAlert(x, z),
+      resetCameraView: () => resetCameraView(),
       orderScoutLook: (x, z) => scouting.orderLook(selectedScouts(), x, z),
       worldToScreen: (x, z, lift = 1) => worldToScreenPoint(x, z, lift),
       unitScreen: (id) => {

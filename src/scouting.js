@@ -779,7 +779,7 @@ export class ScoutingSystem {
     if (this.playerReport) {
       const r = this.playerReport;
       text += r.regrouping
-        ? ` · Scout report: Romans regrouping, next attack in about ${r.restDays || 1} ${(r.restDays || 1) === 1 ? 'day' : 'days'}`
+        ? ' · Scout report: Romans regrouping after a heavy defeat'
         : ` · Scout report: ${r.soldiers} soldiers, ${r.scouts} scouts`;
     }
     const mine = this.unitSystem.units.filter((u) => u.isScout && !u.dead).length;

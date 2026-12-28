@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
     <meta name="color-scheme" content="dark">
     <meta name="description" content="South West Devon: build a town, explore the land with scouts and hold off the Romans.">
     <title>South West Devon · First Romans</title>
@@ -11,139 +11,51 @@
   </head>
   <body>
     <main id="app">
-      <canvas id="scene" aria-label="3D test terrain"></canvas>
+      <canvas id="scene" aria-label="3D game map"></canvas>
 
       <div id="hud">
-        <div class="left-stack">
-        <section class="brand panel" aria-label="About and controls">
-          <div class="brand-kicker">
-            <span class="kicker">South West Devon</span>
-            <span class="tag">Update 9</span>
+        <header id="topbar" class="top-bar panel" aria-label="Town overview">
+          <span class="top-brand">South West Devon</span>
+          <button type="button" id="top-resources" class="top-item" data-top-detail="resources" title="Stores. Click for details.">
+            <span class="top-item-label">Stores</span>
+            <span class="top-res"><span class="ledger-dot dot-wood" aria-hidden="true"></span><b id="top-wood">260</b></span>
+            <span class="top-res"><span class="ledger-dot dot-food" aria-hidden="true"></span><b id="top-food">70</b></span>
+            <span class="top-res"><span class="ledger-dot dot-water" aria-hidden="true"></span><b id="top-water">80</b></span>
+            <span id="top-extra-res" class="top-extra" hidden></span>
+          </button>
+          <button type="button" id="top-people" class="top-item" data-top-detail="people" title="People and housing. Click for details.">
+            <span class="top-item-label">People</span>
+            <span class="top-item-value"><b id="top-people-free">10</b><span class="top-muted">/</span><span id="top-people-total">10</span></span>
+          </button>
+          <button type="button" id="top-spirit" class="top-item" data-top-detail="spirit" title="Town spirit. Click for details.">
+            <span class="top-item-label">Spirit</span>
+            <span class="top-item-value"><b id="top-spirit-value">70</b><small id="top-spirit-level" data-level="steady">Steady</small></span>
+          </button>
+          <button type="button" id="top-day" class="top-item" data-top-detail="day" title="Season, day and weather. Click for details.">
+            <span class="top-item-value"><span id="top-season">Spring</span> <span id="top-season-day">1</span>/<span id="top-season-len">6</span><span class="top-sep">·</span>Day <b id="top-day-num">1</b><span class="top-sep">·</span><span id="top-phase">Dawn</span></span>
+          </button>
+          <button type="button" id="top-roman" class="top-item top-roman" data-top-detail="roman" data-tone="none" title="Roman sightings. Click for details.">
+            <span class="top-roman-dot" aria-hidden="true"></span>
+            <span id="top-roman-text">No Roman sightings</span>
+          </button>
+          <div class="top-right">
+            <div class="top-time" role="group" aria-label="Pause and game speed">
+              <button type="button" class="time-btn time-pause" id="pause-btn" data-time-action="pause" aria-pressed="false" title="Pause or resume (Space)">Pause</button>
+              <button type="button" class="time-btn is-active" data-speed="1" aria-pressed="true" title="Normal speed">1x</button>
+              <button type="button" class="time-btn" data-speed="2" aria-pressed="false" title="Double speed">2x</button>
+              <button type="button" class="time-btn" data-speed="3" aria-pressed="false" title="Triple speed">3x</button>
+            </div>
+            <button type="button" id="records-open-btn" class="top-btn" title="Open soldier records, Top 20, Champions, memorial, weapons and people">Records</button>
+            <button type="button" id="help-open-btn" class="top-btn" title="Show all controls (keyboard, mouse and touchpad)">Help</button>
+            <button type="button" id="menu-open-btn" class="top-btn" title="Open the main menu">Menu</button>
           </div>
-          <h1>First Romans</h1>
-          <p class="brand-copy">Gather, build and grow the town through day and night, and through four seasons of weather. Keep the town's spirit high so work goes well, lead soldier groups whose courage can break and rally, and strike Roman centurions, standard bearers and generals to turn a battle. Upgrade the town hall, train soldiers, raid Roman camps and hold the tribe against waves that grow in strength.</p>
-          <div class="rule" aria-hidden="true"></div>
-          <dl class="controls">
-            <div class="control-row">
-              <dt><kbd>WASD</kbd><span class="or">/</span><kbd>Arrows</kbd></dt>
-              <dd>Move camera</dd>
-            </div>
-            <div class="control-row">
-              <dt>Screen edges</dt>
-              <dd>Move camera</dd>
-            </div>
-            <div class="control-row">
-              <dt>Click <span class="or">/</span> drag</dt>
-              <dd>Select units</dd>
-            </div>
-            <div class="control-row">
-              <dt>Right-click</dt>
-              <dd>Move units or followers</dd>
-            </div>
-            <div class="control-row">
-              <dt><kbd>F</kbd><span class="or">/</span><kbd>G</kbd></dt>
-              <dd>Follow me <span class="or">/</span> dismiss</dd>
-            </div>
-            <div class="control-row">
-              <dt>Click building</dt>
-              <dd>Assign workers, set jobs</dd>
-            </div>
-            <div class="control-row">
-              <dt>Town hall</dt>
-              <dd>Repairers, call to arms, research</dd>
-            </div>
-            <div class="control-row">
-              <dt>Scout</dt>
-              <dd>Click ground to look <span class="or">/</span> <kbd>M</kbd> shows intel</dd>
-            </div>
-            <div class="control-row">
-              <dt>Soldier</dt>
-              <dd>Right-click ground to move <span class="or">/</span> Roman, camp or cart to attack</dd>
-            </div>
-            <div class="control-row">
-              <dt>Raid camp</dt>
-              <dd>Attack, steal supplies or burn <span class="or">/</span> retreat</dd>
-            </div>
-            <div class="control-row">
-              <dt><kbd>1</kbd>–<kbd>0</kbd><kbd>R</kbd><kbd>Esc</kbd></dt>
-              <dd>Build <span class="or">/</span> rotate <span class="or">/</span> cancel</dd>
-            </div>
-            <div class="control-row">
-              <dt><kbd>Space</kbd></dt>
-              <dd>Pause <span class="or">/</span> resume</dd>
-            </div>
-          </dl>
-        </section>
-        <section class="test-panel panel" aria-label="Test controls">
-          <div class="test-head">
-            <span class="test-title">Test</span>
-            <span class="test-perf"><b id="hud-fps">--</b> FPS · <b id="hud-units">11</b> units</span>
-          </div>
-          <div class="test-actions">
-            <button type="button" class="test-btn" data-test="attack" title="Start the next Roman attack now">Attack now</button>
-            <button type="button" class="test-btn" data-test="spawn300" title="Spawn 300 Roman units for the stress test">Spawn 300 units</button>
-            <button type="button" class="test-btn" data-test="resources" title="Fill the town stores with resources for testing">Give resources</button>
-            <button type="button" class="test-btn" data-test="intel" aria-pressed="false" title="Reveal the whole map and show what the Romans know (M)">Show intel</button>
-            <button type="button" class="test-btn" data-test="showCamps" aria-pressed="false" title="Show every Roman camp on the map and list what each one holds">Show camps</button>
-            <button type="button" class="test-btn" data-test="campStage" title="Move every living Roman camp on to its next stage">Grow camps</button>
-            <button type="button" class="test-btn" data-test="season" title="Move on to the next season (each season lasts 6 days)">Next season</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="clear" title="Set clear weather and stop any warning">Clear</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="rain" title="Start rain now">Rain</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="fog" title="Start fog now">Fog</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="snow" title="Start snow now">Snow</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="drought" title="Start a drought now">Drought</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="flood" title="Start a flood now: low ground is blocked">Flood</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="wildfire" title="Start a wildfire now (works even in year one)">Wildfire</button>
-            <button type="button" class="test-btn" data-test="spiritUp" title="Raise town spirit by 10">Raise spirit</button>
-            <button type="button" class="test-btn" data-test="spiritDown" title="Lower town spirit by 10">Lower spirit</button>
-            <button type="button" class="test-btn" data-test="breakGroup" title="Break a soldier group now: the selected group, or the first town group">Break group</button>
-            <button type="button" class="test-btn" data-test="removeKing" title="Remove the King. With a finished town hall the people hold an election">Remove King</button>
-            <button type="button" class="test-btn" data-test="markTrees" aria-pressed="false" title="Mark trees to be felled: click a tree to mark it, click it again to clear (T)">Mark trees</button>
-            <button type="button" class="test-btn" data-test="giveDirt" title="Add dirt to the stores for mounds and earth dams">Give dirt</button>
-            <button type="button" class="test-btn" data-test="openSluice" title="Open the first finished dam's sluice to flood the low ground below it">Open sluice</button>
-            <button type="button" class="test-btn" data-test="washBridge" title="Wash away a wooden bridge as a flood would">Wash bridge</button>
-            <button type="button" class="test-btn" data-test="stoneTest" aria-pressed="false" title="Test only: unlock stone bridge and stone dam without town hall tier 5">Stone test</button>
-            <button type="button" class="test-btn" data-test="tier4" title="Test only: jump the town hall to tier 4, finish tier 1–3 research and give resources for tier 4">Tier 4</button>
-            <button type="button" class="test-btn" data-test="tier5" title="Test only: jump the town hall to tier 5, finish tier 1–4 research and give resources for tier 5">Tier 5</button>
-            <button type="button" class="test-btn" data-test="tier6" title="Test only: jump the town hall to tier 6, finish tier 1–5 research and give resources for tier 6">Tier 6</button>
-            <button type="button" class="test-btn" data-test="tier7" title="Test only: jump the town hall to tier 7, finish tier 1–6 research and give resources for tier 7">Tier 7</button>
-            <button type="button" class="test-btn" data-test="siegeAttack" title="Test only: grow a camp into a military encampment and start an attack with siege weapons">Siege attack</button>
-            <button type="button" class="test-btn" data-test="giveXp" title="Test only: give a selected soldier (or the first soldier) experience, strength and health">Give XP</button>
-            <button type="button" class="test-btn" data-test="endGame" title="Test only: end the current game and show the game over screen">End game</button>
-          </div>
-          <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
-          <p id="camps-readout" class="intel-readout" aria-live="polite" hidden></p>
-        </section>
-        <section class="time-panel panel" aria-label="Time controls">
-          <div class="time-head">
-            <span class="time-title">Time</span>
-            <span class="time-state" id="time-state" aria-live="polite">1x speed</span>
-          </div>
-          <div class="time-actions" role="group" aria-label="Pause and game speed">
-            <button type="button" class="time-btn time-pause" id="pause-btn" data-time-action="pause" aria-pressed="false" title="Pause or resume (Space)">Pause</button>
-            <button type="button" class="time-btn is-active" data-speed="1" aria-pressed="true" title="Normal speed">1x</button>
-            <button type="button" class="time-btn" data-speed="2" aria-pressed="false" title="Double speed">2x</button>
-            <button type="button" class="time-btn" data-speed="3" aria-pressed="false" title="Triple speed">3x</button>
-            <button type="button" class="time-btn time-menu" id="menu-open-btn" data-time-action="menu" title="Open the main menu">Menu</button>
-          </div>
-        </section>
-        </div>
+        </header>
 
-        <aside class="right-stack">
-          <section class="ledger panel town-panel" aria-label="Town stores and people">
-            <div class="town-head">
-              <h2>Town</h2>
-              <span class="day-badge" title="One day lasts 5 minutes, with a full day and night cycle">Day <b id="hud-day">1</b> · <span id="hud-phase">Dawn</span></span>
-            </div>
-            <div class="season-row">
-              <span class="season-badge" title="Each season lasts 6 days. Crops grow from spring to autumn, not in winter."><b id="hud-season">Spring</b> · day <b id="hud-season-day">1</b>/<span id="hud-season-len">6</span></span>
-              <span class="weather-badge" id="hud-weather-badge" title="Current weather"><b id="hud-weather">Clear</b></span>
-            </div>
-            <div class="town-progress">
-              <span class="tier-badge" title="Town hall tier">Town hall tier <b id="hud-tier">1</b></span>
-              <button type="button" id="research-open-btn" class="research-open-btn" title="Open research and town hall upgrades">Research</button>
-              <button type="button" id="records-open-btn" class="research-open-btn" title="Open soldier records, Top 20, Champions, memorial, weapons and people">Records</button>
-            </div>
+        <div id="top-detail" class="top-detail panel" role="dialog" aria-label="Details" hidden>
+          <button type="button" id="top-detail-close" class="panel-x" aria-label="Close details" title="Close details">×</button>
+          <section id="detail-resources" class="detail-section" hidden>
+            <h3>Stores</h3>
+            <p class="detail-line">Town hall tier <b id="hud-tier">1</b></p>
             <p id="hud-research" class="research-mini" aria-live="polite" hidden></p>
             <ul class="resources">
               <li class="resource-row" id="res-row-wood">
@@ -213,6 +125,11 @@
                 <span class="res-use" id="hud-iron-use"></span>
               </li>
             </ul>
+            <p id="hud-shortages" class="shortage-line" data-level="ok" aria-live="polite">No shortages</p>
+          </section>
+
+          <section id="detail-people" class="detail-section" hidden>
+            <h3>People</h3>
             <div class="town-people">
               <div class="people-row">
                 <span class="people-label">Civilians</span>
@@ -230,30 +147,86 @@
                 <span class="people-label">Wounded</span>
                 <span class="people-value"><b id="hud-wounded">0</b> wounded</span>
               </div>
-              <div class="people-row">
-                <span class="people-label">Camps</span>
-                <span class="people-value"><b id="hud-camps">1 camp · room 4</b></span>
-              </div>
-              <div class="people-row">
-                <span class="people-label">Roman anger</span>
-                <span class="people-value anger-value"><span class="anger-bar" id="hud-anger-bar" data-level="low" title="Roman anger. Raids and attacks raise it; it cools over time. At 100 the Romans strike early."><span class="anger-fill" id="hud-anger-fill"></span></span><b id="hud-anger">0</b></span>
-              </div>
+            </div>
+          </section>
+
+          <section id="detail-spirit" class="detail-section" hidden>
+            <h3>Town spirit</h3>
+            <div class="town-people">
               <div class="people-row">
                 <span class="people-label">Spirit</span>
                 <span class="people-value"><b id="hud-spirit">70</b> / 100 · <span id="hud-spirit-level" data-level="steady">Steady</span> · <span id="hud-spirit-work" class="spirit-work">work ×1</span></span>
               </div>
             </div>
-            <p id="hud-shortages" class="shortage-line" data-level="ok" aria-live="polite">No shortages</p>
             <p id="hud-spirit-up" class="spirit-line spirit-up" aria-live="polite"></p>
             <p id="hud-spirit-down" class="spirit-line spirit-down" aria-live="polite"></p>
             <p id="hud-election" class="election-line" aria-live="polite" hidden></p>
             <div id="hud-courage-list" class="courage-list" aria-label="Group courage"></div>
           </section>
 
-          <section id="selection-card" class="selection panel" aria-label="Current selection">
+          <section id="detail-day" class="detail-section" hidden>
+            <h3>Season, day and weather</h3>
+            <p class="detail-line">
+              <b id="hud-season">Spring</b> · day <b id="hud-season-day">1</b>/<span id="hud-season-len">6</span>
+              · Day <b id="hud-day">1</b> · <span id="hud-phase">Dawn</span>
+              · <span class="weather-badge" id="hud-weather-badge" title="Current weather"><b id="hud-weather">Clear</b></span>
+            </p>
+            <p class="detail-line">Time: <span class="time-state" id="time-state" aria-live="polite">1x speed</span></p>
+            <p id="weather-detail" class="detail-note"></p>
+            <p class="detail-note">Space pauses. Use - and = to change speed. You can still build and give orders while paused.</p>
+          </section>
+
+          <section id="detail-roman" class="detail-section" hidden>
+            <h3>Roman sightings</h3>
+            <p id="roman-detail-text" class="detail-main"></p>
+            <p id="roman-detail-note" class="detail-note">Only what your people and scouts have seen. There is no exact wave countdown.</p>
+            <div class="town-people">
+              <div class="people-row">
+                <span class="people-label">Camps</span>
+                <span class="people-value"><b id="hud-camps">1 camp · room 4</b></span>
+              </div>
+              <div class="people-row">
+                <span class="people-label">Roman anger</span>
+                <span class="people-value anger-value"><span class="anger-bar" id="hud-anger-bar" data-level="low" title="Roman anger. Raids and attacks raise it; it cools over time."><span class="anger-fill" id="hud-anger-fill"></span></span><b id="hud-anger">0</b></span>
+              </div>
+            </div>
+          </section>
+
+          <section id="detail-town" class="detail-section" hidden>
+            <h3>Town</h3>
+            <p class="detail-line">Town hall tier <b id="dt-tier">1</b> · <span id="dt-research">No research in progress.</span></p>
+            <p class="detail-line" id="dt-resources"></p>
+            <p class="detail-line" id="dt-people"></p>
+            <p class="detail-line" id="dt-spirit"></p>
+            <p class="detail-line" id="dt-day"></p>
+            <p class="detail-line" id="dt-roman"></p>
+            <p class="detail-line" id="dt-shortages"></p>
+            <div class="detail-actions">
+              <button type="button" class="bar-btn" data-top-action="records">Records</button>
+              <button type="button" class="bar-btn" data-top-action="research">Research</button>
+            </div>
+          </section>
+        </div>
+
+        <div id="alert-area" class="alert-area">
+          <button type="button" id="weather-warning" class="alert-chip weather-warning" role="alert" title="Click to look at the town" hidden></button>
+          <div id="alerts" class="alerts" aria-live="polite"></div>
+        </div>
+
+        <div id="attack-warning" class="attack-warning" role="alert" hidden></div>
+        <div id="group-bars" class="group-bars" aria-hidden="true"></div>
+
+        <div id="bottombar" class="bottom-bar panel" role="region" aria-label="Selection and orders">
+          <div id="default-actions" class="bottom-default">
+            <button type="button" id="build-open-btn" class="bar-btn bar-btn-primary" title="Open the build menu (C)">Build <kbd>C</kbd></button>
+            <button type="button" id="research-open-btn" class="bar-btn" title="Open research and town hall upgrades">Research</button>
+            <button type="button" id="town-detail-btn" class="bar-btn" title="Open the town summary">Town</button>
+          </div>
+          <section id="selection-card" class="selection" aria-label="Current selection" hidden>
             <span id="selection-label" class="selection-label">Selected</span>
             <strong id="selection-title">No one selected</strong>
             <span id="selection-hint">Click a unit, drag a box, or click a building.</span>
+            <div id="selection-controls" class="selection-controls">
             <div id="person-controls" class="person-controls" hidden>
               <label class="person-name-label" for="person-name-input">Name</label>
               <input id="person-name-input" class="person-name-input" type="text" maxlength="28" autocomplete="off" spellcheck="false">
@@ -287,30 +260,35 @@
               <p id="soldier-status" class="soldier-status" aria-live="polite"></p>
             </div>
             <div id="building-controls" class="building-controls" hidden></div>
-          </section>
-        </aside>
-
-        <div id="attack-warning" class="attack-warning" role="alert" hidden></div>
-        <div id="weather-warning" class="attack-warning weather-warning" role="alert" hidden></div>
-        <div id="group-bars" class="group-bars" aria-hidden="true"></div>
-
-        <div class="dock">
-          <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
-
-          <div id="placement-banner" class="placement-banner" hidden>
-            <span class="placement-pulse" aria-hidden="true"></span>
-            <span id="placement-title">Placing: House</span>
-            <span id="placement-rotation" class="placement-rotation" title="Rotation · press R to turn">0°</span>
-            <span class="placement-rule" aria-hidden="true"></span>
-            <span class="placement-tip">Snapped to grid · R rotates · Click to place · Esc cancels</span>
-          </div>
-
-          <div class="build-bar panel" role="toolbar" aria-label="Build menu">
-            <div class="build-heading">
-              <span>Build</span>
-              <small>Keys 1 – 0 · B · L · T trees</small>
             </div>
-            <div class="build-grid">
+          </section>
+        </div>
+
+        <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+        <div id="placement-banner" class="placement-banner" hidden>
+          <span class="placement-pulse" aria-hidden="true"></span>
+          <span id="placement-title">Placing: House</span>
+          <span id="placement-rotation" class="placement-rotation" title="Rotation · press R to turn">0°</span>
+          <span class="placement-rule" aria-hidden="true"></span>
+          <span class="placement-tip">Snapped to grid · R rotates · Click to place · Esc cancels</span>
+        </div>
+
+        <div id="build-menu" class="build-menu panel" role="dialog" aria-label="Build menu" hidden>
+          <div class="build-menu-head">
+            <strong>Build</strong>
+            <div id="build-tabs" class="build-tabs" role="tablist" aria-label="Building groups">
+              <button type="button" class="build-tab is-active" data-build-tab="town" role="tab" aria-selected="true">Town</button>
+              <button type="button" class="build-tab" data-build-tab="resources" role="tab" aria-selected="false">Resources</button>
+              <button type="button" class="build-tab" data-build-tab="defence" role="tab" aria-selected="false">Defence</button>
+              <button type="button" class="build-tab" data-build-tab="military" role="tab" aria-selected="false">Military</button>
+              <button type="button" class="build-tab" data-build-tab="land" role="tab" aria-selected="false">Land</button>
+            </div>
+            <span class="build-menu-hint">Number keys pick items · R rotates · Esc closes</span>
+            <button type="button" id="build-close-btn" class="panel-x" aria-label="Close build menu" title="Close build menu (Esc)">×</button>
+          </div>
+          <div class="build-grid" role="tabpanel" id="build-grid">
+
               <button type="button" class="build-btn" data-building="townHall" aria-pressed="false" title="Town hall (1)">
                 <span class="build-icon" aria-hidden="true">
                   <svg viewBox="0 0 28 28" focusable="false">
@@ -1105,11 +1083,144 @@
                 </span>
               </button>
 
-            </div>
+
+            <button type="button" class="build-btn build-tool-btn" id="build-mark-trees-btn" data-build-tool="trees" hidden>
+              <span class="build-icon" aria-hidden="true">
+                <svg viewBox="0 0 28 28" focusable="false">
+                  <rect x="13" y="16" width="2.4" height="9" rx="0.8" fill="#6b543b"/>
+                  <polygon points="14,2 22,12 17,12 24,20 4,20 11,12 6,12" fill="#6f8f4a"/>
+                </svg>
+                <kbd class="build-key"></kbd>
+              </span>
+              <span class="build-copy">
+                <span class="build-name">Mark trees</span>
+                <span class="build-note">Click trees to fell or clear the mark</span>
+              </span>
+            </button>
+          </div>
+          <div class="build-menu-foot">
+            <button type="button" id="build-coming-btn" class="build-coming-btn" hidden>Coming next tier</button>
+            <span id="build-tip" class="build-tip">Pick a building, then click the map to place it.</span>
           </div>
         </div>
 
+        <div id="minimap-cluster" class="minimap-cluster">
+          <div class="minimap-tools">
+            <button type="button" id="compass-btn" class="compass-btn" aria-label="Compass: reset the view" title="Compass: reset the view">
+              <span id="compass-needle" class="compass-needle" aria-hidden="true"></span>
+            </button>
+            <span class="minimap-label">Map</span>
+          </div>
+          <canvas id="minimap" width="304" height="304" aria-label="Minimap. Click or drag to move the camera."></canvas>
+        </div>
+
         <div id="selection-box" class="selection-box" hidden></div>
+      </div>
+
+      <div id="test-panel" class="test-panel panel" aria-label="Test controls" hidden>
+        <div class="test-head">
+          <span class="test-title">Test · Shift+T</span>
+          <span class="test-perf"><b id="hud-fps">--</b> FPS · <b id="hud-units">11</b> units</span>
+          <button type="button" id="test-panel-close" class="panel-x" aria-label="Hide test panel" title="Hide test panel (Shift+T)">×</button>
+        </div>
+        <div class="test-actions">
+
+            <button type="button" class="test-btn" data-test="attack" title="Start the next Roman attack now">Attack now</button>
+            <button type="button" class="test-btn" data-test="spawn300" title="Spawn 300 Roman units for the stress test">Spawn 300 units</button>
+            <button type="button" class="test-btn" data-test="resources" title="Fill the town stores with resources for testing">Give resources</button>
+            <button type="button" class="test-btn" data-test="intel" aria-pressed="false" title="Reveal the whole map and show what the Romans know (M)">Show intel</button>
+            <button type="button" class="test-btn" data-test="showCamps" aria-pressed="false" title="Show every Roman camp on the map and list what each one holds">Show camps</button>
+            <button type="button" class="test-btn" data-test="campStage" title="Move every living Roman camp on to its next stage">Grow camps</button>
+            <button type="button" class="test-btn" data-test="season" title="Move on to the next season (each season lasts 6 days)">Next season</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="clear" title="Set clear weather and stop any warning">Clear</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="rain" title="Start rain now">Rain</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="fog" title="Start fog now">Fog</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="snow" title="Start snow now">Snow</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="drought" title="Start a drought now">Drought</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="flood" title="Start a flood now: low ground is blocked">Flood</button>
+            <button type="button" class="test-btn" data-test="weather" data-weather="wildfire" title="Start a wildfire now (works even in year one)">Wildfire</button>
+            <button type="button" class="test-btn" data-test="spiritUp" title="Raise town spirit by 10">Raise spirit</button>
+            <button type="button" class="test-btn" data-test="spiritDown" title="Lower town spirit by 10">Lower spirit</button>
+            <button type="button" class="test-btn" data-test="breakGroup" title="Break a soldier group now: the selected group, or the first town group">Break group</button>
+            <button type="button" class="test-btn" data-test="removeKing" title="Remove the King. With a finished town hall the people hold an election">Remove King</button>
+            <button type="button" class="test-btn" data-test="markTrees" aria-pressed="false" title="Mark trees to be felled: click a tree to mark it, click it again to clear (T)">Mark trees</button>
+            <button type="button" class="test-btn" data-test="giveDirt" title="Add dirt to the stores for mounds and earth dams">Give dirt</button>
+            <button type="button" class="test-btn" data-test="openSluice" title="Open the first finished dam's sluice to flood the low ground below it">Open sluice</button>
+            <button type="button" class="test-btn" data-test="washBridge" title="Wash away a wooden bridge as a flood would">Wash bridge</button>
+            <button type="button" class="test-btn" data-test="stoneTest" aria-pressed="false" title="Test only: unlock stone bridge and stone dam without town hall tier 5">Stone test</button>
+            <button type="button" class="test-btn" data-test="tier4" title="Test only: jump the town hall to tier 4, finish tier 1–3 research and give resources for tier 4">Tier 4</button>
+            <button type="button" class="test-btn" data-test="tier5" title="Test only: jump the town hall to tier 5, finish tier 1–4 research and give resources for tier 5">Tier 5</button>
+            <button type="button" class="test-btn" data-test="tier6" title="Test only: jump the town hall to tier 6, finish tier 1–5 research and give resources for tier 6">Tier 6</button>
+            <button type="button" class="test-btn" data-test="tier7" title="Test only: jump the town hall to tier 7, finish tier 1–6 research and give resources for tier 7">Tier 7</button>
+            <button type="button" class="test-btn" data-test="siegeAttack" title="Test only: grow a camp into a military encampment and start an attack with siege weapons">Siege attack</button>
+            <button type="button" class="test-btn" data-test="giveXp" title="Test only: give a selected soldier (or the first soldier) experience, strength and health">Give XP</button>
+            <button type="button" class="test-btn" data-test="endGame" title="Test only: end the current game and show the game over screen">End game</button>
+
+        </div>
+        <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
+        <p id="camps-readout" class="intel-readout" aria-live="polite" hidden></p>
+      </div>
+
+      <div id="help-screen" class="main-menu help-screen" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+        <div class="menu-card panel help-card">
+          <div class="records-head">
+            <div>
+              <span class="kicker">Controls</span>
+              <h2 id="help-title">Help</h2>
+            </div>
+            <button type="button" id="help-close" class="records-close" title="Close help (Esc)">Close</button>
+          </div>
+          <div class="help-grid">
+            <section>
+              <h3>Select and give orders</h3>
+              <dl>
+                <div><dt>Left-click</dt><dd>Select a unit or building.</dd></div>
+                <div><dt>Left-drag</dt><dd>Select a group of units.</dd></div>
+                <div><dt>Ctrl+click</dt><dd>Select all of that type on screen.</dd></div>
+                <div><dt><kbd>`</kbd></dt><dd>Select all troops.</dd></div>
+                <div><dt>Right-click</dt><dd>Move, attack a Roman, camp or cart.</dd></div>
+                <div><dt><kbd>F</kbd> / <kbd>G</kbd></dt><dd>Ask nearby people to follow the King / dismiss them.</dd></div>
+                <div><dt><kbd>M</kbd></dt><dd>Show what the Romans know (intel).</dd></div>
+                <div><dt><kbd>T</kbd></dt><dd>Mark or clear trees for felling.</dd></div>
+              </dl>
+            </section>
+            <section>
+              <h3>Groups and building</h3>
+              <dl>
+                <div><dt><kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>9</kbd></dt><dd>Save the selected group.</dd></div>
+                <div><dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Recall a saved group when the build menu is closed.</dd></div>
+                <div><dt><kbd>C</kbd></dt><dd>Open or close the build menu.</dd></div>
+                <div><dt>Number keys</dt><dd>Pick a building in the open build menu.</dd></div>
+                <div><dt><kbd>R</kbd></dt><dd>Rotate the building being placed.</dd></div>
+                <div><dt>Click</dt><dd>Place the building. <kbd>Esc</kbd> cancels.</dd></div>
+                <div><dt><kbd>Esc</kbd></dt><dd>Back out of a menu, placement, tool or selection.</dd></div>
+              </dl>
+            </section>
+            <section>
+              <h3>Camera</h3>
+              <dl>
+                <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows</dt><dd>Move the camera relative to the way it faces.</dd></div>
+                <div><dt>Screen edges</dt><dd>Move the camera relative to the way it faces.</dd></div>
+                <div><dt>Two-finger swipe left/right</dt><dd>Rotate the camera.</dd></div>
+                <div><dt>Middle-button drag</dt><dd>Rotate the camera.</dd></div>
+                <div><dt><kbd>Q</kbd> / <kbd>E</kbd></dt><dd>Rotate the camera.</dd></div>
+                <div><dt>Two-finger swipe up/down, pinch, mouse wheel</dt><dd>Zoom in and out.</dd></div>
+                <div><dt>Compass button</dt><dd>Reset the view.</dd></div>
+                <div><dt>Minimap</dt><dd>Click or drag to move the camera.</dd></div>
+              </dl>
+            </section>
+            <section>
+              <h3>Time, panels and tests</h3>
+              <dl>
+                <div><dt><kbd>Space</kbd></dt><dd>Pause or resume. Build and give orders while paused.</dd></div>
+                <div><dt><kbd>-</kbd> / <kbd>=</kbd></dt><dd>Slow down / speed up time.</dd></div>
+                <div><dt>Top bar</dt><dd>Click stores, people, spirit, season or Roman warning for details.</dd></div>
+                <div><dt>Alerts</dt><dd>Click a short alert to jump the camera there.</dd></div>
+                <div><dt><kbd>Shift</kbd>+<kbd>T</kbd></dt><dd>Show or hide the test panel.</dd></div>
+              </dl>
+            </section>
+          </div>
+        </div>
       </div>
 
       <div id="research-screen" class="research-screen" role="dialog" aria-modal="true" aria-labelledby="research-title" hidden>
@@ -1202,6 +1313,7 @@
           <p class="fatal-detail" data-fatal-detail></p>
         </div>
       </div>
+
     </main>
     <script type="module" src="./src/main.js"></script>
   </body>

@@ -306,7 +306,10 @@ export class CombatSystem {
     this.warningWasActive = false;
     this.earlyPending = false;
     this.waveStats = { wave: number, spawned, defeated: 0, early, wanted, capacity };
-    if (spawned > 0) this.attackInProgress = true;
+    if (spawned > 0) {
+      this.attackInProgress = true;
+      this.cb.onWaveStarted?.({ wave: number, count: spawned, early, fromCamps });
+    }
     return {
       wave: number, count: spawned, strength, gapDays, nextWaveTime: this.nextWaveTime,
       early, wanted, capacity, fromCamps,
@@ -327,8 +330,8 @@ export class CombatSystem {
       const horn = this.town.hornExtraWarningSeconds?.() || 0;
       const earlyText = this.earlyPending ? 'Early Roman attack! ' : '';
       this.cb.notify?.(horn > 0
-        ? `${earlyText}The warning horn sounds! Romans are coming! Attack in ${Math.ceil(lead)} seconds.`
-        : `${earlyText}Romans are coming! Attack in ${Math.ceil(lead)} seconds.`, 'error');
+        ? `${earlyText}The warning horn sounds! Romans are coming!`
+        : `${earlyText}Romans are coming!`, 'error');
     } else if (!warning && lead > window) {
       this.warningWasActive = false;
     }
@@ -403,7 +406,7 @@ export class CombatSystem {
       : reason === 'survivors' ? 'Roman survivors warned the army!'
         : reason === 'cart' ? 'A cart guard warned the army!'
           : 'A Roman messenger warned the army!';
-    this.cb.notify?.(`${lead} An early, under-strength attack is coming in ${Math.ceil(cfg.delaySeconds)} seconds.`, 'error');
+    this.cb.notify?.(`${lead} An early, under-strength attack is coming.`, 'error');
     return true;
   }
 
@@ -2016,7 +2019,10 @@ export class CombatSystem {
     building.health = Math.max(0, building.health - amount);
     building.lastDamagedAt = this._now();
     this._lootBuilding(building);
-    if (building.health > 0) return;
+    if (building.health > 0) {
+      if (source && source.isRoman) this.cb.onBuildingAttacked?.(building, source);
+      return;
+    }
 
     const wasBurning = Boolean(building.burning) || Boolean(source && source.wildfire);
     building.destroyed = true;
@@ -2160,7 +2166,7 @@ export class CombatSystem {
     this.nextWaveTime = Math.max(this.nextWaveTime, this.restUntil);
     this.nextGapDays = Math.max(this.nextGapDays || 0, restDays);
     this.preparedBonus = Math.min(hd.maxPreparedBonus, this.preparedBonus + hd.preparedStrengthBonus);
-    this.cb.notify?.(`The Romans are badly beaten! It may be ${Math.ceil(restDays)} days before they attack again.`, 'info');
+    this.cb.notify?.('The Romans are badly beaten! They will regroup before they attack again.', 'info');
     this.cb.onMajorEvent?.('heavyDefeat');
   }
 
@@ -2183,18 +2189,16 @@ export class CombatSystem {
     let warningTone = 'warning';
     if (!this.gameOver) {
       if (warning) {
-        warningText = `${this.earlyPending ? 'Early Roman attack' : 'Romans are coming'}! Attack in ${Math.max(1, Math.ceil(lead))}s.`;
+        warningText = this.earlyPending ? 'Early Roman attack! Romans are coming.' : 'Romans are coming!';
         warningTone = 'warning';
       } else if (romansAlive > 0) {
         warningText = `Romans attack! ${romansAlive} in town.`;
         warningTone = 'attack';
       } else if (resting) {
-        const days = Math.max(1, Math.ceil(restDaysLeft));
-        warningText = `Romans regroup after a heavy defeat. Next attack in about ${days} ${days === 1 ? 'day' : 'days'}.`;
+        warningText = 'Romans regroup after a heavy defeat.';
         warningTone = 'warning';
       } else if (hallDeadline !== null) {
-        const days = Math.max(1, Math.ceil(hallDeadline / this.dayLength));
-        warningText = `Town hall lost! Start a new hall within ${days} ${days === 1 ? 'day' : 'days'}.`;
+        warningText = 'Town hall lost! Start a new hall.';
         warningTone = 'warning';
       }
     }

@@ -103,6 +103,82 @@ export class UI {
     this.noticeSeq = 0;
     this.buildRotation = 0;
 
+    // Update 13: thin top bar, tabbed build menu, bottom bar, minimap, alerts and Help.
+    this.topDetail = document.getElementById('top-detail');
+    this.topDetailClose = document.getElementById('top-detail-close');
+    this.topDetailMode = null;
+    this.detailSections = Array.from(document.querySelectorAll('#top-detail .detail-section'));
+    this.topItems = Array.from(document.querySelectorAll('[data-top-detail]'));
+    this.topEls = {
+      wood: document.getElementById('top-wood'),
+      food: document.getElementById('top-food'),
+      water: document.getElementById('top-water'),
+      extraRes: document.getElementById('top-extra-res'),
+      peopleFree: document.getElementById('top-people-free'),
+      peopleTotal: document.getElementById('top-people-total'),
+      spirit: document.getElementById('top-spirit-value'),
+      spiritLevel: document.getElementById('top-spirit-level'),
+      season: document.getElementById('top-season'),
+      seasonDay: document.getElementById('top-season-day'),
+      seasonLen: document.getElementById('top-season-len'),
+      dayNum: document.getElementById('top-day-num'),
+      phase: document.getElementById('top-phase'),
+      roman: document.getElementById('top-roman'),
+      romanText: document.getElementById('top-roman-text'),
+    };
+    this.defaultActions = document.getElementById('default-actions');
+    this.buildOpenBtn = document.getElementById('build-open-btn');
+    this.townDetailBtn = document.getElementById('town-detail-btn');
+    this.buildMenu = document.getElementById('build-menu');
+    this.buildTabs = Array.from(document.querySelectorAll('.build-tab'));
+    this.buildComingBtn = document.getElementById('build-coming-btn');
+    this.buildCloseBtn = document.getElementById('build-close-btn');
+    this.buildTip = document.getElementById('build-tip');
+    this.buildMarkTreesBtn = document.getElementById('build-mark-trees-btn');
+    this.buildMenuOpen = false;
+    this.buildTab = 'town';
+    this.buildShowLocked = false;
+    this.buildCategoryOf = new Map();
+    const buildCfg = this.settings.ui?.buildMenu || { tabs: ['town'], labels: {}, categories: {} };
+    for (const tab of buildCfg.tabs) {
+      for (const type of buildCfg.categories[tab] || []) this.buildCategoryOf.set(type, tab);
+    }
+    this.helpOpenBtn = document.getElementById('help-open-btn');
+    this.helpScreen = document.getElementById('help-screen');
+    this.helpCloseBtn = document.getElementById('help-close');
+    this.helpOpen = false;
+    this.testPanel = document.getElementById('test-panel');
+    this.testPanelClose = document.getElementById('test-panel-close');
+    this.alertsEl = document.getElementById('alerts');
+    this.alerts = new Map();
+    this.alertSeq = 0;
+    this.minimapCanvas = document.getElementById('minimap');
+    this.minimapCtx = this.minimapCanvas ? this.minimapCanvas.getContext('2d') : null;
+    this.minimapWrap = document.getElementById('minimap-cluster');
+    this.compassBtn = document.getElementById('compass-btn');
+    this.compassNeedle = document.getElementById('compass-needle');
+    this.compassDeg = null;
+    this.minimapDragging = false;
+    this.lastTown = null;
+    this.lastCombat = null;
+    this.lastScoutReport = null;
+    this.lastSpirit = null;
+    this.lastWeather = null;
+    this.lastShortages = null;
+    this.lastCamps = null;
+    this.romanHeadline = 'No Roman sightings';
+    this.romanDetail = 'Your people have not seen Roman soldiers.';
+    this.detailTownEls = {
+      tier: document.getElementById('dt-tier'),
+      research: document.getElementById('dt-research'),
+      resources: document.getElementById('dt-resources'),
+      people: document.getElementById('dt-people'),
+      spirit: document.getElementById('dt-spirit'),
+      day: document.getElementById('dt-day'),
+      roman: document.getElementById('dt-roman'),
+      shortages: document.getElementById('dt-shortages'),
+    };
+
     this.hud = {
       day: document.getElementById('hud-day'),
       phase: document.getElementById('hud-phase'),
@@ -152,6 +228,7 @@ export class UI {
       button.addEventListener('click', () => {
         button.blur();
         this.cb.onBuildSelect?.(type);
+        this.closeBuildMenu();
       });
     }
 
@@ -361,33 +438,166 @@ export class UI {
         this.cb.onOpenMenu?.();
       });
     }
+
+    this._bindOverhaul();
+  }
+
+  // Update 13: top bar details, bottom bar, build tabs, minimap, alerts and Help.
+  _bindOverhaul() {
+    const cfg = this.settings.ui?.buildMenu || { tabs: ['town'], labels: {}, categories: {}, landTools: [] };
+    const grid = document.getElementById('build-grid');
+    if (grid) {
+      const order = cfg.tabs.flatMap((tab) => cfg.categories[tab] || []);
+      for (const type of order) {
+        const button = this.buttonsByType.get(type);
+        if (button) grid.appendChild(button);
+      }
+      if (this.buildMarkTreesBtn) grid.appendChild(this.buildMarkTreesBtn);
+    }
+    for (const tab of this.buildTabs) {
+      tab.addEventListener('click', () => {
+        tab.blur();
+        this.setBuildTab(tab.dataset.buildTab);
+      });
+    }
+    if (this.buildCloseBtn) {
+      this.buildCloseBtn.addEventListener('click', () => {
+        this.buildCloseBtn.blur();
+        this.closeBuildMenu();
+      });
+    }
+    if (this.buildComingBtn) {
+      this.buildComingBtn.addEventListener('click', () => {
+        this.buildComingBtn.blur();
+        this.toggleBuildShowLocked();
+      });
+    }
+    if (this.buildMarkTreesBtn) {
+      this.buildMarkTreesBtn.addEventListener('click', () => {
+        this.buildMarkTreesBtn.blur();
+        this.closeBuildMenu();
+        this.cb.onLandTool?.('trees');
+      });
+    }
+    if (this.buildOpenBtn) {
+      this.buildOpenBtn.addEventListener('click', () => {
+        this.buildOpenBtn.blur();
+        this.toggleBuildMenu();
+      });
+    }
+    if (this.townDetailBtn) {
+      this.townDetailBtn.addEventListener('click', () => {
+        this.townDetailBtn.blur();
+        this.toggleTopDetail('town');
+      });
+    }
+    for (const item of this.topItems) {
+      item.addEventListener('click', () => {
+        item.blur();
+        this.toggleTopDetail(item.dataset.topDetail);
+      });
+    }
+    if (this.topDetailClose) {
+      this.topDetailClose.addEventListener('click', () => {
+        this.topDetailClose.blur();
+        this.closeTopDetail();
+      });
+    }
+    if (this.topDetail) {
+      this.topDetail.addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-top-action]');
+        if (!button) return;
+        button.blur();
+        const action = button.dataset.topAction;
+        if (action === 'records') {
+          this.closeTopDetail();
+          this.openRecords('top20');
+        } else if (action === 'research') {
+          this.closeTopDetail();
+          this.openResearch();
+        }
+      });
+    }
+    if (this.helpOpenBtn) {
+      this.helpOpenBtn.addEventListener('click', () => {
+        this.helpOpenBtn.blur();
+        this.openHelp();
+      });
+    }
+    if (this.helpCloseBtn) {
+      this.helpCloseBtn.addEventListener('click', () => {
+        this.helpCloseBtn.blur();
+        this.closeHelp();
+      });
+    }
+    if (this.helpScreen) {
+      this.helpScreen.addEventListener('click', (event) => {
+        if (event.target === this.helpScreen) this.closeHelp();
+      });
+    }
+    if (this.testPanelClose) {
+      this.testPanelClose.addEventListener('click', () => {
+        this.testPanelClose.blur();
+        this.toggleTestPanel(false);
+      });
+    }
+    if (this.weatherWarning) {
+      this.weatherWarning.addEventListener('click', () => {
+        this.weatherWarning.blur();
+        this.cb.onAlertJump?.();
+      });
+    }
+    this._bindMinimap();
+    if (this.buildMenu) this._renderBuildMenu();
+    if (this.minimapCanvas && this.settings.ui?.minimapSizePx) {
+      this.minimapCanvas.style.width = `${this.settings.ui.minimapSizePx}px`;
+      this.minimapCanvas.style.height = `${this.settings.ui.minimapSizePx}px`;
+    }
   }
 
   // ---------- Town stores, people and day ----------
 
   updateTown(info) {
+    this.lastTown = info;
     setText(this.hud.day, String(info.day));
     if (info.phase) setText(this.hud.phase, info.phase);
     const shownTier = info.hallTier || info.maxTier || 1;
     setText(this.hud.tier, String(shownTier));
+    const revealed = (resource) => info.revealedResources
+      ? Boolean(info.revealedResources[resource])
+      : (resource === 'wood' || resource === 'food' || resource === 'water');
+    const extraNames = [];
     for (const [resource, els] of Object.entries(this.hud.resources)) {
       if (!els) continue;
       const value = info.resources[resource] ?? 0;
       const cap = info.caps[resource] ?? 0;
       setText(els.amount, floorAmount(value));
       setText(els.cap, `/ ${floorAmount(cap)}`);
-      if (els.row) {
-        const revealed = info.revealedResources ? Boolean(info.revealedResources[resource]) : (resource === 'wood' || resource === 'food' || resource === 'water');
-        els.row.hidden = !revealed;
+      const show = revealed(resource);
+      if (els.row) els.row.hidden = !show;
+      if (show && resource !== 'wood' && resource !== 'food' && resource !== 'water') {
+        extraNames.push(`${this.settings.town.resources[resource]?.label || resource} ${floorAmount(value)}`);
       }
+    }
+    if (this.topEls.wood) setText(this.topEls.wood, floorAmount(info.resources.wood ?? 0));
+    if (this.topEls.food) setText(this.topEls.food, floorAmount(info.resources.food ?? 0));
+    if (this.topEls.water) setText(this.topEls.water, floorAmount(info.resources.water ?? 0));
+    if (this.topEls.extraRes) {
+      const count = extraNames.length;
+      setText(this.topEls.extraRes, count > 0 ? `+${count}` : '');
+      this.topEls.extraRes.hidden = count === 0;
+      const extraTitle = count > 0 ? `Also: ${extraNames.join(', ')}` : 'Stores';
+      if (this.topEls.extraRes.title !== extraTitle) this.topEls.extraRes.title = extraTitle;
     }
     if (this.hud.resources.food?.use) setText(this.hud.resources.food.use, `use ${formatRate(info.foodUsePerDay)} / day`);
     if (this.hud.resources.water?.use) setText(this.hud.resources.water.use, `use ${formatRate(info.waterUsePerDay)} / day`);
+    let researchText = 'No research in progress.';
     if (this.hud.researchMini) {
       const active = info.research?.activeId
         ? this.settings.research.items.find((item) => item.id === info.research.activeId) : null;
       if (active) {
-        setText(this.hud.researchMini, `Researching: ${active.name} · ${Math.ceil(info.research.remaining || 0)}s`);
+        researchText = `Researching: ${active.name} · ${Math.ceil(info.research.remaining || 0)}s`;
+        setText(this.hud.researchMini, researchText);
         this.hud.researchMini.hidden = false;
       } else {
         this.hud.researchMini.hidden = true;
@@ -401,20 +611,96 @@ export class UI {
     setText(this.hud.militia, String(militia.count));
     setText(this.hud.soldiers, String(info.soldiers?.total || 0));
     setText(this.hud.wounded, String(militia.wounded));
+    if (this.topEls.peopleFree) setText(this.topEls.peopleFree, String(info.civilians.free));
+    if (this.topEls.peopleTotal) setText(this.topEls.peopleTotal, String(info.civilians.total));
+    if (this.topEls.dayNum) setText(this.topEls.dayNum, String(info.day));
+    if (info.phase && this.topEls.phase) setText(this.topEls.phase, info.phase);
+    if (this.detailTownEls.tier) setText(this.detailTownEls.tier, String(shownTier));
+    if (this.detailTownEls.research) setText(this.detailTownEls.research, researchText);
+    if (this.detailTownEls.resources) {
+      const parts = Object.keys(this.settings.town.resources)
+        .filter((key) => revealed(key))
+        .map((key) => `${this.settings.town.resources[key].label || key} ${floorAmount(info.resources[key] ?? 0)}/${floorAmount(info.caps[key] ?? 0)}`);
+      setText(this.detailTownEls.resources, `Stores: ${parts.join(' · ')}`);
+    }
+    if (this.detailTownEls.people) {
+      setText(this.detailTownEls.people,
+        `People: ${info.civilians.total} civilians, ${info.civilians.free} free · ${info.housing.beds} beds, ${info.housing.homeless} homeless · ${militia.count} militia, ${info.soldiers?.total || 0} soldiers, ${militia.wounded} wounded`);
+    }
+    if (this.detailTownEls.day) {
+      const w = this.lastWeather;
+      const seasonText = w ? `${w.season || 'Spring'}, day ${w.seasonDay || 1}/${w.daysEach || 6}` : 'Spring';
+      setText(this.detailTownEls.day, `Time: ${seasonText}, day ${info.day}${info.phase ? `, ${info.phase}` : ''}${w ? ` · Weather: ${w.weatherLabel || 'Clear'}` : ''}`);
+    }
+    this._refreshRomanWatch();
+  }
+
+  _refreshRomanWatch() {
+    if (!this.topEls.romanText) return;
+    const info = this.lastCombat || {};
+    const report = this.lastScoutReport;
+    const warning = info.warningActive ? String(info.warningText || '') : '';
+    const hasCount = /\d/.test(warning);
+    const early = /early/i.test(warning);
+    let tone = 'none';
+    if (info.gameOver) {
+      tone = 'attack';
+      this.romanHeadline = 'The town has fallen.';
+      this.romanDetail = 'There is no one left to keep watch.';
+    } else if ((info.romansAlive || 0) > 0) {
+      tone = 'attack';
+      this.romanHeadline = `Romans attack! ${info.romansAlive} in town.`;
+      this.romanDetail = `Your people see ${info.romansAlive} Roman ${info.romansAlive === 1 ? 'soldier' : 'soldiers'} in town.`;
+    } else if (/town hall lost/i.test(warning)) {
+      tone = 'warning';
+      this.romanHeadline = 'Town hall lost! Start a new hall.';
+      this.romanDetail = 'Your people report that the town hall has fallen. Start a new hall soon.';
+    } else if (warning && /coming/i.test(warning)) {
+      tone = 'warning';
+      this.romanHeadline = early ? 'Early Roman attack! Romans are coming.' : 'Romans are coming!';
+      this.romanDetail = 'Your people have seen or heard Romans on the way. Get ready, but no one knows the exact moment.';
+    } else if (warning && /regroup/i.test(warning)) {
+      tone = 'info';
+      this.romanHeadline = 'Romans regroup after a heavy defeat.';
+      this.romanDetail = 'Your scouts say the Romans are regrouping. There is no exact attack time.';
+    } else if (report?.regrouping) {
+      tone = 'info';
+      this.romanHeadline = 'Scouts: Romans regroup.';
+      this.romanDetail = 'Your scouts report that the Romans are regrouping after a heavy defeat.';
+    } else if (report) {
+      tone = 'info';
+      this.romanHeadline = `Scouts saw ${report.soldiers} soldiers, ${report.scouts} scouts.`;
+      this.romanDetail = `Your scouts saw a Roman force of ${report.soldiers} soldiers and ${report.scouts} scouts.`;
+    } else if (warning) {
+      tone = info.warningTone === 'attack' ? 'attack' : 'warning';
+      const clean = warning.replace(/\s*(in|within)\s+\d+\s*(s|seconds?|days?)/gi, '').replace(/\s*\d+\s*(s|seconds?)\b/gi, '').trim();
+      this.romanHeadline = hasCount ? clean.replace(/[!.]+$/, '') + '.' : clean;
+      this.romanDetail = 'This comes from what your people have seen and heard.';
+    } else {
+      tone = 'none';
+      this.romanHeadline = 'No Roman sightings.';
+      this.romanDetail = 'Your people have not seen Roman soldiers. Build a scout lodge to see more.';
+    }
+    setText(this.topEls.romanText, this.romanHeadline);
+    if (this.topEls.roman && this.topEls.roman.dataset.tone !== tone) this.topEls.roman.dataset.tone = tone;
+    if (this.detailTownEls.roman) setText(this.detailTownEls.roman, `Romans: ${this.romanHeadline}`);
+    const detailText = document.getElementById('roman-detail-text');
+    if (detailText) setText(detailText, this.romanDetail);
   }
 
   // ---------- Romans, warnings and test readouts ----------
 
   updateCombat(info) {
-    if (this.attackWarning) {
-      if (info.warningActive && info.warningText) {
-        setText(this.attackWarning, info.warningText);
-        this.attackWarning.dataset.tone = info.warningTone || 'warning';
-        this.attackWarning.hidden = false;
-      } else if (!this.attackWarning.hidden) {
-        this.attackWarning.hidden = true;
-      }
-    }
+    this.lastCombat = info;
+    // The old centre banner is replaced by the thin Roman watch in the top bar.
+    if (this.attackWarning && !this.attackWarning.hidden) this.attackWarning.hidden = true;
+    this._refreshRomanWatch();
+  }
+
+  // Update 13: Roman warnings come only from what people and scouts have seen.
+  updateScouting(report) {
+    this.lastScoutReport = report || null;
+    this._refreshRomanWatch();
   }
 
   updateTestInfo({ fps = 0, units = 0 } = {}) {
@@ -438,6 +724,10 @@ export class UI {
       const level = summary.anger >= 80 ? 'high' : summary.anger >= 40 ? 'mid' : 'low';
       if (this.hud.angerBar.dataset.level !== level) this.hud.angerBar.dataset.level = level;
     }
+    this.lastCamps = summary;
+    if (this.detailTownEls.roman) {
+      setText(this.detailTownEls.roman, `Romans: ${this.romanHeadline} · ${summary.count} ${summary.count === 1 ? 'camp' : 'camps'}, anger ${summary.anger}`);
+    }
   }
 
   updateCampsReadout(active = false, text = '') {
@@ -455,10 +745,20 @@ export class UI {
   // Update 8: season, weather, forecast warnings, spirit and shortage lines.
   updateWeather(info, shortages) {
     if (!info || !this.hud) return;
+    this.lastWeather = info;
+    this.lastShortages = shortages || null;
     setText(this.hud.season, info.season || 'Spring');
     setText(this.hud.seasonDay, String(info.seasonDay || 1));
     setText(this.hud.seasonLen, String(info.daysEach || 6));
     setText(this.hud.weather, info.weatherLabel || 'Clear');
+    if (this.topEls.season) setText(this.topEls.season, info.season || 'Spring');
+    if (this.topEls.seasonDay) setText(this.topEls.seasonDay, String(info.seasonDay || 1));
+    if (this.topEls.seasonLen) setText(this.topEls.seasonLen, String(info.daysEach || 6));
+    const weatherDetail = document.getElementById('weather-detail');
+    if (weatherDetail) {
+      const warning = info.warningText || info.alertText;
+      setText(weatherDetail, warning || `Weather: ${info.weatherLabel || 'Clear'}.`);
+    }
     if (this.hud.weatherBadge) {
       const kind = info.pending ? info.pending.type : info.current;
       if (this.hud.weatherBadge.dataset.weather !== kind) this.hud.weatherBadge.dataset.weather = kind;
@@ -485,6 +785,7 @@ export class UI {
         setText(this.hud.shortages, shortages.text);
         if (this.hud.shortages.dataset.level !== shortages.level) this.hud.shortages.dataset.level = shortages.level;
       }
+      if (this.detailTownEls.shortages) setText(this.detailTownEls.shortages, `Shortages: ${shortages.text || 'none'}`);
       const woodUse = this.hud.resources.wood?.use;
       if (woodUse) {
         setText(woodUse, shortages.firewoodPerDay > 0 ? `fuel ${formatRate(shortages.firewoodPerDay)} / day` : '');
@@ -495,12 +796,21 @@ export class UI {
   // Update 9: town spirit with its list, courage bars, leaders and elections.
   updateMorale(info, groups = []) {
     if (!info || !this.hud) return;
+    this.lastSpirit = info;
     setText(this.hud.spirit, String(info.spiritInt));
+    const levels = this.settings.morale.spirit.levels;
+    const lvl = info.spiritInt >= levels.highAt ? 'high' : info.spiritInt >= levels.lowAt ? 'steady' : 'low';
     if (this.hud.spiritLevel) {
       setText(this.hud.spiritLevel, info.level || 'Steady');
-      const levels = this.settings.morale.spirit.levels;
-      const lvl = info.spiritInt >= levels.highAt ? 'high' : info.spiritInt >= levels.lowAt ? 'steady' : 'low';
       if (this.hud.spiritLevel.dataset.level !== lvl) this.hud.spiritLevel.dataset.level = lvl;
+    }
+    if (this.topEls.spirit) setText(this.topEls.spirit, String(info.spiritInt));
+    if (this.topEls.spiritLevel) {
+      setText(this.topEls.spiritLevel, info.level || 'Steady');
+      if (this.topEls.spiritLevel.dataset.level !== lvl) this.topEls.spiritLevel.dataset.level = lvl;
+    }
+    if (this.detailTownEls.spirit) {
+      setText(this.detailTownEls.spirit, `Spirit: ${info.spiritInt}/100 (${info.level || 'Steady'}), work ×${formatRate(info.workMult || 1)}`);
     }
     if (this.hud.spiritWork) setText(this.hud.spiritWork, `work ×${formatRate(info.workMult || 1)}`);
     const fmt = (i) => `${i.label} ${i.delta > 0 ? '+' : '−'}${Math.abs(i.delta)}${i.perDay ? '/day' : ''}`;
@@ -633,6 +943,9 @@ export class UI {
   }
 
   showGameOver(reason, report = null) {
+    this.closeTopDetail();
+    this.closeBuildMenu();
+    this.closeHelp();
     if (this.attackWarning) this.attackWarning.hidden = true;
     if (!this.gameOverEl) return;
     setText(this.gameOverReason, reason || 'The town has fallen.');
@@ -673,6 +986,9 @@ export class UI {
 
   openRecords(tab = 'top20', unitId = null) {
     if (!this.recordsScreen) return;
+    this.closeTopDetail();
+    this.closeBuildMenu();
+    this.closeHelp();
     if (unitId !== null && unitId !== undefined) this.recordsUnitId = unitId;
     if (tab) this.recordsTab = tab;
     this.recordsScreen.hidden = false;
@@ -1040,6 +1356,9 @@ export class UI {
 
   openResearch() {
     if (!this.researchScreen) return;
+    this.closeTopDetail();
+    this.closeBuildMenu();
+    this.closeHelp();
     this.researchScreen.hidden = false;
     this.researchOpen = true;
     this.researchLastKey = null;
@@ -1164,6 +1483,7 @@ export class UI {
 
   updateCounts(counts, extra = {}) {
     this.counts = counts;
+    this.lastBuildExtra = extra;
     const locks = extra.locks || {};
     for (const [type, def] of Object.entries(this.settings.buildings.types)) {
       const count = counts[type] || 0;
@@ -1187,10 +1507,12 @@ export class UI {
         setText(note, text);
       }
     }
+    this._renderBuildMenu();
   }
 
   setBuildMode(type) {
     this.activeType = type;
+    if (type) this.closeBuildMenu();
     for (const button of this.buttons) {
       const active = button.dataset.building === type;
       button.classList.toggle('is-active', active);
@@ -1241,6 +1563,7 @@ export class UI {
   syncSelection({ king = 0, people = 0, soldiers = 0, directControl = true, followers = 0, followerLabels = [], nearby = 0, scout = null, soldier = null, person = null } = {}) {
     this.panelMode = 'units';
     this.controlsKey = null;
+    this._setBottomSelection(king + people + soldiers > 0);
     if (!this.buildingControls.hidden) this.buildingControls.hidden = true;
     if (this.buildingControls.childElementCount > 0) this.buildingControls.innerHTML = '';
 
@@ -1376,8 +1699,7 @@ export class UI {
         if (scout.armyReport) {
           const r = scout.armyReport;
           if (r.regrouping) {
-            const days = r.restDays || 1;
-            statusText += ` · Romans regrouping, next attack in about ${days} ${days === 1 ? 'day' : 'days'}`;
+            statusText += ' · Romans regrouping after a heavy defeat';
           } else {
             statusText += ` · Roman army seen: ${r.soldiers} ${r.soldiers === 1 ? 'soldier' : 'soldiers'}, ${r.scouts} ${r.scouts === 1 ? 'scout' : 'scouts'}`;
           }
@@ -1435,6 +1757,7 @@ export class UI {
 
   showBuilding(info) {
     this.panelMode = 'building';
+    this._setBottomSelection(true);
     if (this.followControls) this.followControls.hidden = true;
     this.buildingControls.hidden = false;
     this.selectionLabel.textContent = 'Building';
@@ -1452,6 +1775,7 @@ export class UI {
       info.isLodge ? 1 : 0,
       info.sluice ? `${info.sluice.open ? 1 : 0}:${info.sluice.canOpen ? 1 : 0}` : '',
       info.jobs.map((job) => `${job.id}:${job.locked ? 1 : 0}`).join(','),
+      info.jobs.map((job) => job.id).join(','),
       info.trainingCamp
         ? info.trainingCamp.options.map((o) => `${o.id}:${o.unlocked ? 1 : 0}:${o.needsSmith ? 1 : 0}`).join(',')
         : '',
@@ -1707,6 +2031,425 @@ export class UI {
       row.classList.toggle('is-active', job.count > 0);
       row.classList.toggle('is-locked', job.locked);
     }
+  }
+
+  // ---------- Update 13: bottom bar, build menu, details, alerts and minimap ----------
+
+  _setBottomSelection(show) {
+    if (this.defaultActions) this.defaultActions.hidden = show;
+    if (this.selectionCard) this.selectionCard.hidden = !show;
+  }
+
+  openBuildMenu() {
+    if (!this.buildMenu) return;
+    this.closeTopDetail();
+    this.buildMenuOpen = true;
+    this.buildShowLocked = false;
+    this.buildMenu.hidden = false;
+    document.body.classList.add('build-menu-open');
+    if (this.buildOpenBtn) this.buildOpenBtn.setAttribute('aria-expanded', 'true');
+    this._renderBuildMenu();
+  }
+
+  closeBuildMenu() {
+    if (!this.buildMenu || !this.buildMenuOpen) return;
+    this.buildMenuOpen = false;
+    this.buildMenu.hidden = true;
+    document.body.classList.remove('build-menu-open');
+    if (this.buildOpenBtn) this.buildOpenBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  toggleBuildMenu() {
+    if (this.buildMenuOpen) this.closeBuildMenu();
+    else this.openBuildMenu();
+  }
+
+  isBuildMenuOpen() {
+    return this.buildMenuOpen;
+  }
+
+  setBuildTab(tab) {
+    const tabs = this.settings.ui?.buildMenu?.tabs || [];
+    if (!tabs.includes(tab)) return;
+    this.buildTab = tab;
+    this.buildShowLocked = false;
+    for (const button of this.buildTabs) {
+      const active = button.dataset.buildTab === tab;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+    this._renderBuildMenu();
+  }
+
+  toggleBuildShowLocked() {
+    this.buildShowLocked = !this.buildShowLocked;
+    this._renderBuildMenu();
+  }
+
+  _renderBuildMenu() {
+    if (!this.buildMenu) return;
+    const cfg = this.settings.ui?.buildMenu || { tabs: ['town'], labels: {}, categories: {}, landTools: [] };
+    const locks = this.lastBuildExtra?.locks || {};
+    const tabTypes = cfg.categories[this.buildTab] || [];
+    const labelFor = (index) => (index < 9 ? String(index + 1) : index === 9 ? '0' : '');
+    for (const button of this.buttons) {
+      button.hidden = true;
+      button.removeAttribute('data-build-key');
+      const kbd = button.querySelector('.build-key');
+      if (kbd) kbd.hidden = true;
+    }
+    if (this.buildMarkTreesBtn) {
+      this.buildMarkTreesBtn.hidden = true;
+      this.buildMarkTreesBtn.removeAttribute('data-build-key');
+      const kbd = this.buildMarkTreesBtn.querySelector('.build-key');
+      if (kbd) kbd.hidden = true;
+    }
+    let keyIndex = 0;
+    let lockedCount = 0;
+    const tabSet = new Set(tabTypes);
+    const grid = document.getElementById('build-grid');
+    const orderedButtons = grid ? Array.from(grid.querySelectorAll('.build-btn')) : this.buttons;
+    for (const button of orderedButtons) {
+      const type = button.dataset.building;
+      if (!tabSet.has(type)) continue;
+      const lock = locks[type] || null;
+      if (lock) lockedCount += 1;
+      const visible = !lock || this.buildShowLocked;
+      button.hidden = !visible;
+      if (!visible) continue;
+      if (!button.disabled && lock === null) {
+        const label = labelFor(keyIndex);
+        if (label) {
+          button.dataset.buildKey = label;
+          const kbd = button.querySelector('.build-key');
+          if (kbd) {
+            kbd.textContent = label;
+            kbd.hidden = false;
+          }
+        }
+        keyIndex += 1;
+      }
+    }
+    const hasTrees = this.buildTab === 'land' && (cfg.landTools || []).some((tool) => tool.id === 'trees');
+    if (this.buildMarkTreesBtn && hasTrees) {
+      this.buildMarkTreesBtn.hidden = false;
+      const label = labelFor(keyIndex);
+      if (label) {
+        this.buildMarkTreesBtn.dataset.buildKey = label;
+        const kbd = this.buildMarkTreesBtn.querySelector('.build-key');
+        if (kbd) {
+          kbd.textContent = label;
+          kbd.hidden = false;
+        }
+      }
+      keyIndex += 1;
+    }
+    if (this.buildComingBtn) {
+      this.buildComingBtn.hidden = lockedCount === 0;
+      setText(this.buildComingBtn, this.buildShowLocked ? 'Hide locked items' : 'Coming next tier');
+      this.buildComingBtn.title = `${lockedCount} locked ${lockedCount === 1 ? 'item needs' : 'items need'} a higher town hall tier or research.`;
+      this.buildComingBtn.dataset.count = String(lockedCount);
+    }
+    if (this.buildTip) {
+      setText(this.buildTip, this.buildShowLocked
+        ? 'Locked items need a higher town hall tier or research.'
+        : 'Pick a building, then click the map to place it. R rotates it.');
+    }
+  }
+
+  // Number keys 1-0 pick items in the open build menu. Returns true if a key was used.
+  pickBuildMenuItem(code) {
+    if (!this.buildMenuOpen) return false;
+    const digitMap = {
+      Digit1: '1', Digit2: '2', Digit3: '3', Digit4: '4', Digit5: '5',
+      Digit6: '6', Digit7: '7', Digit8: '8', Digit9: '9', Digit0: '0',
+      Numpad1: '1', Numpad2: '2', Numpad3: '3', Numpad4: '4', Numpad5: '5',
+      Numpad6: '6', Numpad7: '7', Numpad8: '8', Numpad9: '9', Numpad0: '0',
+    };
+    const digit = digitMap[code];
+    if (!digit) return false;
+    const candidates = [...this.buttons, this.buildMarkTreesBtn]
+      .filter((button) => button && !button.hidden && button.dataset.buildKey === digit);
+    const button = candidates[0];
+    if (!button) return true;
+    if (button.disabled) {
+      const note = button.querySelector('.build-note');
+      this.notify(note?.textContent || 'That item is locked.', 'info');
+      return true;
+    }
+    button.click();
+    return true;
+  }
+
+  toggleTopDetail(mode) {
+    if (!this.topDetail || !mode) return;
+    if (!this.topDetail.hidden && this.topDetailMode === mode) {
+      this.closeTopDetail();
+      return;
+    }
+    this.closeBuildMenu();
+    this.topDetail.hidden = false;
+    this.topDetailMode = mode;
+    this.topDetail.dataset.mode = mode;
+    for (const section of this.detailSections) {
+      section.hidden = section.id !== `detail-${mode}`;
+    }
+    for (const item of this.topItems) {
+      const on = item.dataset.topDetail === mode;
+      item.classList.toggle('is-open', on);
+      item.setAttribute('aria-expanded', on ? 'true' : 'false');
+    }
+    if (mode === 'roman') {
+      const romanText = document.getElementById('roman-detail-text');
+      if (romanText) setText(romanText, this.romanDetail);
+    }
+    this._refreshRomanWatch();
+  }
+
+  closeTopDetail() {
+    if (!this.topDetail || this.topDetail.hidden) return;
+    this.topDetail.hidden = true;
+    this.topDetailMode = null;
+    for (const item of this.topItems) {
+      item.classList.remove('is-open');
+      item.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  isTopDetailOpen() {
+    return Boolean(this.topDetail && !this.topDetail.hidden);
+  }
+
+  openHelp() {
+    if (!this.helpScreen) return;
+    this.closeTopDetail();
+    this.closeBuildMenu();
+    this.helpScreen.hidden = false;
+    this.helpOpen = true;
+  }
+
+  closeHelp() {
+    if (!this.helpScreen) return;
+    this.helpScreen.hidden = true;
+    this.helpOpen = false;
+  }
+
+  isHelpOpen() {
+    return this.helpOpen;
+  }
+
+  toggleTestPanel(force) {
+    if (!this.testPanel) return;
+    const show = force === undefined ? this.testPanel.hidden : Boolean(force);
+    this.testPanel.hidden = !show;
+    document.body.classList.toggle('test-panel-open', show);
+  }
+
+  // Short alert that jumps the camera there on click.
+  pushAlert({ id = null, text, tone = 'info', target = null, durationMs = null } = {}) {
+    if (!this.alertsEl || !text) return;
+    const key = id || `alert:${++this.alertSeq}`;
+    const max = Math.max(1, this.settings.ui?.maxAlerts || 4);
+    const duration = durationMs ?? this.settings.ui?.alertDurationMs ?? 5200;
+    let entry = this.alerts.get(key);
+    if (entry) {
+      clearTimeout(entry.timer);
+      setText(entry.el, text);
+    } else {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'alert-item';
+      el.textContent = text;
+      el.title = 'Click to jump there';
+      entry = { el, timer: null, target };
+      el.addEventListener('click', () => {
+        const current = this.alerts.get(key);
+        if (!current) return;
+        const targetValue = typeof current.target === 'function' ? current.target() : current.target;
+        this.removeAlert(key);
+        if (targetValue && Number.isFinite(targetValue.x) && Number.isFinite(targetValue.z)) {
+          this.cb.onAlertJump?.(targetValue.x, targetValue.z);
+        } else {
+          this.cb.onAlertJump?.();
+        }
+      });
+      this.alertsEl.appendChild(el);
+      this.alerts.set(key, entry);
+      while (this.alerts.size > max) {
+        const oldest = this.alerts.keys().next().value;
+        this.removeAlert(oldest);
+      }
+    }
+    entry.el.dataset.tone = tone;
+    entry.target = target;
+    entry.timer = setTimeout(() => this.removeAlert(key), duration);
+  }
+
+  removeAlert(key) {
+    const entry = this.alerts.get(key);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    entry.el.remove();
+    this.alerts.delete(key);
+  }
+
+  clearAlerts() {
+    for (const key of [...this.alerts.keys()]) this.removeAlert(key);
+    if (this.weatherWarning) this.weatherWarning.hidden = true;
+  }
+
+  _minimapToWorld(clientX, clientY) {
+    const canvas = this.minimapCanvas;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const fx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const fy = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const size = this.settings.map.size;
+    const half = size / 2;
+    return { x: -half + fx * size, z: -half + fy * size };
+  }
+
+  _bindMinimap() {
+    const canvas = this.minimapCanvas;
+    if (!canvas) return;
+    const move = (event) => {
+      const world = this._minimapToWorld(event.clientX, event.clientY);
+      if (world) this.cb.onMinimapMove?.(world.x, world.z);
+    };
+    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+    canvas.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      this.minimapDragging = true;
+      try { canvas.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+      move(event);
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      if (!this.minimapDragging) return;
+      event.preventDefault();
+      move(event);
+    });
+    const stop = (event) => {
+      if (!this.minimapDragging) return;
+      this.minimapDragging = false;
+      try {
+        if (canvas.hasPointerCapture && canvas.hasPointerCapture(event.pointerId)) {
+          canvas.releasePointerCapture(event.pointerId);
+        }
+      } catch { /* ignore */ }
+    };
+    canvas.addEventListener('pointerup', stop);
+    canvas.addEventListener('pointercancel', stop);
+    if (this.compassBtn) {
+      this.compassBtn.addEventListener('click', () => {
+        this.compassBtn.blur();
+        this.cb.onResetCamera?.();
+        this.updateCompass(this.settings.camera.yawDeg);
+      });
+    }
+  }
+
+  updateCompass(yawDeg) {
+    if (!this.compassNeedle) return;
+    const rounded = Math.round(yawDeg);
+    if (rounded === this.compassDeg) return;
+    this.compassDeg = rounded;
+    this.compassNeedle.style.transform = `rotate(${-rounded}deg)`;
+  }
+
+  // Draw the small north-up minimap: ground, explored land, buildings, units and camera.
+  drawMinimap(data) {
+    const ctx = this.minimapCtx;
+    const canvas = this.minimapCanvas;
+    if (!ctx || !canvas || !data) return;
+    const W = canvas.width;
+    const H = canvas.height;
+    const size = this.settings.map.size;
+    const half = size / 2;
+    const X = (x) => ((x + half) / size) * W;
+    const Y = (z) => ((z + half) / size) * H;
+    const cells = 20;
+    const step = size / cells;
+    for (let gy = 0; gy < cells; gy++) {
+      for (let gx = 0; gx < cells; gx++) {
+        const wx = -half + (gx + 0.5) * step;
+        const wz = -half + (gy + 0.5) * step;
+        let h = 0;
+        try { h = data.terrain.heightAt(wx, wz); } catch { h = 0; }
+        const t = Math.max(0, Math.min(1, (h + 4) / 22));
+        const r = Math.round(45 + t * 62);
+        const g = Math.round(66 + t * 58);
+        const b = Math.round(48 + t * 34);
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        ctx.fillRect(gx * W / cells, gy * H / cells, W / cells + 1, H / cells + 1);
+        if (data.fog && !data.fog.isExploredAt(wx, wz)) {
+          ctx.fillStyle = 'rgba(9, 13, 12, 0.72)';
+          ctx.fillRect(gx * W / cells, gy * H / cells, W / cells + 1, H / cells + 1);
+        }
+      }
+    }
+    // Own buildings.
+    for (const b of data.buildings || []) {
+      if (!b || b.destroyed) continue;
+      const w = Math.max(3, W / 62);
+      ctx.fillStyle = b.burning ? '#ff9a45' : b.completed ? '#d8b98a' : '#9b876d';
+      ctx.fillRect(X(b.x) - w / 2, Y(b.z) - w / 2, w, w);
+    }
+    // Roman camps that the town knows about.
+    for (const camp of data.camps || []) {
+      if (!camp) continue;
+      const s = Math.max(4, W / 42);
+      ctx.fillStyle = '#c2674f';
+      ctx.fillRect(X(camp.x) - s / 2, Y(camp.z) - s / 2, s, s);
+      ctx.strokeStyle = 'rgba(255, 196, 150, 0.8)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(X(camp.x) - s / 2, Y(camp.z) - s / 2, s, s);
+    }
+    // Units: town in green and gold, Romans in red when not hidden by fog.
+    for (const u of data.units || []) {
+      if (!u || u.dead || u.wounded) continue;
+      if (u.team === 'town') {
+        if (u.hiddenByFog) continue;
+        ctx.fillStyle = u.isKing ? '#ffd36b' : u.soldierType ? '#b8efc7' : u.isScout ? '#9fe6df' : '#79c98d';
+        const r = Math.max(1.4, W / 150);
+        ctx.fillRect(X(u.x) - r, Y(u.z) - r, r * 2, r * 2);
+      } else if (!u.hiddenByFog) {
+        ctx.fillStyle = u.isRomanScout ? '#ffae5e' : '#f26f62';
+        const r = Math.max(1.3, W / 160);
+        ctx.fillRect(X(u.x) - r, Y(u.z) - r, r * 2, r * 2);
+      }
+    }
+    // Camera target and view direction.
+    const cam = data.camera;
+    if (cam) {
+      const cx = X(cam.x);
+      const cy = Y(cam.z);
+      const yaw = cam.yawRad || 0;
+      const len = Math.max(14, W * 0.13);
+      const spread = 0.55;
+      const a1 = -yaw - spread;
+      const a2 = -yaw + spread;
+      ctx.fillStyle = 'rgba(243, 233, 214, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.sin(a1) * len, cy - Math.cos(a1) * len);
+      ctx.lineTo(cx + Math.sin(a2) * len, cy - Math.cos(a2) * len);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#fff6e2';
+      ctx.lineWidth = Math.max(1.5, W / 150);
+      ctx.beginPath();
+      ctx.arc(cx, cy, W / 44, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx - Math.sin(yaw) * len, cy - Math.cos(yaw) * len);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(243, 233, 214, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, W - 2, H - 2);
   }
 
   // ---------- Notices and drag box ----------
