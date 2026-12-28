@@ -239,6 +239,18 @@ export function validatePlacement({ terrain, buildings, typeId, x, z, settings, 
     }
   }
 
+  // Update 13A: border land. The town cannot build within map.edgeNoBuild of the map edge.
+  // On the Dartmoor map this is the band near the edges where the Roman camps stand.
+  const band = settings.map.edgeNoBuild || 0;
+  if (band > 0) {
+    const half = settings.map.size / 2;
+    const reachX = half - (Math.abs(block.x) + block.width / 2);
+    const reachZ = half - (Math.abs(block.z) + block.depth / 2);
+    if (Math.min(reachX, reachZ) < band) {
+      return { ...context, ok: false, reason: 'Border land: too close to the edge of the map.' };
+    }
+  }
+
   let maxSlope = 0;
   for (let dz = 0; dz < block.d; dz++) {
     for (let dx = 0; dx < block.w; dx++) {

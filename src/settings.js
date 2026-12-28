@@ -2,46 +2,373 @@
 // Distances are in world units, angles are in degrees, times are in seconds.
 
 export const SETTINGS = {
-  map: {
-    // Update 7 enlarged the map to 200 so four Roman camps fit at the edges.
-    size: 200,
-    // Old saves used a smaller map; their explored-land grid is stretched to the new size.
-    legacySizes: [140],
-    segments: 150,
-    baseHeight: 0,
-    slopeSampleEps: 0.35,
-    pickStep: 0.6,
-    pickMaxDistance: 400,
-    color: 0xa4a19a,
-    roughness: 1,
-    metalness: 0,
-    flatShading: true,
-    hills: [
-      { name: 'Kings Hill', x: -11, z: -17, height: 10.5, radius: 18 },
-      { name: 'Crow Tor', x: 22, z: -6, height: 14, radius: 10.5 },
-      { name: 'West Hill', x: -25, z: 9, height: 8, radius: 14 },
-      { name: 'East Hill', x: 25, z: 17, height: 7.5, radius: 13 },
-      { name: 'North Ridge', x: 5, z: -31, height: 9, radius: 16 },
-      { name: 'South Hill', x: -1, z: 34, height: 6, radius: 11 },
-      { name: 'Village Knoll', x: -15, z: -2, height: 2.5, radius: 6 },
-      { name: 'West Knoll', x: -11, z: 2.5, height: 2.8, radius: 6.5 },
-      { name: 'East Knoll', x: 11, z: 2.5, height: 2.8, radius: 6.5 },
-      { name: 'Far North West', x: -46, z: -44, height: 12, radius: 22 },
-      { name: 'Far North East', x: 47, z: -40, height: 9, radius: 17 },
-      { name: 'Far South East', x: 47, z: 47, height: 10, radius: 19 },
-      { name: 'Far South West', x: -45, z: 45, height: 8, radius: 16 },
-      // Update 7: steep ridge hills at the map edges. Camps form on these slopes, where the
-      // town cannot build, and the camps stay inside the map near the edges.
-      { name: 'North West Edge', x: -77.8, z: -77.8, height: 28, radius: 40 },
-      { name: 'North Edge', x: 0, z: -110, height: 28, radius: 40 },
-      { name: 'North East Edge', x: 77.8, z: -77.8, height: 28, radius: 40 },
-      { name: 'East Edge', x: 110, z: 0, height: 28, radius: 40 },
-      { name: 'South East Edge', x: 77.8, z: 77.8, height: 28, radius: 40 },
-      { name: 'South Edge', x: 0, z: 110, height: 28, radius: 40 },
-      { name: 'South West Edge', x: -77.8, z: 77.8, height: 28, radius: 40 },
-      { name: 'West Edge', x: -110, z: 0, height: 28, radius: 40 },
-    ],
+  // Update 13A: which map a new game uses, and every map definition.
+  // An old save has no mapId, so it loads the old test map ('test').
+  newGameMap: 'dartmoor',
+  maps: {
+    // ---------- Dartmoor: real OS Terrain 50 land around Tavistock and Grenofen ----------
+    dartmoor: {
+      id: 'dartmoor',
+      label: 'Tavistock and Dartmoor',
+      size: 200,
+      legacySizes: [140],
+      segments: 150,
+      // A low base height lets ground picking find the lowest valleys of the real land.
+      baseHeight: -4,
+      slopeSampleEps: 0.35,
+      pickStep: 0.6,
+      pickMaxDistance: 400,
+      color: 0xa4a19a,
+      roughness: 1,
+      metalness: 0,
+      flatShading: true,
+      // Real OS Terrain 50 height tiles (ASCII grid, 50 m cells). The files live in
+      // data/terrain50/ and are fetched at start up. South West Devon, SX47 and SX57.
+      terrain: {
+        type: 'heightfield',
+        tiles: ['data/terrain50/SX47.asc', 'data/terrain50/SX57.asc'],
+        // 8 km by 8 km of real land in OS National Grid metres. The square is centred on
+        // Tavistock (248158, 74403) and reaches Grenofen (about 249500, 71600) in the south east.
+        area: { westEasting: 244200, southNorthing: 70300, widthMetres: 8000, depthMetres: 8000 },
+        // Scale: one world unit is 40 m, so the map is about 8 km across and fits unit speeds.
+        metresPerUnit: 40,
+        // Height exaggeration: real metres above 80 m become world height x 3 / 40.
+        heightExaggeration: 3.0,
+        referenceMetres: 80,
+        sampleSpacingMetres: 50,
+      },
+      // The flat, buildable start terrace on the east side of Tavistock. The real hillside
+      // is levelled inside flatRadius and blended back into the real land by blendRadius.
+      startFlatten: { x: 10, z: 10, flatRadius: 16, blendRadius: 30 },
+      cameraStart: { x: 10, z: 12 },
+      cameraTargetY: 3.3,
+      // Border land: the town cannot build within this many units of the map edge. Roman
+      // camps are placed in this band. (0 on the old test map, which used steep edge hills.)
+      edgeNoBuild: 16,
+      spawn: {
+        king: { x: 10, z: 10.5 },
+        people: [
+          { x: 6.25, z: 12.9 }, { x: 7.75, z: 12.9 }, { x: 9.25, z: 12.9 },
+          { x: 10.75, z: 12.9 }, { x: 12.25, z: 12.9 }, { x: 13.75, z: 12.9 },
+          { x: 7.75, z: 14.5 }, { x: 9.25, z: 14.5 }, { x: 10.75, z: 14.5 }, { x: 12.25, z: 14.5 },
+        ],
+      },
+      // Rivers placed to roughly match the real Tavy, Walkham and Lumburn. World x,z points.
+      rivers: [
+        {
+          name: 'River Tavy',
+          halfWidth: 3.0,
+          points: [
+            { x: 67.5, z: -104 }, { x: 67.2, z: -99.2 }, { x: 65.3, z: -94.1 }, { x: 64.0, z: -89.0 },
+            { x: 64.5, z: -85.6 }, { x: 65.4, z: -81.6 }, { x: 65.3, z: -78.7 }, { x: 63.3, z: -73.8 },
+            { x: 62.4, z: -71.7 }, { x: 60.2, z: -68.6 }, { x: 58.7, z: -67.3 }, { x: 57.4, z: -65.5 },
+            { x: 59.2, z: -57.5 }, { x: 53.7, z: -53.6 }, { x: 44.1, z: -46.8 }, { x: 37.8, z: -42.2 },
+            { x: 33.2, z: -38.2 }, { x: 28.6, z: -29.2 }, { x: 21.4, z: -14.1 }, { x: 4.0, z: -6.7 },
+            { x: -1.5, z: 2.1 }, { x: -13.6, z: 14.7 }, { x: -10.9, z: 30.3 }, { x: -16.5, z: 36.5 },
+            { x: -18.4, z: 41.9 }, { x: -20.5, z: 43.9 }, { x: -19.9, z: 46.7 }, { x: -19.9, z: 47.8 },
+            { x: -20.0, z: 49.3 }, { x: -20.4, z: 50.6 }, { x: -21.5, z: 53.3 }, { x: -22.4, z: 54.1 },
+            { x: -23.4, z: 54.4 }, { x: -24.7, z: 54.7 }, { x: -26.2, z: 55.2 }, { x: -27.3, z: 55.3 },
+            { x: -28.9, z: 54.9 }, { x: -29.6, z: 55.0 }, { x: -32.5, z: 57.4 }, { x: -36.6, z: 61.8 },
+            { x: -39.9, z: 65.7 }, { x: -39.0, z: 68.4 }, { x: -38.8, z: 71.3 }, { x: -38.8, z: 76.7 },
+            { x: -38.0, z: 79.8 }, { x: -32.5, z: 80.6 }, { x: -27.0, z: 84.5 }, { x: -28.4, z: 91.1 },
+            { x: -31.6, z: 93.2 }, { x: -35.6, z: 94.4 }, { x: -38.6, z: 99.6 }, { x: -36.0, z: 104 },
+          ],
+        },
+        {
+          name: 'River Walkham',
+          halfWidth: 2.5,
+          points: [
+            { x: 63.0, z: 104 }, { x: 61.7, z: 100.1 }, { x: 57.8, z: 99.1 }, { x: 54.1, z: 98.6 },
+            { x: 47.7, z: 98.0 }, { x: 44.5, z: 95.8 }, { x: 41.5, z: 96.8 }, { x: 39.0, z: 96.5 },
+            { x: 36.0, z: 95.2 }, { x: 32.7, z: 94.2 }, { x: 28.2, z: 90.4 }, { x: 24.4, z: 87.9 },
+            { x: 21.0, z: 84.8 }, { x: 20.0, z: 83.2 }, { x: 18.4, z: 82.5 }, { x: 16.6, z: 82.8 },
+            { x: 15.3, z: 84.8 }, { x: 14.8, z: 86.6 }, { x: 14.6, z: 88.2 }, { x: 15.2, z: 89.8 },
+            { x: 16.4, z: 91.8 }, { x: 17.0, z: 93.4 }, { x: 16.3, z: 95.2 }, { x: 14.8, z: 97.2 },
+            { x: 12.6, z: 99.1 }, { x: 10.4, z: 100.8 }, { x: 9.8, z: 104 },
+          ],
+        },
+        {
+          name: 'River Lumburn',
+          halfWidth: 1.8,
+          points: [
+            { x: -63.0, z: -2.0 }, { x: -62.2, z: 3.5 }, { x: -58.0, z: 9.0 }, { x: -55.0, z: 14.0 },
+            { x: -57.0, z: 20.0 }, { x: -56.2, z: 26.0 }, { x: -52.0, z: 35.5 }, { x: -48.4, z: 42.3 },
+            { x: -43.4, z: 47.5 }, { x: -43.2, z: 52.5 }, { x: -40.1, z: 57.6 }, { x: -39.6, z: 63.0 },
+            { x: -39.9, z: 65.7 },
+          ],
+        },
+      ],
+      // Real open land at 160 m cells (50 x 50, north row first), mapped from open map data.
+      // woodMask: digit 0-9 is how wooded the cell is. moorMask: '.' none, 'g' open down, 'h' heath.
+      woodMask: [
+        '00002000000100000000131100000000210511000230000000',
+        '00013000000001000020322100000000201410000110000000',
+        '00021000000000300240212000000000000200003000000000',
+        '00010000000000000020010012200100001400000200000033',
+        '00000000000000000000000000200000000200000551000243',
+        '00000000000000000000000000120000001600000500020000',
+        '00000000000000000000000000000000001710002200000000',
+        '00000000000000000000110000100000000540012000000000',
+        '00000000000000000000000000000000000032010000000000',
+        '00000000000000000002210102000000000050020000000000',
+        '00000000000000000003000112000000000040012000000000',
+        '00000000000000000000011105000000000340331000000000',
+        '00000000000000000000100001400000001344810000000000',
+        '00000000000000000000000000130000301169100000000000',
+        '00000000000000000000000000320002017558000000000000',
+        '00000000000000000000000000220005143002600000000000',
+        '00000000000000000000000000040166540000000000000000',
+        '00000000000000000000000000004442450000000000000000',
+        '00000000000000010000000000000020350000000000000000',
+        '00000000000000021000000000000001400000000000000000',
+        '00000104000000000000000000004004000000000000000001',
+        '00003503100000000000000000034000000000000000000003',
+        '00002851000000000000000000010001000000000000000022',
+        '00000845000000000000000000220004100000000000000001',
+        '00000836000000000000120002100000101000000000000000',
+        '00002530000000000002100001100000026000000000000030',
+        '00001000051200000011000000000000000000000000000000',
+        '00000000025200000020010000000000000000000000002000',
+        '00000000014000000000000000000000000000000000000300',
+        '00000000005000000000000000000000000000000000000200',
+        '00000000013000000001010000000000000000000000000201',
+        '00000000001000000000400000000433110000000011000000',
+        '00000000000000000000200000000101200000000021000000',
+        '00000100000100000001100000000120000100200000000000',
+        '10150000002110000001000000000003000000000000000000',
+        '00010000000067100000000000000000000000000000000000',
+        '36100000000013400000000000000000000000000000000000',
+        '20000000000032300000000400102000000000000000000000',
+        '10000000000000100000100920001000000000000000000000',
+        '41000000000014000773105980000000000000000000000000',
+        '61000000000039318920378993000000000000000000000000',
+        '00000002666779579801599792000000000000000000000000',
+        '54532005999999769703699720000030000000000000182000',
+        '00431006997049969946263110000160100000000000162000',
+        '20000337000016979998030000004300300000000000000000',
+        '00004611000000599695000000009950300000000000000001',
+        '00000000000000018081000000039974622130000111200003',
+        '00000000000010033170000000049999998830000253311318',
+        '00023000000040016710000000069985999950021000030126',
+        '13592000000258976666632000199711999986233000100004',
+      ],
+      moorMask: [
+        '..............................................hhhh',
+        '..............................................hhhh',
+        '.................................................h',
+        '..................................................',
+        '.................................................h',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '..................................................',
+        '.......................................ggg........',
+        '....................................ggggggg..h....',
+        '................................ggg...............',
+        '...........................gg.....................',
+        '.................h........gggggg.............g....',
+        '.................h..g......gggggg.....gg..gg......',
+        '.................h............ggg..g..............',
+        '.............................ggg..................',
+        '..................h............gg.................',
+        '...........................................g......',
+        '...................h...................g..gg......',
+        '.................hhh................g..g.........g',
+        '..........hh..h..hhh................g...........gg',
+        '..............hhhhhh............................g.',
+        '.........h....hhh............................g.gg.',
+        '...............h...............................gg.',
+        '..................................................',
+        '..................................................',
+        '...............h..............................gg..',
+        '..................................................',
+        '..................................................',
+        '.......................h.h........................',
+        '...............h.....hhhhhhh......................',
+        '..h............h.....hhhhhhh......................',
+        '.....................hhhhhh.....................h.',
+      ],
+      // Low-poly granite tors placed near their real places on the open moor (visual only).
+      tors: [
+        { name: 'Smerdon Down Tors', x: 98, z: -95, radius: 2.6, rocks: 8 },
+        { name: 'Little Combe Tor', x: 95, z: -86, radius: 2.2, rocks: 6 },
+        { name: 'Great Combe Tor', x: 98, z: -80, radius: 2.4, rocks: 7 },
+        { name: 'Longtimber Tor', x: 69, z: -96, radius: 1.8, rocks: 5 },
+        { name: 'Moor Tor', x: 86, z: -58, radius: 2.0, rocks: 6 },
+        { name: 'High Moor Tor', x: 90, z: -40, radius: 1.9, rocks: 5 },
+        { name: 'Little Tor', x: -96, z: 14, radius: 2.2, rocks: 6 },
+      ],
+      // Moody base tint multiplied into the seasonal ground colour so real land reads darker and
+      // less lime-bright than the old test map.
+      groundTint: [0.63, 0.67, 0.62],
+      // Ground colour multipliers on top of the seasonal ground colour (weather applyVisuals).
+      palette: {
+        grass: [1.0, 1.0, 1.0],
+        wood: [0.36, 0.46, 0.36],
+        down: [1.34, 1.22, 0.88],
+        heath: [1.3, 0.78, 0.5],
+        highMoor: [1.08, 0.74, 0.58],
+        rock: [0.74, 0.77, 0.86],
+        rockSlope: 0.5,
+        rockHeight: 15.5,
+        patchNoise: 0.09,
+        torHeathReach: 4.5,
+      },
+      // Tree placement on this map: mostly in the real woods, a few field trees elsewhere.
+      trees: {
+        mode: 'woods',
+        count: 430,
+        seed: 20261228,
+        margin: 7,
+        townClearRadius: 15,
+        campClearRadius: 15,
+        maxSlope: 0.62,
+        spreadTries: 12000,
+        minSpacing: 1.75,
+        woodMin: 1,
+        fieldChance: 0.12,
+        riverPad: 1.2,
+      },
+      // Roman camp sites sit in the border band near the edges, on land the town cannot build on.
+      campCandidates: [
+        { id: 'n1', name: 'North West', x: -84, z: -84 },
+        { id: 'n2', name: 'North', x: -24, z: -85 },
+        { id: 'n3', name: 'North East', x: 30, z: -85 },
+        { id: 'n4', name: 'North Moor', x: 85, z: -80 },
+        { id: 'e1', name: 'East Moor', x: 86, z: -30 },
+        { id: 'e2', name: 'East Downs', x: 86, z: 26 },
+        { id: 's1', name: 'South East', x: 86, z: 84 },
+        { id: 's2', name: 'South', x: -8, z: 86 },
+        { id: 's3', name: 'South West', x: -84, z: 84 },
+        { id: 'w1', name: 'West', x: -86, z: 28 },
+        { id: 'w2', name: 'West North', x: -86, z: -30 },
+      ],
+      // Low riverside meadows that flood after long rain.
+      floodZones: [
+        { id: 'tavyMeadow', name: 'Tavy Meadow', x: -25, z: 50, radius: 7.5 },
+        { id: 'tavyBend', name: 'Tavy Bend', x: -30, z: 86, radius: 7.5 },
+        { id: 'whitchurchVale', name: 'Whitchurch Vale', x: 18, z: -12, radius: 7 },
+        { id: 'southFen', name: 'South Fen', x: -18, z: 70, radius: 6.5 },
+        { id: 'walkhamFord', name: 'Walkham Ford', x: 27, z: 90, radius: 6.5 },
+      ],
+    },
+
+    // ---------- The old test map, kept so old saves load on the land they were made for ----------
+    test: {
+      id: 'test',
+      label: 'Old test map',
+      // Update 7 enlarged the map to 200 so four Roman camps fit at the edges.
+      size: 200,
+      // Older saves used a smaller map; their explored-land grid is stretched to the new size.
+      legacySizes: [140],
+      segments: 150,
+      baseHeight: 0,
+      slopeSampleEps: 0.35,
+      pickStep: 0.6,
+      pickMaxDistance: 400,
+      color: 0xa4a19a,
+      roughness: 1,
+      metalness: 0,
+      flatShading: true,
+      edgeNoBuild: 0,
+      cameraStart: { x: 0, z: 12 },
+      cameraTargetY: 0,
+      hills: [
+        { name: 'Kings Hill', x: -11, z: -17, height: 10.5, radius: 18 },
+        { name: 'Crow Tor', x: 22, z: -6, height: 14, radius: 10.5 },
+        { name: 'West Hill', x: -25, z: 9, height: 8, radius: 14 },
+        { name: 'East Hill', x: 25, z: 17, height: 7.5, radius: 13 },
+        { name: 'North Ridge', x: 5, z: -31, height: 9, radius: 16 },
+        { name: 'South Hill', x: -1, z: 34, height: 6, radius: 11 },
+        { name: 'Village Knoll', x: -15, z: -2, height: 2.5, radius: 6 },
+        { name: 'West Knoll', x: -11, z: 2.5, height: 2.8, radius: 6.5 },
+        { name: 'East Knoll', x: 11, z: 2.5, height: 2.8, radius: 6.5 },
+        { name: 'Far North West', x: -46, z: -44, height: 12, radius: 22 },
+        { name: 'Far North East', x: 47, z: -40, height: 9, radius: 17 },
+        { name: 'Far South East', x: 47, z: 47, height: 10, radius: 19 },
+        { name: 'Far South West', x: -45, z: 45, height: 8, radius: 16 },
+        // Update 7: steep ridge hills at the map edges. Camps form on these slopes, where the
+        // town cannot build, and the camps stay inside the map near the edges.
+        { name: 'North West Edge', x: -77.8, z: -77.8, height: 28, radius: 40 },
+        { name: 'North Edge', x: 0, z: -110, height: 28, radius: 40 },
+        { name: 'North East Edge', x: 77.8, z: -77.8, height: 28, radius: 40 },
+        { name: 'East Edge', x: 110, z: 0, height: 28, radius: 40 },
+        { name: 'South East Edge', x: 77.8, z: 77.8, height: 28, radius: 40 },
+        { name: 'South Edge', x: 0, z: 110, height: 28, radius: 40 },
+        { name: 'South West Edge', x: -77.8, z: 77.8, height: 28, radius: 40 },
+        { name: 'West Edge', x: -110, z: 0, height: 28, radius: 40 },
+      ],
+      // A river runs north to south on the west side of the town.
+      rivers: [
+        {
+          name: 'River',
+          halfWidth: 3.2,
+          points: [
+            { x: -40, z: -96 }, { x: -42, z: -70 }, { x: -46, z: -46 }, { x: -46, z: -20 },
+            { x: -44, z: 4 }, { x: -40, z: 24 }, { x: -38, z: 48 }, { x: -34, z: 74 }, { x: -32, z: 96 },
+          ],
+        },
+      ],
+      spawn: {
+        king: { x: 0, z: 10.5 },
+        people: [
+          { x: -3.75, z: 12.9 }, { x: -2.25, z: 12.9 }, { x: -0.75, z: 12.9 },
+          { x: 0.75, z: 12.9 }, { x: 2.25, z: 12.9 }, { x: 3.75, z: 12.9 },
+          { x: -2.25, z: 14.5 }, { x: -0.75, z: 14.5 }, { x: 0.75, z: 14.5 }, { x: 2.25, z: 14.5 },
+        ],
+      },
+      trees: {
+        mode: 'random',
+        count: 150,
+        seed: 20261227,
+        margin: 7,
+        townClearRadius: 21,
+        campClearRadius: 17,
+        maxSlope: 0.8,
+        spreadTries: 900,
+        minSpacing: 2.2,
+      },
+      // Camp sites sit on the steep lower slopes of the edge hills (about 14 units in from the
+      // map edge), on ground the town cannot build on. Their inner side reaches flat ground, so
+      // after a camp falls the town can raise a building on the site (where allowed) to hold it.
+      // A game picks sitesPerGame of these at random, so camp places vary between games.
+      campCandidates: [
+        { id: 'n1', name: 'North West', x: -17.9, z: -84.1 },
+        { id: 'n2', name: 'North East', x: 17.9, z: -84.1 },
+        { id: 'e1', name: 'East North', x: 84.1, z: -17.9 },
+        { id: 'e2', name: 'East South', x: 84.1, z: 17.9 },
+        { id: 's1', name: 'South East', x: 17.9, z: 84.1 },
+        { id: 's2', name: 'South West', x: -17.9, z: 84.1 },
+        { id: 'w1', name: 'West South', x: -84.1, z: 17.9 },
+        { id: 'w2', name: 'West North', x: -84.1, z: -17.9 },
+      ],
+      floodZones: [
+        { id: 'westMeadow', name: 'West Meadow', x: -36, z: 26, radius: 7 },
+        { id: 'eastMeadow', name: 'East Meadow', x: 38, z: -26, radius: 7 },
+        { id: 'northFen', name: 'North Fen', x: 4, z: -52, radius: 7 },
+        { id: 'southFen', name: 'South Fen', x: 16, z: 50, radius: 7 },
+        { id: 'westFen', name: 'West Fen', x: -46, z: -12, radius: 6 },
+      ],
+    },
   },
+  // Set by applyMap when the game starts (kept here so the shape of map settings is clear).
+  map: null,
 
   lighting: {
     hemisphereSky: 0xe8efff,
@@ -213,6 +540,18 @@ export const SETTINGS = {
     maxDeltaSeconds: 0.05,
   },
 
+  // Update 13A: low graphics option for Chromebooks and slower laptops (menu switch, saved in the browser).
+  graphics: {
+    storageKey: 'romanRTS.lowGraphics.v1',
+    low: {
+      pixelRatio: 1,
+      shadows: false,
+      particleFactor: 0.35,
+      shadowMapSize: 1024,
+      treeShadows: false,
+    },
+  },
+
   camera: {
     fov: 42,
     near: 0.1,
@@ -341,6 +680,9 @@ export const SETTINGS = {
         headY: 1.28,
         headSegments: 10,
         headRings: 8,
+        // Update 13A: a wide straw hat so civilians read clearly from above.
+        hatColor: 0xd0b47c,
+        hatRadius: 0.56, hatHeight: 0.22, hatY: 1.5,
       },
       king: {
         radius: 0.52,
@@ -372,6 +714,10 @@ export const SETTINGS = {
         spikeHeight: 0.22,
         spikeBaseY: 2.0,
         spikeColor: 0xf2cb72,
+        // Update 13A: a tall red and gold pennant behind the King, easy to spot zoomed out.
+        bannerColor: 0xc23b30, bannerTrimColor: 0xe6b957, bannerPoleColor: 0x6b543b,
+        bannerPoleHeight: 2.7, bannerPoleRadius: 0.045, bannerPoleX: -0.44, bannerPoleZ: -0.26,
+        bannerWidth: 0.66, bannerHeight: 0.48, bannerDepth: 0.05, bannerY: 2.28,
       },
       roman: {
         radius: 0.42,
@@ -430,16 +776,19 @@ export const SETTINGS = {
         bodyHeight: 1.04,
         bodySegments: 7,
         bodyBaseY: 0.08,
-        bodyColor: 0x5d7048,
+        bodyColor: 0x4f7a48,
         headRadius: 0.28,
         headColor: 0xd8b28b,
         headY: 1.26,
         headSegments: 9,
         headRings: 7,
-        hoodColor: 0x3f4f2f,
+        hoodColor: 0x2f4a2a,
         hoodRadius: 0.3,
         hoodHeight: 0.26,
         hoodY: 1.42,
+        // Update 13A: pointed hood and long green cloak.
+        hoodPeakHeight: 0.34, hoodPeakRadius: 0.19, hoodPeakY: 1.66,
+        cloakColor: 0x2c4428, cloakWidth: 0.66, cloakHeight: 0.98, cloakDepth: 0.16, cloakY: 0.66, cloakZ: -0.32,
       },
       romanScout: {
         radius: 0.4,
@@ -459,6 +808,8 @@ export const SETTINGS = {
         hoodRadius: 0.29,
         hoodHeight: 0.26,
         hoodY: 1.41,
+        // Update 13A: pointed Roman hood.
+        hoodPeakHeight: 0.28, hoodPeakRadius: 0.18, hoodPeakY: 1.62,
       },
       weapons: {
         toolLength: 0.72,
@@ -493,7 +844,7 @@ export const SETTINGS = {
       soldierGear: {
         helmetColor: 0x9b8f6a,
         helmetRadius: 0.3,
-        helmetHeight: 0.2,
+        helmetHeight: 0.22,
         helmetY: 1.44,
         shieldColor: 0x7b5a3d,
         shieldWidth: 0.44,
@@ -502,6 +853,9 @@ export const SETTINGS = {
         shieldX: 0.4,
         shieldY: 0.8,
         shieldZ: 0.18,
+        roundShieldRadius: 0.3,
+        roundShieldThickness: 0.08,
+        bowRadius: 0.46, bowTube: 0.035, bowArc: 2.5,
         javelinLength: 1.5,
         javelinRadius: 0.035,
         javelinColor: 0x8a6c4a,
@@ -509,6 +863,97 @@ export const SETTINGS = {
         javelinTipLength: 0.22,
         javelinX: 0.42,
         javelinY: 0.9,
+      },
+      // Update 13A: every town soldier type has its own colours, shield shape and weapon,
+      // so each one is easy to tell apart by shape as well as colour.
+      // shield: 'rect' | 'round' | 'none'. weapon: 'spear' | 'javelin' | 'bow' | 'sling' | 'sword' | 'horn' | 'none'.
+      townSoldierTypes: {
+        basicSoldier: {
+          scale: 1.03, bodyColor: 0xa77f52, helmet: true, helmetColor: 0x9b8f6a,
+          shield: 'round', shieldColor: 0x8a5638, shieldSize: 0.62, weapon: 'spear', spearLength: 1.55,
+        },
+        spearWarrior: {
+          scale: 1.06, bodyColor: 0x3f7783, helmet: true, helmetColor: 0xa8a290,
+          shield: 'rect', shieldColor: 0x2f6a78, shieldWidth: 0.48, shieldHeight: 0.92, weapon: 'spear', spearLength: 2.05,
+        },
+        swordsman: {
+          scale: 1.05, bodyColor: 0x963f35, helmet: true, helmetColor: 0xb8ae96,
+          shield: 'rect', shieldColor: 0x7a3328, shieldWidth: 0.54, shieldHeight: 0.86, weapon: 'sword',
+        },
+        javelinThrower: {
+          scale: 1.0, bodyColor: 0xc0954e, helmet: false,
+          shield: 'round', shieldColor: 0xc79a4e, shieldSize: 0.5, weapon: 'javelin',
+        },
+        archer: {
+          scale: 0.98, bodyColor: 0x4f7a45, helmet: false, hood: true, hoodColor: 0x36552f,
+          shield: 'none', weapon: 'bow',
+        },
+        slinger: {
+          scale: 0.97, bodyColor: 0x8f949c, helmet: false,
+          shield: 'none', weapon: 'sling',
+        },
+        warHornBlower: {
+          scale: 1.04, bodyColor: 0x74508a, helmet: false,
+          shield: 'none', weapon: 'horn', hornColor: 0xe0c48a, hornLength: 0.62,
+        },
+        mountedScout: {
+          scale: 0.96, bodyColor: 0xa3916c, helmet: false, cloak: true, cloakColor: 0x4f6444,
+          shield: 'none', weapon: 'javelin',
+        },
+        lightCavalry: {
+          scale: 1.05, bodyColor: 0x3f7783, helmet: true, helmetColor: 0x9b8f6a,
+          shield: 'round', shieldColor: 0x2f6a78, shieldSize: 0.56, weapon: 'spear', spearLength: 1.9,
+        },
+        nobleHorsemen: {
+          scale: 1.09, bodyColor: 0x33437a, helmet: true, helmetColor: 0xe0b45a,
+          shield: 'round', shieldColor: 0x33437a, shieldSize: 0.64, weapon: 'spear', spearLength: 2.15,
+          cloak: true, cloakColor: 0x22305a, banner: true, bannerColor: 0x33437a, bannerTrimColor: 0xe6b957,
+        },
+      },
+      // Update 13A: Roman troop looks. shield: 'rect' | 'round' | 'none'.
+      // weapon: 'spear' | 'bow' | 'sling' | 'staff' | 'none'. Tunic and shield colours differ by type.
+      romanTypeLook: {
+        legionary: {
+          bodyColor: 0xa03a30, helmetColor: 0xb79a58, helmet: true, shield: 'rect', shieldColor: 0x8f2f27,
+          shieldWidth: 0.46, shieldHeight: 0.8, weapon: 'spear', scaleMult: 1.0,
+        },
+        auxiliary: {
+          bodyColor: 0x5f6f46, helmetColor: 0x7a6a4a, helmet: true, shield: 'round', shieldColor: 0x6a5a3c,
+          shieldSize: 0.52, weapon: 'spear', scaleMult: 0.93,
+        },
+        slinger: {
+          bodyColor: 0xb08a58, helmet: false, shield: 'none', weapon: 'sling', scaleMult: 0.96,
+        },
+        archer: {
+          bodyColor: 0x4b5f80, helmet: false, hood: true, hoodColor: 0x36425c, shield: 'none', weapon: 'bow', scaleMult: 0.95,
+        },
+        cavalry: {
+          bodyColor: 0xa03a30, helmetColor: 0xc9a85a, helmet: true, shield: 'round', shieldColor: 0x8f2f27,
+          shieldSize: 0.56, weapon: 'spear', scaleMult: 1.0,
+        },
+        veteran: {
+          bodyColor: 0x7a2a24, helmetColor: 0xcfc6b0, helmet: true, shield: 'rect', shieldColor: 0x6a211c,
+          shieldWidth: 0.5, shieldHeight: 0.86, weapon: 'spear', scaleMult: 1.05,
+        },
+        centurion: {
+          bodyColor: 0x6a2a24, helmetColor: 0xd9c476, helmet: true, shield: 'rect', shieldColor: 0x4a1c18,
+          shieldWidth: 0.48, shieldHeight: 0.84, weapon: 'spear', scaleMult: 1.06,
+        },
+        standardBearer: {
+          bodyColor: 0x9a352c, helmetColor: 0xc9a85a, helmet: true, shield: 'round', shieldColor: 0x7a2a24,
+          shieldSize: 0.52, weapon: 'spear', scaleMult: 1.03,
+        },
+        general: {
+          bodyColor: 0xb8862e, helmetColor: 0xf0cf6a, helmet: true, shield: 'round', shieldColor: 0xb8862e,
+          shieldSize: 0.6, weapon: 'spear', scaleMult: 1.08,
+        },
+        engineer: {
+          bodyColor: 0x7a5a3c, helmetColor: 0x8a7a58, helmet: true, shield: 'none', weapon: 'staff', scaleMult: 1.0,
+        },
+        artillery: {
+          bodyColor: 0x8a4a2a, helmetColor: 0x9a8a60, helmet: true, shield: 'none', weapon: 'none',
+          siegeFrame: true, scaleMult: 1.1,
+        },
       },
       rings: {
         selectionColor: 0xfff0cd,
@@ -3045,7 +3490,8 @@ export const SETTINGS = {
     // Fog in the morning in spring and autumn.
     morningFog: { seasons: ['spring', 'autumn'], untilFraction: 0.22, chance: 0.5, gapDays: 0.5 },
     labels: { clear: 'Clear', rain: 'Rain', fog: 'Fog', snow: 'Snow', drought: 'Drought', flood: 'Flood', wildfire: 'Wildfire' },
-    // Simple looks only. Detailed weather effects come in Update 13.
+    // Update 8: simple weather looks. Update 13A adds fuller rain, snow, fog, drought, flood
+    // and wildfire effects. All counts and sizes are for normal graphics; low graphics scales them.
     looks: {
       warningDarken: 0.35, warningRampSeconds: 15,
       rainSunMult: 0.72, rainHemiMult: 0.85, rainBackground: 0x3a4148,
@@ -3055,14 +3501,29 @@ export const SETTINGS = {
       floodSunMult: 0.65, floodHemiMult: 0.85, floodBackground: 0x39424a,
       wildfireSunMult: 0.85, wildfireHemiMult: 0.9, wildfireBackground: 0x3a2a22,
       weatherBackgroundBlend: 0.55,
-      rainTint: 0x55635a, rainTintAmount: 0.25, snowTint: 0xffffff, snowTintAmount: 0.15,
-      fogTint: 0xbfc6cb, fogTintAmount: 0.1, droughtTint: 0xc2aa6a, droughtTintAmount: 0.45,
+      rainTint: 0x55635a, rainTintAmount: 0.25, snowTint: 0xeef3f6, snowTintAmount: 0.38,
+      fogTint: 0xbfc6cb, fogTintAmount: 0.1, droughtTint: 0xc2aa6a, droughtTintAmount: 0.5,
       floodTint: 0x6f7f72, floodTintAmount: 0.2, wildfireTint: 0x94805a, wildfireTintAmount: 0.25,
       seasonBlendPerSecond: 0.6,
-      rainCount: 700, snowCount: 600, rainRadius: 34, rainHeight: 26, rainSpeed: 20,
-      snowSpeed: 3.2, snowDrift: 1.2, particleSizeRain: 0.1, particleSizeSnow: 0.17,
-      particleColorRain: 0xa9c2d8, particleColorSnow: 0xffffff,
+      rainCount: 1100, snowCount: 850, rainRadius: 34, rainHeight: 26, rainSpeed: 20,
+      snowSpeed: 3.2, snowDrift: 1.2, particleSizeSnow: 0.36,
+      particleOpacityRain: 0.5, particleOpacitySnow: 0.9,
+      particleColorRain: 0xb9d0e2, particleColorSnow: 0xffffff,
+      // Rain falls as slanted streaks; rainWind shifts the streak sideways as it falls.
+      rainStreakLength: 1.15, rainWind: 0.16, rainSlant: 0.12, rainColor: 0xb9d0e2,
+      // Light haze over the whole map gives the moody Dartmoor look without hiding units.
+      baseHaze: { enabled: true, color: 0x5a646b, near: 92, far: 250, blend: 0.55 },
+      // Fog weather: dense grey mist plus slow drifting mist sheets around the camera.
+      fogMistCount: 46, fogMistSize: 9, fogMistOpacity: 0.085, fogMistDrift: 1.6, fogMistLift: 2.4,
+      snowFogColor: 0xaab4bd, snowFogNear: 60, snowFogFar: 190,
+      // Drought: dust motes drifting in warm air, drier ground tint (above) and stronger sun.
+      droughtDustCount: 150, droughtDustSize: 0.64, droughtDustOpacity: 0.42, droughtDustColor: 0xd9bd86,
+      droughtDustDrift: 2.2, droughtDustRise: 0.3,
+      // Wildfire: smoke plumes and embers rising from burning cells, with a warm glow on the camera.
+      smokeCount: 70, smokeSize: 4.2, smokeOpacity: 0.3, smokeColor: 0x2c2622, smokeRise: 2.6, smokeDrift: 1.4, smokeLife: 3.4,
+      emberCount: 60, emberSize: 0.22, emberOpacity: 0.95, emberColor: 0xffa23a, emberRise: 3.4, emberLife: 1.5,
       waterColor: 0x3f6f8f, waterOpacity: 0.72, waterLift: 0.28,
+      waterRings: 3, waterRingRadius: 24, waterRingLift: 0.16,
       trackColor: 0x4f4638, trackWidth: 0.22, trackLength: 0.6, trackInterval: 0.45,
       trackMinMove: 0.35, maxTracks: 360, trackFadeDays: 0.6, trackLift: 0.05,
       flameMax: 80, flameRadius: 0.55, flameHeight: 1.6, flameColor: 0xff8a2a, flameLift: 0.2,
@@ -3070,6 +3531,7 @@ export const SETTINGS = {
   },
 
   // Simple low-poly trees, for the seasonal colours and as fuel for a wildfire.
+  // Where trees stand on each map is set by `trees` inside the map definition.
   trees: {
     count: 150,
     seed: 20261227,
@@ -3213,14 +3675,10 @@ export const SETTINGS = {
 
   // Update 10: shaping the land - trees, ditches, mounds, roads, carts, bridges and dams.
   land: {
-    // A river runs north to south on the west side of the town. Everything here is in world units.
+    // Update 13A: the river shapes now live per map (SETTINGS.maps[id].rivers).
+    // These numbers apply to every river.
     river: {
-      points: [
-        { x: -40, z: -96 }, { x: -42, z: -70 }, { x: -46, z: -46 }, { x: -46, z: -20 },
-        { x: -44, z: 4 }, { x: -40, z: 24 }, { x: -38, z: 48 }, { x: -34, z: 74 }, { x: -32, z: 96 },
-      ],
-      halfWidth: 3.2,
-      lift: 0.2,
+      lift: 0.24,
       color: 0x3f6f8f,
       opacity: 0.86,
       ribbonSegmentsPerSpan: 4,
@@ -3652,3 +4110,18 @@ export const SETTINGS = {
     brokenMessage: 'Broken troops ignore orders until they rally.',
   },
 };
+// Update 13A: switches the live map settings before the game systems are built.
+// Returns the map that is now active.
+export function applyMap(settings, mapId) {
+  const m = settings.maps[mapId] || settings.maps[settings.newGameMap];
+  settings.map = m;
+  settings.camera.start = m.cameraStart;
+  settings.camera.targetY = m.cameraTargetY ?? 0;
+  settings.units.spawn = m.spawn;
+  settings.camps.candidates = m.campCandidates;
+  settings.weather.flood.zones = m.floodZones;
+  return m;
+}
+
+// Every game starts on the new map unless a save names the old test map.
+applyMap(SETTINGS, SETTINGS.newGameMap);

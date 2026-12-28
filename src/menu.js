@@ -30,10 +30,14 @@ function slotSummaryText(settings, slot, label) {
   const buildings = `${s.buildings} ${s.buildings === 1 ? 'building' : 'buildings'}`;
   const wave = s.wave > 0 ? ` · wave ${s.wave}` : '';
   const recovered = slot.source === 'backup' ? ' · recovered from hidden backup' : '';
+  // Update 13A: each save shows the map it belongs to (old saves have no mapId: old test map).
+  const mapId = slot.record.state && typeof slot.record.state.mapId === 'string' ? slot.record.state.mapId : 'test';
+  const mapDef = settings.maps && settings.maps[mapId];
+  const mapName = mapDef ? mapDef.label : 'Old test map';
   return {
     title: label,
     summary: `Day ${s.day} · ${people} · ${buildings}${wave}`,
-    meta: `Saved ${savedTimeText(slot.record.savedAt)}${recovered}`,
+    meta: `${mapName} · Saved ${savedTimeText(slot.record.savedAt)}${recovered}`,
     tone: 'ok',
   };
 }
@@ -52,6 +56,16 @@ export class SaveMenu {
     this.chroniclesEl = document.getElementById('menu-chronicles');
     this.chroniclesBtn = document.getElementById('menu-chronicles-btn');
     this.chroniclesOpen = false;
+    // Update 13A: map note and the low graphics switch.
+    this.mapNoteEl = document.getElementById('menu-map-note');
+    this.lowGraphicsEl = document.getElementById('menu-low-graphics');
+    this.lowGraphics = false;
+    if (this.lowGraphicsEl) {
+      this.lowGraphicsEl.addEventListener('change', () => {
+        this.lowGraphics = Boolean(this.lowGraphicsEl.checked);
+        this.cb.onToggleLowGraphics?.(this.lowGraphics);
+      });
+    }
     this.buttons = {
       newGame: document.getElementById('menu-new'),
       continue: document.getElementById('menu-continue'),
@@ -202,9 +216,16 @@ export class SaveMenu {
     this._refreshButtons();
   }
 
-  render({ slots, selectedSlot = null, canResume = false, message = null, messageTone = 'info' }) {
+  render({ slots, selectedSlot = null, canResume = false, message = null, messageTone = 'info', mapLabel = null, newGameMapLabel = null, lowGraphics = false }) {
     this.slots = slots;
     this.canResume = Boolean(canResume);
+    // Update 13A: keep the map note and low graphics switch in step with the game.
+    if (this.mapNoteEl) {
+      const newGame = newGameMapLabel || mapLabel || 'the new map';
+      this.mapNoteEl.textContent = `New games are set on ${newGame}: real terrain, rivers, woods, open moor and tors. Old saves load on the old test map.`;
+    }
+    this.lowGraphics = Boolean(lowGraphics);
+    if (this.lowGraphicsEl) this.lowGraphicsEl.checked = this.lowGraphics;
     if (selectedSlot && slots.some((slot) => slot.slot === selectedSlot)) {
       this.selectedSlot = selectedSlot;
     } else if (!slots.some((slot) => slot.slot === this.selectedSlot)) {

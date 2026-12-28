@@ -134,32 +134,48 @@ export class LandSystem {
 
   // ---------- River and lake masks ----------
 
+  // Update 13A: every river of the active map (map.rivers) marks water cells.
   _buildRiverMask() {
     const mask = new Uint8Array(this.count);
-    const r = this.L.river;
-    const pts = r.points || [];
-    if (pts.length < 2) return mask;
-    const hw2 = r.halfWidth * r.halfWidth;
-    for (let iz = 0; iz < this.cols; iz++) {
-      const z = this.nav.cellCenterZ(iz);
-      for (let ix = 0; ix < this.cols; ix++) {
-        const x = this.nav.cellCenterX(ix);
-        let wet = false;
-        for (let i = 0; i < pts.length - 1 && !wet; i++) {
-          const a = pts[i];
-          const b = pts[i + 1];
-          const dx = b.x - a.x;
-          const dz = b.z - a.z;
-          const len2 = dx * dx + dz * dz || 1;
-          let t = ((x - a.x) * dx + (z - a.z) * dz) / len2;
-          t = Math.max(0, Math.min(1, t));
-          const px = a.x + dx * t;
-          const pz = a.z + dz * t;
-          const ddx = x - px;
-          const ddz = z - pz;
-          if (ddx * ddx + ddz * ddz <= hw2) wet = true;
+    const rivers = this.settings.map.rivers || [];
+    for (const r of rivers) {
+      const pts = r.points || [];
+      if (pts.length < 2 || !(r.halfWidth > 0)) continue;
+      const hw2 = r.halfWidth * r.halfWidth;
+      // Only check the cells near this river's span.
+      let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
+      for (const p of pts) {
+        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+        minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+      }
+      const half = this.nav.half;
+      const cell = this.nav.cell;
+      const pad = r.halfWidth + cell;
+      const i0 = Math.max(0, Math.floor((minX - pad + half) / cell));
+      const i1 = Math.min(this.cols - 1, Math.floor((maxX + pad + half) / cell));
+      const j0 = Math.max(0, Math.floor((minZ - pad + half) / cell));
+      const j1 = Math.min(this.cols - 1, Math.floor((maxZ + pad + half) / cell));
+      for (let iz = j0; iz <= j1; iz++) {
+        const z = this.nav.cellCenterZ(iz);
+        for (let ix = i0; ix <= i1; ix++) {
+          const x = this.nav.cellCenterX(ix);
+          let wet = false;
+          for (let i = 0; i < pts.length - 1 && !wet; i++) {
+            const a = pts[i];
+            const b = pts[i + 1];
+            const dx = b.x - a.x;
+            const dz = b.z - a.z;
+            const len2 = dx * dx + dz * dz || 1;
+            let t = ((x - a.x) * dx + (z - a.z) * dz) / len2;
+            t = Math.max(0, Math.min(1, t));
+            const px = a.x + dx * t;
+            const pz = a.z + dz * t;
+            const ddx = x - px;
+            const ddz = z - pz;
+            if (ddx * ddx + ddz * ddz <= hw2) wet = true;
+          }
+          if (wet) mask[iz * this.cols + ix] = 1;
         }
-        if (wet) mask[iz * this.cols + ix] = 1;
       }
     }
     return mask;
@@ -1374,19 +1390,59 @@ export class LandSystem {
 
   // ---------- Visuals ----------
 
-  _buildVisuals() {
-    const r = this.L.river;
-    // River ribbon draped over the terrain.
-    const pts = r.points || [];
-    const segs = r.ribbonSegmentsPerSpan;
-    const samples = [];
-    for (let i = 0; i < pts.length - 1; i++) {
-      for (let s = 0; s < segs; s++) {
-        const t = s / segs;
-        samples.push({ x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, z: pts[i].z + (pts[i + 1].z - pts[i].z) * t });
-      }
+  // One river ribbon draped over the terrain (Update 13A: one per river of the active map).
+  // Update 13A: rounds the river corners (Chaikin) so the ribbon never folds over itself.
+  _smoothRiver(raw, iterations = 3) {
+    // Drop repeated points first so Chaikin corners do not collapse.
+    const pts = [];
+    for (const p of raw) {
+      const last = pts[pts.length - 1];
+      if (!last || Math.hypot(p.x - last.x, p.z - last.z) > 0.05) pts.push(p);
     }
-    samples.push({ x: pts[pts.length - 1].x, z: pts[pts.length - 1].z });
+    if (pts.length < 3) return pts;
+    let cur = pts;
+    for (let it = 0; it < iterations; it++) {
+      const next = [cur[0]];
+      for (let i = 0; i < cur.length - 1; i++) {
+        const a = cur[i];
+        const b = cur[i + 1];
+        next.push({ x: a.x * 0.75 + b.x * 0.25, z: a.z * 0.75 + b.z * 0.25 });
+        next.push({ x: a.x * 0.25 + b.x * 0.75, z: a.z * 0.25 + b.z * 0.75 });
+      }
+      next.push(cur[cur.length - 1]);
+      cur = next;
+    }
+    return cur;
+  }
+
+  _buildRiverRibbon(r, mat) {
+    const raw = r.points || [];
+    if (raw.length < 2) return null;
+    const pts = this._smoothRiver(raw, 3);
+    const segs = this.L.river.ribbonSegmentsPerSpan;
+    const lift = this.L.river.lift;
+    const hw = r.halfWidth;
+    // Resample the smoothed curve at even spacing (about a third of the river width). Even spacing
+    // keeps the swept ribbon from twisting or leaving gaps at bends.
+    const step = Math.max(0.35, hw * 0.35);
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) {
+      cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
+    }
+    const total = cum[cum.length - 1];
+    if (total < 0.01) return null;
+    const count = Math.max(segs, Math.ceil(total / step));
+    const samples = [];
+    let seg = 0;
+    for (let k = 0; k <= count; k++) {
+      const d = (k / count) * total;
+      while (seg < pts.length - 2 && cum[seg + 1] < d) seg++;
+      const span = Math.max(1e-6, cum[seg + 1] - cum[seg]);
+      const t = Math.max(0, Math.min(1, (d - cum[seg]) / span));
+      const a = pts[seg];
+      const b = pts[seg + 1];
+      samples.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+    }
     const positions = [];
     const indices = [];
     for (let i = 0; i < samples.length; i++) {
@@ -1400,29 +1456,42 @@ export class LandSystem {
       const nx = -tz;
       const nz = tx;
       const a = samples[i];
-      const lx = a.x - nx * r.halfWidth;
-      const lz = a.z - nz * r.halfWidth;
-      const rx = a.x + nx * r.halfWidth;
-      const rz = a.z + nz * r.halfWidth;
-      positions.push(lx, this.terrain.heightAt(lx, lz) + r.lift, lz);
-      positions.push(rx, this.terrain.heightAt(rx, rz) + r.lift, rz);
+      const lx = a.x - nx * hw;
+      const lz = a.z - nz * hw;
+      const rx = a.x + nx * hw;
+      const rz = a.z + nz * hw;
+      positions.push(lx, this.terrain.heightAt(lx, lz) + lift, lz);
+      positions.push(rx, this.terrain.heightAt(rx, rz) + lift, rz);
       if (i < samples.length - 1) {
         const o = i * 2;
-        indices.push(o, o + 2, o + 1, o + 1, o + 2, o + 3);
+        indices.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
       }
     }
     const riverGeo = new THREE.BufferGeometry();
     riverGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     riverGeo.setIndex(indices);
     riverGeo.computeVertexNormals();
+    const mesh = new THREE.Mesh(riverGeo, mat);
+    mesh.name = 'river';
+    mesh.renderOrder = 2;
+    return mesh;
+  }
+
+  _buildVisuals() {
+    const r = this.L.river;
     const riverMat = new THREE.MeshStandardMaterial({
       color: r.color, roughness: 0.35, metalness: 0, transparent: true, opacity: r.opacity,
       side: THREE.DoubleSide, depthWrite: false,
     });
-    this.riverMesh = new THREE.Mesh(riverGeo, riverMat);
-    this.riverMesh.name = 'river';
-    this.riverMesh.renderOrder = 2;
-    this.scene.add(this.riverMesh);
+    this.riverMeshes = [];
+    for (const river of this.settings.map.rivers || []) {
+      const mesh = this._buildRiverRibbon(river, riverMat);
+      if (mesh) {
+        this.riverMeshes.push(mesh);
+        this.scene.add(mesh);
+      }
+    }
+    this.riverMesh = this.riverMeshes[0] || null;
 
     // Lake disc, draped over the terrain when a dam holds water.
     const lake = this.L.lake;

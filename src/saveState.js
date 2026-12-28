@@ -281,11 +281,27 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     records: records ? records.captureState() : null,
     // Update 14: battle orders, formations, custom formations and saved groups (optional in older saves).
     formations: formations ? formations.captureState(savedGroups || null) : null,
+    // Update 13A: which map this game uses. Old saves have no mapId and load the old test map.
+    mapId: settings.map?.id || settings.newGameMap || 'test',
     settingsDayLength: settings.town.dayLengthSeconds,
   };
 }
 
+// The map a saved game belongs to. Saves from before Update 13A have no mapId: they use the test map.
+export function recordMapId(settings, snapshot) {
+  const id = snapshot && typeof snapshot.mapId === 'string' ? snapshot.mapId : null;
+  if (id && settings.maps && settings.maps[id]) return id;
+  return 'test';
+}
+
 export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups = null }) {
+  // Update 13A: a save is always applied on the map it was made for. main.js picks the map at start up.
+  if (settings.map && settings.maps) {
+    const wanted = recordMapId(settings, snapshot);
+    if (settings.maps[wanted] && settings.map.id !== wanted) {
+      throw new Error(`This save belongs to the ${wanted} map.`);
+    }
+  }
   // Empty the current world.
   for (const unit of unitSystem.units.slice()) unitSystem.removeUnit(unit);
   unitSystem.personIndex = 0;
@@ -1105,6 +1121,12 @@ function validateMoraleState(m, settings) {
 export function validateSnapshot(snapshot, settings) {
   const fail = (error) => ({ ok: false, error });
   if (!plainObject(snapshot)) return fail('save has no game state');
+  // Update 13A: mapId is optional so older saves still load (they use the old test map).
+  if (snapshot.mapId !== undefined) {
+    if (typeof snapshot.mapId !== 'string' || !settings.maps || !settings.maps[snapshot.mapId]) {
+      return fail('save uses an unknown map');
+    }
+  }
   if (!plainObject(snapshot.town)) return fail('save has no town');
   if (!Array.isArray(snapshot.units)) return fail('save has no people list');
   if (!Array.isArray(snapshot.buildings)) return fail('save has no building list');

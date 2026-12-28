@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
-import { SETTINGS } from './settings.js';
+import { SETTINGS, applyMap } from './settings.js';
 import { Terrain } from './terrain.js';
 import { CameraRig } from './camera.js';
 import { Navigation } from './navigation.js';
@@ -21,7 +21,7 @@ import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
 import { DayNight } from './dayNight.js';
 import { SaveMenu } from './menu.js';
-import { captureSnapshot, applySnapshot } from './saveState.js';
+import { captureSnapshot, applySnapshot, recordMapId } from './saveState.js';
 import {
   slotIds, slotLabel, mainKey, backupKey, listSlots, readSlot, writeSlot, deleteSlot,
   latestSlot, exportSlot, parseImport, makeRecord, buildSummary,
@@ -52,14 +52,63 @@ function addLights(scene, l) {
   return { hemisphere, sun, scene };
 }
 
-function startGame() {
+const BOOT_KEY = 'romanRTS.boot.v1';
+
+// Update 13A: reads the pending boot request without clearing it (boot() clears it later).
+function peekBootRequest() {
+  try {
+    const raw = window.sessionStorage.getItem(BOOT_KEY);
+    return raw === null ? null : JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+// The map a new game or a load needs: a load uses the map saved with that game, everything else
+// starts on the new Dartmoor map. Old saves have no mapId, so they use the old test map.
+function mapIdForBootRequest(request) {
+  if (request && request.action === 'load' && request.slot) {
+    const slot = readSlot(SETTINGS, request.slot);
+    if (slot.status === 'ok') return recordMapId(SETTINGS, slot.record.state);
+  }
+  return SETTINGS.newGameMap;
+}
+
+function readLowGraphics() {
+  try {
+    return window.localStorage.getItem(SETTINGS.graphics.storageKey) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeLowGraphics(on) {
+  try {
+    window.localStorage.setItem(SETTINGS.graphics.storageKey, on ? '1' : '0');
+  } catch {
+    // The switch still works for this session when storage is blocked.
+  }
+}
+
+function activePixelRatio() {
+  if (SETTINGS.graphics.lowGraphics) return Math.min(window.devicePixelRatio || 1, SETTINGS.graphics.low.pixelRatio);
+  return Math.min(window.devicePixelRatio || 1, SETTINGS.rendering.maxPixelRatio);
+}
+
+async function startGame() {
+  // Update 13A: pick the map and graphics level before any game system is built, so the terrain,
+  // rivers, trees, camp sites, flood zones and spawn points all belong to the right map.
+  applyMap(SETTINGS, mapIdForBootRequest(peekBootRequest()));
+  let lowGraphics = readLowGraphics();
+  SETTINGS.graphics.lowGraphics = lowGraphics;
+
   const canvas = document.getElementById('scene');
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, SETTINGS.rendering.maxPixelRatio));
+  renderer.setPixelRatio(activePixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
@@ -67,11 +116,25 @@ function startGame() {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SETTINGS.rendering.background);
-  const lights = addLights(scene, SETTINGS.lighting);
+  const lightSettings = lowGraphics
+    ? { ...SETTINGS.lighting, shadowMapSize: SETTINGS.graphics.low.shadowMapSize }
+    : SETTINGS.lighting;
+  const lights = addLights(scene, lightSettings);
+  if (lowGraphics) lights.sun.castShadow = false;
   const dayNight = new DayNight(SETTINGS);
 
+  // Real OS Terrain 50 data is fetched and parsed here. If it is missing, say which files are
+  // needed instead of drawing made-up ground.
   const terrain = new Terrain(SETTINGS);
+  try {
+    await terrain.load();
+  } catch (error) {
+    console.error(error);
+    showFatal(error instanceof Error ? error.message : String(error));
+    return;
+  }
   scene.add(terrain.mesh);
+  if (terrain.props) scene.add(terrain.props);
 
   const cameraRig = new CameraRig(
     SETTINGS,
@@ -620,6 +683,9 @@ function startGame() {
     onImport: (text, slotId) => handleMenuImport(text, slotId),
     onResume: () => resumeGame(),
     getChronicles: () => records.getChronicles(),
+    // Update 13A: low graphics switch (kept in this browser).
+    onToggleLowGraphics: (on) => setLowGraphics(on),
+    getLowGraphics: () => lowGraphics,
   });
 
   const raycaster = new THREE.Raycaster();
@@ -2011,12 +2077,21 @@ function startGame() {
       canResume,
       message,
       messageTone,
+      // Update 13A: the menu shows the map of the current scene, the new-game map and the graphics switch.
+      mapLabel: SETTINGS.map.label,
+      newGameMapLabel: SETTINGS.maps[SETTINGS.newGameMap].label,
+      lowGraphics,
     });
   }
 
   function finishStart(slotId) {
     activeSlot = slotId;
     sessionStarted = true;
+    if (lowGraphics) {
+      if (weather?.foliage) weather.foliage.castShadow = false;
+      if (weather?.trunks) weather.trunks.castShadow = false;
+      if (terrain?.props) terrain.props.castShadow = false;
+    }
     menuOpen = false;
     gameOverSlot = null;
     pendingSaveReasons.clear();
@@ -2079,6 +2154,12 @@ function startGame() {
       return false;
     }
     if (!sessionStarted) {
+      // Update 13A: a save made on another map (for example an old save on the test map) reloads
+      // the page so the terrain and every map system are built for that save's map.
+      if (recordMapId(SETTINGS, slot.record.state) !== SETTINGS.map.id) {
+        reloadBoot({ action: 'load', slot: slotId });
+        return true;
+      }
       try {
         applyLoadedRecord(slot.record, slotId);
         return true;
@@ -2252,6 +2333,10 @@ function startGame() {
         return;
       }
       if (!sessionStarted) {
+        if (recordMapId(SETTINGS, parsed.record.state) !== SETTINGS.map.id) {
+          reloadBoot({ action: 'load', slot: slotId });
+          return;
+        }
         try {
           applyLoadedRecord(parsed.record, slotId);
         } catch (error) {
@@ -2304,11 +2389,26 @@ function startGame() {
   function onResize() {
     const width = window.innerWidth;
     const height = Math.max(1, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, SETTINGS.rendering.maxPixelRatio));
+    renderer.setPixelRatio(activePixelRatio());
     renderer.setSize(width, height, false);
     cameraRig.resize(width / height);
   }
   window.addEventListener('resize', onResize);
+
+  // Update 13A: low graphics for Chromebooks and slower laptops. Lowers the pixel ratio, turns off
+  // sun shadows, drops the haze and uses fewer weather particles. Saved in this browser.
+  function setLowGraphics(on) {
+    lowGraphics = Boolean(on);
+    SETTINGS.graphics.lowGraphics = lowGraphics;
+    writeLowGraphics(lowGraphics);
+    renderer.setPixelRatio(activePixelRatio());
+    renderer.setSize(window.innerWidth, Math.max(1, window.innerHeight), false);
+    lights.sun.castShadow = !lowGraphics;
+    if (weather?.foliage) weather.foliage.castShadow = !lowGraphics;
+    if (weather?.trunks) weather.trunks.castShadow = !lowGraphics;
+    if (terrain?.props) terrain.props.castShadow = !lowGraphics;
+    if (saveMenu && saveMenu.visible) menuData(activeSlot);
+  }
 
   refreshBuildCounts();
   ui.setBuildMode(null);
@@ -2418,6 +2518,10 @@ function startGame() {
     window.__rts = {
       state, unitSystem, town, combat, nav, terrain, cameraRig, preview, buildGrid, input,
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
+      // Update 13A test helpers.
+      mapId: SETTINGS.map.id,
+      setLowGraphics: (on) => setLowGraphics(on),
+      getLowGraphics: () => lowGraphics,
       fog, scouting, toggleIntelTest, camps, toggleCampsTest, weather, shortages, morale, courage: morale.courage,
       land, records, toggleLandTool, attemptTreeMark,
       // Update 14 test helpers.
@@ -2507,9 +2611,8 @@ function startGame() {
   }
 }
 
-try {
-  startGame();
-} catch (error) {
+// Update 13A: startGame is async because it loads the real terrain files before the first frame.
+startGame().catch((error) => {
   console.error(error);
   showFatal(error instanceof Error ? error.message : String(error));
-}
+});

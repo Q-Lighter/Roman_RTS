@@ -1213,29 +1213,56 @@ export class WeatherSystem {
 
   // ---------- Trees and simple visuals ----------
 
+  // Update 13A: trees stand mostly in the real woods of the map (map.woodMask), with a few
+  // scattered field trees. The old test map keeps the random spread (mode: 'random').
   _buildTrees() {
-    const cfg = this.settings.trees;
+    const cfg = { ...this.settings.trees, ...(this.settings.map.trees || {}) };
+    this.treeCfg = cfg;
     const half = Math.max(20, this.terrain.half - cfg.margin);
-    const sites = this.settings.camps.candidates || [];
+    const map = this.settings.map;
+    const sites = map.campCandidates || this.settings.camps.candidates || [];
     const zones = this.w.flood.zones;
+    const rivers = map.rivers || [];
+    const startFlatten = map.startFlatten || null;
     let seed = (cfg.seed >>> 0) || 1;
     const rand = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
     };
+    const spacing = cfg.minSpacing || 2.2;
+    const nearRiver = (x, z) => {
+      const pad = cfg.riverPad ?? 1.2;
+      for (const river of rivers) {
+        const pts = river.points || [];
+        const hw = river.halfWidth + pad;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i];
+          const b = pts[i + 1];
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const len2 = dx * dx + dz * dz || 1;
+          const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / len2));
+          const px = a.x + dx * t;
+          const pz = a.z + dz * t;
+          if ((x - px) * (x - px) + (z - pz) * (z - pz) <= hw * hw) return true;
+        }
+      }
+      return false;
+    };
+    const allowed = (x, z) => {
+      if (x < -half || x > half || z < -half || z > half) return false;
+      if (startFlatten) {
+        if (Math.hypot(x - startFlatten.x, z - startFlatten.z) < cfg.townClearRadius) return false;
+      } else if (Math.hypot(x, z) < cfg.townClearRadius) return false;
+      if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < cfg.campClearRadius)) return false;
+      if (zones.some((q) => Math.hypot(x - q.x, z - q.z) < q.radius + 1.5)) return false;
+      if (nearRiver(x, z)) return false;
+      if (this.terrain.slopeAt(x, z) > cfg.maxSlope) return false;
+      return true;
+    };
     const trees = [];
-    let tries = 0;
-    while (trees.length < cfg.count && tries < cfg.spreadTries) {
-      tries += 1;
-      const x = (rand() * 2 - 1) * half;
-      const z = (rand() * 2 - 1) * half;
-      if (Math.hypot(x, z) < cfg.townClearRadius) continue;
-      if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < cfg.campClearRadius)) continue;
-      if (zones.some((q) => Math.hypot(x - q.x, z - q.z) < q.radius + 1.5)) continue;
-      if (this.terrain.slopeAt(x, z) > cfg.maxSlope) continue;
-      const h = this.terrain.heightAt(x, z);
-      if (h < 0.6 && Math.hypot(x, z) < 34) continue;
-      if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 2.2)) continue;
+    const plant = (x, z) => {
+      if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < spacing)) return false;
       trees.push({
         x,
         z,
@@ -1249,15 +1276,73 @@ export class WeatherSystem {
         regrowAt: null,
         growth: 1,
       });
+      return true;
+    };
+    if (cfg.mode === 'woods' && typeof this.terrain.woodDensityAt === 'function' && map.woodMask) {
+      // Weighted cells: dense woods get more trees.
+      const cells = [];
+      let total = 0;
+      for (let iz = 0; iz < 50; iz++) {
+        const row = map.woodMask[iz] || '';
+        for (let ix = 0; ix < 50; ix++) {
+          const d = (row.charCodeAt(ix) - 48) || 0;
+          if (d >= (cfg.woodMin ?? 1)) {
+            total += d;
+            cells.push({ ix, iz, w: total });
+          }
+        }
+      }
+      const cellSize = this.terrain.map.size / 50;
+      const woodTarget = Math.round(cfg.count * (1 - (cfg.fieldChance || 0)));
+      let tries = 0;
+      let planted = 0;
+      while (planted < woodTarget && cells.length > 0 && tries < cfg.spreadTries) {
+        tries += 1;
+        const pick = rand() * total;
+        let lo = 0; let hi = cells.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (cells[mid].w < pick) lo = mid + 1; else hi = mid;
+        }
+        const cell = cells[lo];
+        const x = -this.terrain.half + (cell.ix + rand()) * cellSize;
+        const z = -this.terrain.half + (cell.iz + rand()) * cellSize;
+        if (!allowed(x, z)) continue;
+        if (plant(x, z)) planted += 1;
+      }
+      // A few field trees outside the woods, thinning out the open land.
+      const fieldTarget = cfg.count - planted;
+      tries = 0;
+      let fieldPlanted = 0;
+      while (fieldPlanted < fieldTarget && tries < cfg.spreadTries) {
+        tries += 1;
+        const x = (rand() * 2 - 1) * half;
+        const z = (rand() * 2 - 1) * half;
+        if (this.terrain.woodDensityAt(x, z) > 0) continue;
+        if (!allowed(x, z)) continue;
+        if (plant(x, z)) fieldPlanted += 1;
+      }
+    } else {
+      let tries = 0;
+      while (trees.length < cfg.count && tries < cfg.spreadTries) {
+        tries += 1;
+        const x = (rand() * 2 - 1) * half;
+        const z = (rand() * 2 - 1) * half;
+        if (!allowed(x, z)) continue;
+        const h = this.terrain.heightAt(x, z);
+        if (h < 0.6 && Math.hypot(x, z) < 34) continue;
+        plant(x, z);
+      }
     }
     this.trees = trees;
+    const capacity = Math.max(1, trees.length, cfg.count + 4);
 
     const foliageGeo = new THREE.ConeGeometry(cfg.foliageRadius, cfg.foliageHeight, cfg.foliageSegments);
     foliageGeo.translate(0, cfg.trunkHeight + cfg.foliageHeight / 2, 0);
     const foliageMat = new THREE.MeshStandardMaterial({
       color: 0xffffff, roughness: 1, metalness: 0, flatShading: true,
     });
-    this.foliage = new THREE.InstancedMesh(foliageGeo, foliageMat, Math.max(1, cfg.count));
+    this.foliage = new THREE.InstancedMesh(foliageGeo, foliageMat, capacity);
     this.foliage.name = 'season-trees';
     this.foliage.castShadow = true;
     this.foliage.frustumCulled = false;
@@ -1270,7 +1355,7 @@ export class WeatherSystem {
     const trunkMat = new THREE.MeshStandardMaterial({
       color: cfg.trunkColor, roughness: 1, metalness: 0, flatShading: true,
     });
-    this.trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, Math.max(1, cfg.count));
+    this.trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, capacity);
     this.trunks.name = 'tree-trunks';
     this.trunks.castShadow = true;
     this.trunks.frustumCulled = false;
@@ -1357,49 +1442,134 @@ export class WeatherSystem {
     return changed;
   }
 
-  _buildVisuals() {
-    const looks = this.looks;
-    // Rain and snow particles around the camera.
-    const maxP = Math.max(looks.rainCount, looks.snowCount);
-    const positions = new Float32Array(maxP * 3);
+  // ---------- Weather visuals (Update 13A: fuller rain, snow, fog, drought, flood and wildfire) ----------
+
+  _fxFactor() {
+    const g = this.settings.graphics;
+    return g && g.lowGraphics ? g.low.particleFactor : 1;
+  }
+
+  _softTexture(alpha = 1) {
+    if (this._softTex) return this._softTex;
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+      g.addColorStop(0, `rgba(255,255,255,${alpha})`);
+      g.addColorStop(0.5, `rgba(255,255,255,${0.5 * alpha})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    this._softTex = tex;
+    return tex;
+  }
+
+  _makePoints(name, count, { color, size, opacity, soft = true, renderOrder = 9 }) {
+    const positions = new Float32Array(Math.max(1, count) * 3);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setDrawRange(0, 0);
-    this.precipMat = new THREE.PointsMaterial({
-      color: looks.particleColorRain,
-      size: looks.particleSizeRain,
+    const mat = new THREE.PointsMaterial({
+      color,
+      size,
       transparent: true,
-      opacity: 0.7,
+      opacity,
       depthWrite: false,
       sizeAttenuation: true,
+      map: soft ? this._softTexture() : null,
     });
-    this.precip = new THREE.Points(geo, this.precipMat);
-    this.precip.name = 'weather-precip';
-    this.precip.frustumCulled = false;
-    this.precip.visible = false;
-    this.precip.renderOrder = 9;
-    this.scene.add(this.precip);
-    this._precipKind = null;
-    this._precipInit = false;
+    const points = new THREE.Points(geo, mat);
+    points.name = name;
+    points.frustumCulled = false;
+    points.visible = false;
+    points.renderOrder = renderOrder;
+    this.scene.add(points);
+    return points;
+  }
 
-    // Flood water on the low meadows.
+  _buildVisuals() {
+    const looks = this.looks;
+    const g = this.settings.graphics;
+
+    // Rain falls as slanted streaks (fast to draw, and reads clearly as rain).
+    const rainMax = Math.max(1, looks.rainCount);
+    this.rainGeo = new THREE.BufferGeometry();
+    this.rainGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rainMax * 6), 3));
+    this.rainMat = new THREE.LineBasicMaterial({
+      color: looks.rainColor, transparent: true, opacity: looks.particleOpacityRain, depthWrite: false,
+    });
+    this.rain = new THREE.LineSegments(this.rainGeo, this.rainMat);
+    this.rain.name = 'weather-rain';
+    this.rain.frustumCulled = false;
+    this.rain.visible = false;
+    this.rain.renderOrder = 9;
+    this.scene.add(this.rain);
+    this._rainInit = false;
+
+    // Snow flakes: soft round sprites that drift and swirl.
+    this.snow = this._makePoints('weather-snow', Math.max(1, looks.snowCount), {
+      color: looks.particleColorSnow, size: looks.particleSizeSnow, opacity: looks.particleOpacitySnow,
+    });
+    this._snowInit = false;
+
+    // Fog weather: slow drifting mist sheets around the camera.
+    this.mist = this._makePoints('weather-mist', Math.max(1, looks.fogMistCount), {
+      color: 0xd6dde2, size: looks.fogMistSize, opacity: looks.fogMistOpacity, renderOrder: 8,
+    });
+    this._mistData = [];
+    this._mistInit = false;
+
+    // Drought: warm dust motes drifting in dry air.
+    this.dust = this._makePoints('weather-dust', Math.max(1, looks.droughtDustCount), {
+      color: looks.droughtDustColor, size: looks.droughtDustSize, opacity: looks.droughtDustOpacity, renderOrder: 9,
+    });
+    this._dustInit = false;
+
+    // Wildfire: dark smoke plumes and bright rising embers above the burning cells.
+    this.smoke = this._makePoints('wildfire-smoke', Math.max(1, looks.smokeCount), {
+      color: looks.smokeColor, size: looks.smokeSize, opacity: looks.smokeOpacity, renderOrder: 7,
+    });
+    this.embers = this._makePoints('wildfire-embers', Math.max(1, looks.emberCount), {
+      color: looks.emberColor, size: looks.emberSize, opacity: looks.emberOpacity, renderOrder: 10,
+    });
+    this._smokeData = [];
+    this._emberData = [];
+
+    // Flood water: draped discs on the low meadows, with expanding ripple rings.
     this.waterGroup = new THREE.Group();
     this.waterGroup.name = 'flood-water';
     this.waterGroup.visible = false;
     for (const zone of this.w.flood.zones) {
-      const waterGeo = new THREE.CircleGeometry(zone.radius, 36);
-      waterGeo.rotateX(-Math.PI / 2);
-      const waterMat = new THREE.MeshBasicMaterial({
+      const mesh = new THREE.Mesh(this._drapedDisc(zone.x, zone.z, zone.radius, looks.waterLift), new THREE.MeshStandardMaterial({
         color: looks.waterColor,
+        roughness: 0.25,
+        metalness: 0,
         transparent: true,
         opacity: looks.waterOpacity,
         depthWrite: false,
         side: THREE.DoubleSide,
-      });
-      const mesh = new THREE.Mesh(waterGeo, waterMat);
-      mesh.position.set(zone.x, this.terrain.heightAt(zone.x, zone.z) + looks.waterLift, zone.z);
+        flatShading: true,
+      }));
       mesh.renderOrder = 6;
       this.waterGroup.add(mesh);
+    }
+    this.waterRings = [];
+    for (let k = 0; k < looks.waterRings; k++) {
+      const ringGeo = new THREE.RingGeometry(0.82, 1, 28);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xcfe0ea, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.renderOrder = 7;
+      ring.visible = false;
+      this.waterGroup.add(ring);
+      this.waterRings.push(ring);
     }
     this.scene.add(this.waterGroup);
 
@@ -1429,12 +1599,68 @@ export class WeatherSystem {
     this.tracksMesh.visible = false;
     this.scene.add(this.tracksMesh);
     this._tracksDirty = true;
+    if (g) g.shadowsOn = g.lowGraphics ? g.low.shadows : true;
   }
 
-  _spawnPrecip(kind, camX, camZ) {
+  // A flat disc that follows the real ground, so flood water sits on the meadow instead of cutting through it.
+  _drapedDisc(cx, cz, radius, lift) {
+    const rings = 4;
+    const segs = 20;
+    const positions = [cx, this.terrain.heightAt(cx, cz) + lift, cz];
+    for (let r = 1; r <= rings; r++) {
+      const rr = (r / rings) * radius;
+      for (let s = 0; s < segs; s++) {
+        const a = (s / segs) * Math.PI * 2;
+        const x = cx + Math.cos(a) * rr;
+        const z = cz + Math.sin(a) * rr;
+        positions.push(x, this.terrain.heightAt(x, z) + lift, z);
+      }
+    }
+    const indices = [];
+    for (let s = 0; s < segs; s++) {
+      indices.push(0, 1 + (s + 1) % segs, 1 + s);
+    }
+    for (let r = 1; r < rings; r++) {
+      const inner = 1 + (r - 1) * segs;
+      const outer = 1 + r * segs;
+      for (let s = 0; s < segs; s++) {
+        const s2 = (s + 1) % segs;
+        indices.push(inner + s, inner + s2, outer + s, inner + s2, outer + s2, outer + s);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  _spawnRain(camX, camZ, factor) {
     const looks = this.looks;
-    const count = kind === 'rain' ? looks.rainCount : looks.snowCount;
-    const arr = this.precip.geometry.attributes.position.array;
+    const count = Math.max(1, Math.round(looks.rainCount * factor));
+    const arr = this.rainGeo.attributes.position.array;
+    const radius = looks.rainRadius;
+    const height = looks.rainHeight;
+    for (let i = 0; i < looks.rainCount; i++) {
+      const ix = i * 6;
+      if (i >= count) {
+        arr.fill(0, ix, ix + 6);
+        continue;
+      }
+      const x = camX + (Math.random() * 2 - 1) * radius;
+      const y = Math.random() * height;
+      const z = camZ + (Math.random() * 2 - 1) * radius;
+      arr[ix] = x; arr[ix + 1] = y; arr[ix + 2] = z;
+      arr[ix + 3] = x; arr[ix + 4] = y - looks.rainStreakLength; arr[ix + 5] = z;
+    }
+    this.rainGeo.attributes.position.needsUpdate = true;
+    this.rainGeo.setDrawRange(0, count * 2);
+  }
+
+  _spawnSnow(camX, camZ, factor) {
+    const looks = this.looks;
+    const count = Math.max(1, Math.round(looks.snowCount * factor));
+    const arr = this.snow.geometry.attributes.position.array;
     const radius = looks.rainRadius;
     const height = looks.rainHeight;
     for (let i = 0; i < count; i++) {
@@ -1443,16 +1669,19 @@ export class WeatherSystem {
       arr[ix + 1] = Math.random() * height;
       arr[ix + 2] = camZ + (Math.random() * 2 - 1) * radius;
     }
-    this.precip.geometry.attributes.position.needsUpdate = true;
-    this.precip.geometry.setDrawRange(0, count);
-    if (kind === 'rain') {
-      this.precipMat.color.setHex(looks.particleColorRain);
-      this.precipMat.size = looks.particleSizeRain;
-      this.precipMat.opacity = 0.7;
-    } else {
-      this.precipMat.color.setHex(looks.particleColorSnow);
-      this.precipMat.size = looks.particleSizeSnow;
-      this.precipMat.opacity = 0.9;
+    this.snow.geometry.attributes.position.needsUpdate = true;
+    this.snow.geometry.setDrawRange(0, count);
+  }
+
+  _spawnAround(points, count, camX, camZ, radius, height, minY = 0.2) {
+    const arr = points.geometry.attributes.position.array;
+    for (let i = 0; i < count; i++) {
+      const ix = i * 3;
+      const x = camX + (Math.random() * 2 - 1) * radius;
+      const z = camZ + (Math.random() * 2 - 1) * radius;
+      arr[ix] = x;
+      arr[ix + 1] = this.terrain.heightAt(x, z) + minY + Math.random() * height;
+      arr[ix + 2] = z;
     }
   }
 
@@ -1487,9 +1716,13 @@ export class WeatherSystem {
     const l = this.looks;
     const season = this.seasonId();
     const blend = clamp01(dt * l.seasonBlendPerSecond);
+    const factor = this._fxFactor();
+    const low = factor < 1;
 
-    // Ground colour: season colour, tinted by the weather.
+    // Ground colour: season colour, tinted by the map and then by the weather.
     const targetGround = this._tmpA.setHex(this.se.groundColors[season]);
+    const mapTint = this.terrain?.map?.groundTint;
+    if (mapTint) targetGround.multiply(this._tmpB.setRGB(mapTint[0], mapTint[1], mapTint[2]));
     const tint = this._tintFor(this.current);
     if (tint) {
       this._tmpB.setHex(tint.hex);
@@ -1540,45 +1773,85 @@ export class WeatherSystem {
         scene.background.lerp(this._tmpA, bgBlend);
       }
     }
+    // Fog weather is thick. Snow gets a white haze, and every other time a light haze adds depth.
+    const haze = l.baseHaze;
     if (this.current === 'fog') {
       if (!this.scene.fog) this.scene.fog = new THREE.Fog(l.fogBackground, l.fogNear, l.fogFar);
       this.scene.fog.color.setHex(l.fogBackground);
       this.scene.fog.near = l.fogNear;
       this.scene.fog.far = l.fogFar;
+    } else if (this.current === 'snow' && l.snowFogFar) {
+      if (!this.scene.fog) this.scene.fog = new THREE.Fog(l.snowFogColor, l.snowFogNear, l.snowFogFar);
+      this.scene.fog.color.setHex(l.snowFogColor);
+      this.scene.fog.near = l.snowFogNear;
+      this.scene.fog.far = l.snowFogFar;
+    } else if (haze && haze.enabled && !low) {
+      if (!this.scene.fog) this.scene.fog = new THREE.Fog(haze.color, haze.near, haze.far);
+      this.scene.fog.color.setHex(haze.color);
+      this.scene.fog.near = haze.near;
+      this.scene.fog.far = haze.far;
     } else if (this.scene.fog) {
       this.scene.fog = null;
     }
 
-    // Rain and snow particles.
+    // Track the middle of the view so weather always surrounds what the player is looking at.
+    const camX = camera?.target?.x ?? camera?.camera?.position?.x ?? camera?.position?.x ?? 0;
+    const camZ = camera?.target?.z ?? camera?.camera?.position?.z ?? camera?.position?.z ?? 0;
+    const radius = l.rainRadius;
+    const height = l.rainHeight;
+
+    // Rain streaks (also during a flood).
     const rainLook = this.current === 'rain' || this.current === 'flood';
     const snowLook = this.current === 'snow';
-    const kind = rainLook ? 'rain' : snowLook ? 'snow' : null;
-    const camX = camera?.position?.x ?? 0;
-    const camZ = camera?.position?.z ?? 0;
-    if (!kind) {
-      if (this.precip.visible) this.precip.visible = false;
-      this._precipKind = null;
-      this._precipInit = false;
+    const rainCount = Math.max(1, Math.round(l.rainCount * factor));
+    const snowCount = Math.max(1, Math.round(l.snowCount * factor));
+    if (!rainLook) {
+      if (this.rain.visible) this.rain.visible = false;
+      this._rainInit = false;
     } else {
-      if (!this._precipInit || this._precipKind !== kind) {
-        this._precipKind = kind;
-        this._precipInit = true;
-        this._spawnPrecip(kind, camX, camZ);
+      if (!this._rainInit) {
+        this._rainInit = true;
+        this._spawnRain(camX, camZ, factor);
       }
-      const count = kind === 'rain' ? l.rainCount : l.snowCount;
-      const arr = this.precip.geometry.attributes.position.array;
-      const radius = l.rainRadius;
-      const height = l.rainHeight;
-      for (let i = 0; i < count; i++) {
-        const ix = i * 3;
-        if (kind === 'rain') {
-          arr[ix + 1] -= l.rainSpeed * dt;
-          arr[ix + 2] += l.rainSpeed * 0.1 * dt;
-        } else {
-          arr[ix + 1] -= l.snowSpeed * dt;
-          arr[ix] += Math.sin(this.clock * 0.8 + i * 1.7) * l.snowDrift * dt;
-          arr[ix + 2] += Math.cos(this.clock * 0.6 + i * 0.9) * l.snowDrift * dt;
+      const arr = this.rainGeo.attributes.position.array;
+      const len = l.rainStreakLength;
+      const wind = l.rainWind;
+      const slant = l.rainSlant;
+      for (let i = 0; i < rainCount; i++) {
+        const ix = i * 6;
+        arr[ix] += wind * l.rainSpeed * dt;
+        arr[ix + 1] -= l.rainSpeed * dt;
+        arr[ix + 2] += slant * l.rainSpeed * dt;
+        if (arr[ix + 1] < -1.5 || Math.abs(arr[ix] - camX) > radius * 1.4 || Math.abs(arr[ix + 2] - camZ) > radius * 1.4) {
+          arr[ix] = camX + (Math.random() * 2 - 1) * radius;
+          arr[ix + 1] = height * (0.6 + Math.random() * 0.4);
+          arr[ix + 2] = camZ + (Math.random() * 2 - 1) * radius;
         }
+        arr[ix + 3] = arr[ix] - wind * len * 2.2;
+        arr[ix + 4] = arr[ix + 1] - len;
+        arr[ix + 5] = arr[ix + 2] - slant * len * 2.2;
+      }
+      this.rainGeo.attributes.position.needsUpdate = true;
+      this.rainGeo.setDrawRange(0, rainCount * 2);
+      this.rainMat.opacity = l.particleOpacityRain;
+      this.rain.visible = true;
+    }
+
+    // Snow flakes.
+    if (!snowLook) {
+      if (this.snow.visible) this.snow.visible = false;
+      this._snowInit = false;
+    } else {
+      if (!this._snowInit) {
+        this._snowInit = true;
+        this._spawnSnow(camX, camZ, factor);
+      }
+      const arr = this.snow.geometry.attributes.position.array;
+      for (let i = 0; i < snowCount; i++) {
+        const ix = i * 3;
+        arr[ix + 1] -= l.snowSpeed * dt;
+        arr[ix] += Math.sin(this.clock * 0.8 + i * 1.7) * l.snowDrift * dt;
+        arr[ix + 2] += Math.cos(this.clock * 0.6 + i * 0.9) * l.snowDrift * dt;
         const out = arr[ix + 1] < -1.5 ||
           Math.abs(arr[ix] - camX) > radius * 1.35 || Math.abs(arr[ix + 2] - camZ) > radius * 1.35;
         if (out) {
@@ -1587,19 +1860,103 @@ export class WeatherSystem {
           arr[ix + 2] = camZ + (Math.random() * 2 - 1) * radius;
         }
       }
-      this.precip.geometry.attributes.position.needsUpdate = true;
-      this.precip.geometry.setDrawRange(0, count);
-      this.precip.visible = true;
+      this.snow.geometry.attributes.position.needsUpdate = true;
+      this.snow.geometry.setDrawRange(0, snowCount);
+      this.snow.visible = true;
     }
 
-    // Flood water.
+    // Fog weather mist sheets.
+    const mistCount = Math.max(1, Math.round(l.fogMistCount * factor));
+    if (this.current !== 'fog') {
+      if (this.mist.visible) this.mist.visible = false;
+      this._mistInit = false;
+    } else {
+      const arr = this.mist.geometry.attributes.position.array;
+      if (!this._mistInit) {
+        this._mistInit = true;
+        this._mistData = [];
+        this._spawnAround(this.mist, mistCount, camX, camZ, radius * 0.9, height * 0.55, l.fogMistLift);
+        for (let i = 0; i < mistCount; i++) {
+          this._mistData.push({
+            vx: (Math.random() * 2 - 1) * l.fogMistDrift,
+            vz: (Math.random() * 2 - 1) * l.fogMistDrift,
+            base: arr[i * 3 + 1],
+            phase: Math.random() * Math.PI * 2,
+          });
+        }
+      }
+      const px = Math.max(0.2, dt);
+      for (let i = 0; i < mistCount; i++) {
+        const ix = i * 3;
+        const d = this._mistData[i];
+        if (!d) continue;
+        arr[ix] += d.vx * Math.min(px, 0.1);
+        arr[ix + 2] += d.vz * Math.min(px, 0.1);
+        arr[ix + 1] = d.base + Math.sin(this.clock * 0.25 + d.phase) * 0.35;
+        if (Math.abs(arr[ix] - camX) > radius * 1.2 || Math.abs(arr[ix + 2] - camZ) > radius * 1.2) {
+          arr[ix] = camX + (Math.random() * 2 - 1) * radius * 0.85;
+          arr[ix + 2] = camZ + (Math.random() * 2 - 1) * radius * 0.85;
+          arr[ix + 1] = this.terrain.heightAt(arr[ix], arr[ix + 2]) + l.fogMistLift + Math.random() * height * 0.5;
+          d.base = arr[ix + 1];
+        }
+      }
+      this.mist.geometry.attributes.position.needsUpdate = true;
+      this.mist.geometry.setDrawRange(0, mistCount);
+      this.mist.visible = true;
+    }
+
+    // Drought dust motes.
+    const dustCount = Math.max(1, Math.round(l.droughtDustCount * factor));
+    if (this.current !== 'drought') {
+      if (this.dust.visible) this.dust.visible = false;
+      this._dustInit = false;
+    } else {
+      if (!this._dustInit) {
+        this._dustInit = true;
+        this._spawnAround(this.dust, dustCount, camX, camZ, radius * 0.8, 7, 0.4);
+      }
+      const arr = this.dust.geometry.attributes.position.array;
+      const step = Math.min(0.1, dt);
+      for (let i = 0; i < dustCount; i++) {
+        const ix = i * 3;
+        arr[ix] += l.droughtDustDrift * step * (0.6 + 0.4 * Math.sin(this.clock * 0.5 + i));
+        arr[ix + 1] += l.droughtDustRise * step * Math.sin(this.clock * 0.7 + i * 1.3);
+        arr[ix + 2] += l.droughtDustDrift * 0.4 * step * Math.cos(this.clock * 0.4 + i);
+        if (Math.abs(arr[ix] - camX) > radius * 1.1) {
+          arr[ix] = camX - radius * 1.05 * Math.sign(l.droughtDustDrift || 1);
+          arr[ix + 2] = camZ + (Math.random() * 2 - 1) * radius * 0.8;
+          arr[ix + 1] = this.terrain.heightAt(arr[ix], arr[ix + 2]) + 0.4 + Math.random() * 7;
+        }
+      }
+      this.dust.geometry.attributes.position.needsUpdate = true;
+      this.dust.geometry.setDrawRange(0, dustCount);
+      this.dust.visible = true;
+    }
+
+    // Flood water: draped discs and ripple rings.
     this.waterGroup.visible = this.current === 'flood';
     if (this.waterGroup.visible) {
       const pulse = l.waterOpacity * (0.9 + 0.1 * Math.sin(this.clock * 1.6));
-      for (const mesh of this.waterGroup.children) mesh.material.opacity = pulse;
+      for (const mesh of this.waterGroup.children) {
+        if (mesh.material && mesh.geometry && mesh.geometry.type === 'RingGeometry') continue;
+        mesh.material.opacity = pulse;
+      }
+      const rings = this.waterRings || [];
+      const zoneCount = this.w.flood.zones.length;
+      for (let k = 0; k < rings.length; k++) {
+        const ring = rings[k];
+        if (zoneCount === 0) { ring.visible = false; continue; }
+        const zone = this.w.flood.zones[(k + Math.floor(this.clock * 0.2)) % zoneCount];
+        const phase = (this.clock * 0.45 + k / rings.length) % 1;
+        const rr = 1.2 + phase * (zone.radius * 0.78);
+        ring.visible = true;
+        ring.position.set(zone.x, this.terrain.heightAt(zone.x, zone.z) + l.waterLift + 0.03, zone.z);
+        ring.scale.set(rr, 1, rr);
+        ring.material.opacity = (1 - phase) * 0.4;
+      }
     }
 
-    // Wildfire flames.
+    // Wildfire flames, smoke and embers.
     if (this.cells.length > 0) {
       const n = Math.min(this.cells.length, l.flameMax);
       for (let i = 0; i < n; i++) {
@@ -1617,9 +1974,77 @@ export class WeatherSystem {
       this.flames.visible = true;
       this.flames.instanceMatrix.needsUpdate = true;
       if (this.flames.instanceColor) this.flames.instanceColor.needsUpdate = true;
-    } else if (this.flames.visible) {
-      this.flames.count = 0;
-      this.flames.visible = false;
+
+      // Smoke plumes.
+      const smokeCount = Math.max(1, Math.round(l.smokeCount * factor));
+      const sArr = this.smoke.geometry.attributes.position.array;
+      while (this._smokeData.length < smokeCount) {
+        this._smokeData.push({ life: 0, maxLife: l.smokeLife * (0.7 + Math.random() * 0.6), vx: 0, vz: 0 });
+      }
+      const step = Math.min(0.1, dt);
+      for (let i = 0; i < smokeCount; i++) {
+        const d = this._smokeData[i];
+        const ix = i * 3;
+        d.life -= step;
+        if (d.life <= 0) {
+          const c = this.cells[Math.floor(Math.random() * this.cells.length)];
+          const jx = (Math.random() * 2 - 1) * 1.1;
+          const jz = (Math.random() * 2 - 1) * 1.1;
+          sArr[ix] = c.x + jx;
+          sArr[ix + 1] = this.terrain.heightAt(c.x, c.z) + 1.0 + Math.random() * 0.6;
+          sArr[ix + 2] = c.z + jz;
+          d.life = d.maxLife;
+          d.maxLife = l.smokeLife * (0.7 + Math.random() * 0.6);
+          d.vx = (Math.random() * 2 - 1) * l.smokeDrift;
+          d.vz = (Math.random() * 2 - 1) * l.smokeDrift;
+        } else {
+          sArr[ix] += d.vx * step;
+          sArr[ix + 1] += l.smokeRise * step * (0.7 + 0.3 * Math.sin(this.clock * 2 + i));
+          sArr[ix + 2] += d.vz * step;
+        }
+      }
+      this.smoke.geometry.attributes.position.needsUpdate = true;
+      this.smoke.geometry.setDrawRange(0, smokeCount);
+      this.smoke.visible = true;
+
+      // Embers.
+      const emberCount = Math.max(1, Math.round(l.emberCount * factor));
+      const eArr = this.embers.geometry.attributes.position.array;
+      while (this._emberData.length < emberCount) {
+        this._emberData.push({ life: 0, maxLife: l.emberLife, vx: 0, vy: 0, vz: 0 });
+      }
+      for (let i = 0; i < emberCount; i++) {
+        const d = this._emberData[i];
+        const ix = i * 3;
+        d.life -= step;
+        if (d.life <= 0) {
+          const c = this.cells[Math.floor(Math.random() * this.cells.length)];
+          eArr[ix] = c.x + (Math.random() * 2 - 1) * 0.9;
+          eArr[ix + 1] = this.terrain.heightAt(c.x, c.z) + 0.4 + Math.random() * 0.8;
+          eArr[ix + 2] = c.z + (Math.random() * 2 - 1) * 0.9;
+          d.life = l.emberLife * (0.6 + Math.random() * 0.7);
+          d.maxLife = d.life;
+          d.vx = (Math.random() * 2 - 1) * 0.8;
+          d.vy = l.emberRise * (0.6 + Math.random() * 0.6);
+          d.vz = (Math.random() * 2 - 1) * 0.8;
+        } else {
+          eArr[ix] += (d.vx + Math.sin(this.clock * 6 + i) * 0.5) * step;
+          eArr[ix + 1] += d.vy * step;
+          eArr[ix + 2] += (d.vz + Math.cos(this.clock * 5 + i) * 0.5) * step;
+        }
+      }
+      this.embers.geometry.attributes.position.needsUpdate = true;
+      this.embers.geometry.setDrawRange(0, emberCount);
+      this.embers.visible = true;
+    } else {
+      if (this.flames.visible) {
+        this.flames.count = 0;
+        this.flames.visible = false;
+      }
+      if (this.smoke.visible) this.smoke.visible = false;
+      if (this.embers.visible) this.embers.visible = false;
+      this._smokeData = [];
+      this._emberData = [];
     }
 
     // Snow tracks.

@@ -20,6 +20,9 @@ export class UnitSystem {
     this.gearLook = settings.units.look.soldierGear;
     this.ladderLook = settings.units.look.ladder;
     this.romanLeaderLook = settings.units.look.romanLeader;
+    // Update 13A: per-type town soldier and Roman troop looks (shape and colour).
+    this.townSoldierTypes = settings.units.look.townSoldierTypes || {};
+    this.romanTypeLook = settings.units.look.romanTypeLook || {};
     this.names = settings.units.names || [];
     this.units = [];
     this.personIndex = 0;
@@ -35,10 +38,25 @@ export class UnitSystem {
     this._createSharedParts();
   }
 
+  // Update 13A: one shared material per colour, so 300 units keep sharing a small set of materials.
+  _lookMat(hex, opts = {}) {
+    const key = `${hex}|${opts.roughness ?? 0.9}|${opts.metalness ?? 0}|${opts.flatShading ?? true}`;
+    if (!this._matCache.has(key)) {
+      this._matCache.set(key, new THREE.MeshStandardMaterial({
+        color: hex,
+        roughness: opts.roughness ?? 0.9,
+        metalness: opts.metalness ?? 0,
+        flatShading: opts.flatShading ?? true,
+      }));
+    }
+    return this._matCache.get(key);
+  }
+
   _createSharedParts() {
     const p = this.personLook;
     const k = this.kingLook;
     const ring = this.rings;
+    this._matCache = new Map();
 
     const personBodyMaterial = new THREE.MeshStandardMaterial({
       color: p.bodyColor,
@@ -324,6 +342,67 @@ export class UnitSystem {
         roughness: 0.95,
         metalness: 0,
       }),
+    };
+
+    // Update 13A: shared shapes for the readable unit silhouettes (hats, pennants, round shields,
+    // bows, slings, swords, horns, cloaks, hoods, tools and a light bolt-thrower frame).
+    this.extraParts = {
+      hatGeometry: new THREE.ConeGeometry(p.hatRadius, p.hatHeight, 9),
+      hatMaterial: this._lookMat(p.hatColor),
+      roundShieldGeometry: new THREE.CylinderGeometry(0.3, 0.3, 0.08, 10),
+      bowGeometry: new THREE.TorusGeometry(g.bowRadius, g.bowTube, 5, 9, g.bowArc),
+      bowMaterial: this._lookMat(0x7d5a35, { roughness: 0.8 }),
+      swordGeometry: new THREE.BoxGeometry(0.1, 0.82, 0.1),
+      crossguardGeometry: new THREE.BoxGeometry(0.32, 0.08, 0.12),
+      steelMaterial: this._lookMat(0xc9c3b6, { roughness: 0.45, metalness: 0.25 }),
+      slingBallGeometry: new THREE.IcosahedronGeometry(0.11, 0),
+      slingStrapGeometry: new THREE.BoxGeometry(0.045, 0.42, 0.045),
+      slingMaterial: this._lookMat(0x9a8a6c, { roughness: 0.9 }),
+      staffGeometry: new THREE.CylinderGeometry(0.055, 0.055, 1.45, 5),
+      hammerGeometry: new THREE.BoxGeometry(0.44, 0.2, 0.2),
+      hornGeometry: new THREE.ConeGeometry(0.17, 1, 6, 1, true),
+      cloakGeometry: new THREE.BoxGeometry(1, 1, 1),
+      hoodGeometry: new THREE.ConeGeometry(0.3, 0.36, 7),
+      bannerPoleGeometry: new THREE.CylinderGeometry(0.04, 0.04, 2.6, 5),
+      bannerGeometry: new THREE.BoxGeometry(0.6, 0.42, 0.05),
+      bannerTrimGeometry: new THREE.BoxGeometry(0.17, 0.46, 0.07),
+      siegeFrameGeometry: new THREE.BoxGeometry(0.9, 0.2, 1.3),
+      siegeArmGeometry: new THREE.BoxGeometry(0.14, 0.14, 1.5),
+      siegeBoltGeometry: new THREE.BoxGeometry(0.08, 0.08, 1.25),
+      woodMaterial: this._lookMat(0x7a5a3a, { roughness: 0.9 }),
+    };
+    this.townTypeParts = {};
+    for (const [typeId, t] of Object.entries(this.townSoldierTypes)) {
+      this.townTypeParts[typeId] = {
+        body: this._lookMat(t.bodyColor),
+        helmet: this._lookMat(t.helmetColor ?? g.helmetColor, { roughness: 0.55, metalness: 0.2 }),
+        shield: this._lookMat(t.shieldColor ?? g.shieldColor),
+        horn: this._lookMat(t.hornColor ?? 0xe0c48a, { roughness: 0.6, metalness: 0.1 }),
+        hood: t.hood ? this._lookMat(t.hoodColor ?? 0x36552f) : null,
+        cloak: t.cloak ? this._lookMat(t.cloakColor ?? 0x4f6444) : null,
+        banner: t.banner ? this._lookMat(t.bannerColor ?? 0x33437a) : null,
+        bannerTrim: t.banner ? this._lookMat(t.bannerTrimColor ?? 0xe6b957, { roughness: 0.6, metalness: 0.15 }) : null,
+      };
+    }
+    this.romanTypeMats = {};
+    for (const [typeId, t] of Object.entries(this.romanTypeLook)) {
+      this.romanTypeMats[typeId] = {
+        body: this._lookMat(t.bodyColor),
+        helmet: t.helmet ? this._lookMat(t.helmetColor ?? r.helmetColor, { roughness: 0.55, metalness: 0.2 }) : null,
+        shield: this._lookMat(t.shieldColor ?? r.shieldColor),
+        hood: t.hood ? this._lookMat(t.hoodColor ?? 0x36425c) : null,
+      };
+    }
+    this.romanExtraParts = {
+      roundShieldGeometry: this.extraParts.roundShieldGeometry,
+      bowGeometry: this.extraParts.bowGeometry,
+      slingBallGeometry: this.extraParts.slingBallGeometry,
+      slingStrapGeometry: this.extraParts.slingStrapGeometry,
+      staffGeometry: this.extraParts.staffGeometry,
+      hammerGeometry: this.extraParts.hammerGeometry,
+      siegeFrameGeometry: this.extraParts.siegeFrameGeometry,
+      siegeArmGeometry: this.extraParts.siegeArmGeometry,
+      siegeBoltGeometry: this.extraParts.siegeBoltGeometry,
     };
   }
 
@@ -632,9 +711,12 @@ export class UnitSystem {
     return unit;
   }
 
+  // Update 13A: town soldier gear now holds every shape a type can use. refreshWeaponVisual()
+  // shows the right ones (and colours) for each soldier type.
   _createSoldierGear() {
     const g = this.gearLook;
     const parts = this.soldierParts;
+    const ex = this.extraParts;
     const group = new THREE.Group();
     group.name = 'soldier-gear';
     group.visible = false;
@@ -650,6 +732,13 @@ export class UnitSystem {
     shield.castShadow = true;
     group.add(shield);
 
+    const roundShield = new THREE.Mesh(ex.roundShieldGeometry, parts.shieldMaterial);
+    roundShield.position.set(g.shieldX, g.shieldY, g.shieldZ + 0.06);
+    roundShield.rotation.x = Math.PI / 2;
+    roundShield.castShadow = true;
+    roundShield.visible = false;
+    group.add(roundShield);
+
     const javelin = new THREE.Group();
     const shaft = new THREE.Mesh(parts.javelinShaftGeometry, parts.javelinShaftMaterial);
     shaft.castShadow = true;
@@ -662,7 +751,65 @@ export class UnitSystem {
     javelin.visible = false;
     group.add(javelin);
 
-    return { group, helmet, shield, javelin };
+    // Short sword: blade and crossguard.
+    const sword = new THREE.Group();
+    const blade = new THREE.Mesh(ex.swordGeometry, ex.steelMaterial);
+    const guard = new THREE.Mesh(ex.crossguardGeometry, ex.woodMaterial);
+    guard.position.y = -0.36;
+    sword.add(blade, guard);
+    sword.position.set(g.handX, g.spearY + 0.06, 0.06);
+    sword.rotation.z = -0.34;
+    sword.visible = false;
+    group.add(sword);
+
+    // Bow for archers, sling for slingers, war horn for the horn blower.
+    const bow = new THREE.Mesh(ex.bowGeometry, ex.bowMaterial);
+    bow.position.set(g.handX + 0.04, 0.98, 0.12);
+    bow.rotation.set(0, 0.3, (Math.PI - g.bowArc) / 2 - 0.2);
+    bow.visible = false;
+    group.add(bow);
+
+    const sling = new THREE.Group();
+    const strap = new THREE.Mesh(ex.slingStrapGeometry, ex.slingMaterial);
+    strap.rotation.z = 0.5;
+    const stone = new THREE.Mesh(ex.slingBallGeometry, ex.slingMaterial);
+    stone.position.set(0.2, -0.26, 0);
+    sling.add(strap, stone);
+    sling.position.set(g.handX, 0.88, 0.1);
+    sling.visible = false;
+    group.add(sling);
+
+    const horn = new THREE.Mesh(ex.hornGeometry, ex.hornMaterial);
+    horn.position.set(g.handX + 0.02, 1.24, 0.24);
+    horn.rotation.set(0.45, 0, -1.05);
+    horn.visible = false;
+    group.add(horn);
+
+    // Hood, cloak and banner (archers, scouts, nobles).
+    const hood = new THREE.Mesh(ex.hoodGeometry, parts.helmetMaterial);
+    hood.position.y = 1.5;
+    hood.scale.set(0.95, 0.85, 0.95);
+    hood.visible = false;
+    group.add(hood);
+
+    const cloak = new THREE.Mesh(ex.cloakGeometry, parts.shieldMaterial);
+    cloak.position.set(0, 0.72, -0.3);
+    cloak.scale.set(0.62, 0.96, 0.14);
+    cloak.visible = false;
+    group.add(cloak);
+
+    const banner = new THREE.Group();
+    const pole = new THREE.Mesh(ex.bannerPoleGeometry, ex.woodMaterial);
+    pole.position.set(-0.34, 1.3, -0.24);
+    const flag = new THREE.Mesh(ex.bannerGeometry, parts.shieldMaterial);
+    flag.position.set(-0.34 + 0.33, 1.82, -0.24);
+    const trim = new THREE.Mesh(ex.bannerTrimGeometry, ex.steelMaterial);
+    trim.position.set(-0.34 + 0.03, 1.82, -0.24);
+    banner.add(pole, flag, trim);
+    banner.visible = false;
+    group.add(banner);
+
+    return { group, helmet, shield, roundShield, javelin, sword, bow, sling, horn, hood, cloak, banner, flag, trim };
   }
 
   _createWeaponVisual() {
@@ -699,6 +846,7 @@ export class UnitSystem {
   _createRomanVisual(look) {
     const visual = new THREE.Group();
     const parts = this.romanParts;
+    const ex = this.extraParts;
 
     const body = new THREE.Mesh(parts.bodyGeometry, parts.bodyMaterial);
     body.position.y = look.bodyBaseY + look.bodyHeight / 2;
@@ -718,6 +866,13 @@ export class UnitSystem {
     shield.rotation.y = look.shieldTilt;
     visual.add(shield);
 
+    // Update 13A: round shield, hood, bow, sling, engineer staff and siege frame, shown per type.
+    const roundShield = new THREE.Mesh(ex.roundShieldGeometry, parts.shieldMaterial);
+    roundShield.position.set(look.shieldX * 0.9, look.shieldY + 0.02, look.shieldZ + 0.06);
+    roundShield.rotation.x = Math.PI / 2;
+    roundShield.visible = false;
+    visual.add(roundShield);
+
     const spear = new THREE.Mesh(parts.spearGeometry, parts.spearMaterial);
     spear.position.set(0.42, 0.98, 0.06);
     spear.rotation.z = -0.2;
@@ -728,24 +883,105 @@ export class UnitSystem {
     crest.visible = false;
     visual.add(crest);
 
-    visual.userData.romanRefs = { shield, spear, crest };
+    const hood = new THREE.Mesh(ex.hoodGeometry, parts.helmetMaterial);
+    hood.position.y = look.headY + 0.1;
+    hood.scale.setScalar(0.9);
+    hood.visible = false;
+    visual.add(hood);
+
+    const bow = new THREE.Mesh(ex.bowGeometry, ex.bowMaterial);
+    bow.position.set(0.42, 0.98, 0.12);
+    bow.rotation.set(0, 0.35, (Math.PI - this.gearLook.bowArc) / 2 - 0.2);
+    bow.visible = false;
+    visual.add(bow);
+
+    const sling = new THREE.Group();
+    const strap = new THREE.Mesh(ex.slingStrapGeometry, ex.slingMaterial);
+    strap.rotation.z = 0.5;
+    const ball = new THREE.Mesh(ex.slingBallGeometry, ex.slingMaterial);
+    ball.position.set(0.2, -0.26, 0);
+    sling.add(strap, ball);
+    sling.position.set(0.42, 0.86, 0.12);
+    sling.visible = false;
+    visual.add(sling);
+
+    const staff = new THREE.Group();
+    const staffShaft = new THREE.Mesh(ex.staffGeometry, ex.woodMaterial);
+    staffShaft.position.y = 0.05;
+    const staffHead = new THREE.Mesh(ex.hammerGeometry, ex.steelMaterial);
+    staffHead.position.y = 0.74;
+    staff.add(staffShaft, staffHead);
+    staff.position.set(0.42, 0.82, 0.05);
+    staff.rotation.z = -0.18;
+    staff.visible = false;
+    visual.add(staff);
+
+    const frame = new THREE.Group();
+    const frameBase = new THREE.Mesh(ex.siegeFrameGeometry, ex.woodMaterial);
+    frameBase.position.set(0.16, 1.06, 0.08);
+    const frameArm = new THREE.Mesh(ex.siegeArmGeometry, ex.woodMaterial);
+    frameArm.position.set(0.16, 1.22, 0.46);
+    const frameBolt = new THREE.Mesh(ex.siegeBoltGeometry, ex.steelMaterial);
+    frameBolt.position.set(0.16, 1.22, 0.72);
+    frame.add(frameBase, frameArm, frameBolt);
+    frame.visible = false;
+    visual.add(frame);
+
+    visual.userData.romanRefs = { body, helmet, shield, roundShield, spear, crest, hood, bow, sling, staff, frame };
     visual.scale.setScalar(look.scale);
     return visual;
   }
 
-  // Changes how a Roman looks and moves for its troop type (shield, horse, crest, size).
+  // Changes how a Roman looks and moves for its troop type (shield shape and colour, tunic colour,
+  // weapon, hood, horse, crest, banner and size).
   setRomanType(unit, typeId) {
     if (!unit || !unit.isRoman) return;
     const types = this.settings.combat.romans.types || {};
     const type = types[typeId] || types.legionary || {};
     unit.romanType = types[typeId] ? typeId : 'legionary';
+    const look = this.romanTypeLook[unit.romanType] || null;
+    const mats = this.romanTypeMats[unit.romanType] || null;
+    const r = this.romanLook;
     const refs = unit.visual?.userData?.romanRefs;
     if (refs) {
-      if (refs.shield) refs.shield.visible = !type.noShield;
-      if (refs.spear) refs.spear.visible = !(type.ranged || (type.range || 0) > 3);
+      if (look && mats) {
+        const weapon = look.weapon || 'spear';
+        if (refs.body) refs.body.material = mats.body;
+        if (refs.helmet) {
+          refs.helmet.visible = Boolean(look.helmet);
+          if (mats.helmet) refs.helmet.material = mats.helmet;
+        }
+        if (refs.hood) {
+          refs.hood.visible = Boolean(look.hood);
+          if (mats.hood) refs.hood.material = mats.hood;
+        }
+        if (refs.shield) {
+          refs.shield.visible = look.shield === 'rect';
+          if (mats.shield) refs.shield.material = mats.shield;
+          refs.shield.scale.set(
+            (look.shieldWidth || 0.46) / r.shieldWidth,
+            (look.shieldHeight || 0.8) / r.shieldHeight,
+            1,
+          );
+        }
+        if (refs.roundShield) {
+          refs.roundShield.visible = look.shield === 'round';
+          if (mats.shield) refs.roundShield.material = mats.shield;
+          const k = (look.shieldSize || 0.54) / 0.6;
+          refs.roundShield.scale.set(k, 1, k);
+        }
+        if (refs.spear) refs.spear.visible = weapon === 'spear';
+        if (refs.bow) refs.bow.visible = weapon === 'bow';
+        if (refs.sling) refs.sling.visible = weapon === 'sling';
+        if (refs.staff) refs.staff.visible = weapon === 'staff';
+        if (refs.frame) refs.frame.visible = Boolean(look.siegeFrame);
+      } else {
+        if (refs.shield) refs.shield.visible = !type.noShield;
+        if (refs.spear) refs.spear.visible = !(type.ranged || (type.range || 0) > 3);
+      }
       if (refs.crest) refs.crest.visible = Boolean(type.general);
     }
-    if (unit.visual) unit.visual.scale.setScalar(this.romanLook.scale * (type.scale || 1));
+    if (unit.visual) unit.visual.scale.setScalar(r.scale * (type.scale || look?.scaleMult || 1));
     // Update 9: centurions show a red cross-crest; standard bearers carry a tall red banner.
     const marker = this._ensureLeaderVisual(unit);
     marker.crest.visible = unit.romanType === 'centurion';
@@ -834,6 +1070,22 @@ export class UnitSystem {
     hood.castShadow = !romanScout;
     visual.add(hood);
 
+    // Update 13A: pointed hood peak, and a long cloak for the town scout.
+    if (look.hoodPeakHeight) {
+      const peakGeo = new THREE.ConeGeometry(look.hoodPeakRadius, look.hoodPeakHeight, 7);
+      const peak = new THREE.Mesh(peakGeo, parts.hoodMaterial);
+      peak.position.y = look.hoodPeakY;
+      peak.castShadow = !romanScout;
+      visual.add(peak);
+    }
+    if (look.cloakColor !== undefined) {
+      const cloakGeo = new THREE.BoxGeometry(look.cloakWidth, look.cloakHeight, look.cloakDepth);
+      const cloak = new THREE.Mesh(cloakGeo, this._lookMat(look.cloakColor));
+      cloak.position.set(0, look.cloakY, look.cloakZ);
+      cloak.castShadow = true;
+      visual.add(cloak);
+    }
+
     visual.scale.setScalar(look.scale);
     return visual;
   }
@@ -852,6 +1104,18 @@ export class UnitSystem {
     head.position.y = look.headY;
     head.castShadow = true;
     visual.add(head);
+
+    // Update 13A: a wide straw hat. It is hidden while the person wears soldier gear.
+    let hat = null;
+    if (look.hatColor !== undefined) {
+      hat = new THREE.Mesh(this.extraParts.hatGeometry, this.extraParts.hatMaterial);
+      hat.position.y = look.hatY;
+      hat.castShadow = true;
+      visual.add(hat);
+    }
+    visual.userData.body = body;
+    visual.userData.hat = hat;
+    visual.userData.defaultBodyMaterial = parts.bodyMaterial;
 
     visual.scale.setScalar(look.scale);
     return visual;
@@ -894,6 +1158,25 @@ export class UnitSystem {
       visual.add(spike);
     }
 
+    // Update 13A: a tall red and gold pennant behind the King, easy to see when zoomed out.
+    if (look.bannerPoleHeight) {
+      const ex = this.extraParts;
+      const pole = new THREE.Mesh(ex.bannerPoleGeometry, this._lookMat(look.bannerPoleColor, { roughness: 0.9 }));
+      pole.scale.set(look.bannerPoleRadius / 0.04, look.bannerPoleHeight / 2.6, look.bannerPoleRadius / 0.04);
+      pole.position.set(look.bannerPoleX, look.bannerPoleHeight / 2 + 0.05, look.bannerPoleZ);
+      pole.castShadow = true;
+      visual.add(pole);
+      const flag = new THREE.Mesh(ex.bannerGeometry, this._lookMat(look.bannerColor, { roughness: 0.85 }));
+      flag.scale.set(look.bannerWidth / 0.6, look.bannerHeight / 0.42, 1);
+      flag.position.set(look.bannerPoleX + look.bannerWidth / 2 + 0.03, look.bannerY, look.bannerPoleZ);
+      flag.castShadow = true;
+      visual.add(flag);
+      const trim = new THREE.Mesh(ex.bannerTrimGeometry, this._lookMat(look.bannerTrimColor, { roughness: 0.6, metalness: 0.15 }));
+      trim.scale.set(1, look.bannerHeight / 0.42, 1);
+      trim.position.set(look.bannerPoleX + 0.03, look.bannerY, look.bannerPoleZ);
+      visual.add(trim);
+    }
+
     visual.scale.setScalar(look.scale);
     return visual;
   }
@@ -913,30 +1196,80 @@ export class UnitSystem {
     this.refreshWeaponVisual(unit);
   }
 
-  // Shows the right tool or weapon: militia tools/spears, or soldier gear by type.
+  // Shows the right tool or weapon: militia tools/spears, or the gear of each soldier type.
+  // Update 13A: every type gets its own tunic colour, shield shape, headgear and weapon shape.
   refreshWeaponVisual(unit) {
     const soldier = Boolean(unit.soldierType);
+    const t = soldier ? this.townSoldierTypes[unit.soldierType] || null : null;
+    const parts = soldier && t ? this.townTypeParts[unit.soldierType] || null : null;
+    const weapon = soldier ? (t ? (t.weapon || 'none') : 'spear') : null;
     if (unit.toolMesh) {
       unit.toolMesh.visible = !soldier && unit.weapon === 'tools';
     }
     if (unit.spearMesh) {
-      unit.spearMesh.visible = soldier
-        ? (unit.soldierType === 'spearWarrior' || unit.soldierType === 'basicSoldier')
-        : unit.weapon === 'spears';
+      unit.spearMesh.visible = soldier ? weapon === 'spear' : unit.weapon === 'spears';
+      if (unit.spearMesh.visible) {
+        const k = soldier && t ? (t.spearLength || 1.55) / this.weaponLook.spearLength : 1;
+        unit.spearMesh.scale.set(1, k, 1);
+        unit.spearMesh.position.y = this.weaponLook.spearY + (k - 1) * this.weaponLook.spearLength * 0.36;
+      }
     }
     if (unit.soldierGear) {
       const gear = unit.soldierGear;
       gear.group.visible = soldier;
-      const shieldAndHelmet = soldier && ['basicSoldier', 'spearWarrior', 'swordsman', 'lightCavalry', 'nobleHorsemen'].includes(unit.soldierType);
-      gear.helmet.visible = shieldAndHelmet;
-      gear.shield.visible = shieldAndHelmet;
-      gear.javelin.visible = soldier && ['javelinThrower', 'archer'].includes(unit.soldierType);
-    }
-    if (unit.soldierType) {
-      const type = this.settings.combat.soldiers.types[unit.soldierType];
-      if (type && type.id === 'lightCavalry') {
-        if (unit.spearMesh) unit.spearMesh.visible = true;
+      if (soldier && t && parts) {
+        gear.helmet.visible = Boolean(t.helmet);
+        gear.helmet.material = parts.helmet;
+        const rect = t.shield === 'rect';
+        const round = t.shield === 'round';
+        gear.shield.visible = rect;
+        gear.shield.material = parts.shield;
+        gear.shield.scale.set((t.shieldWidth || 0.44) / this.gearLook.shieldWidth, (t.shieldHeight || 0.7) / this.gearLook.shieldHeight, 1);
+        gear.roundShield.visible = round;
+        gear.roundShield.material = parts.shield;
+        const rk = (t.shieldSize || 0.6) / 0.6;
+        gear.roundShield.scale.set(rk, 1, rk);
+        gear.javelin.visible = weapon === 'javelin';
+        gear.sword.visible = weapon === 'sword';
+        gear.bow.visible = weapon === 'bow';
+        gear.sling.visible = weapon === 'sling';
+        gear.horn.visible = weapon === 'horn';
+        gear.horn.material = parts.horn;
+        gear.horn.scale.set(1, t.hornLength || 0.62, 1);
+        gear.hood.visible = Boolean(t.hood);
+        if (parts.hood) gear.hood.material = parts.hood;
+        gear.cloak.visible = Boolean(t.cloak);
+        if (parts.cloak) gear.cloak.material = parts.cloak;
+        gear.banner.visible = Boolean(t.banner);
+        if (parts.banner) {
+          gear.flag.material = parts.banner;
+          gear.trim.material = parts.bannerTrim;
+        }
+      } else {
+        gear.helmet.visible = soldier;
+        gear.helmet.material = this.soldierParts.helmetMaterial;
+        gear.shield.visible = soldier;
+        gear.shield.material = this.soldierParts.shieldMaterial;
+        gear.shield.scale.set(1, 1, 1);
+        gear.roundShield.visible = false;
+        gear.javelin.visible = soldier && (weapon === 'javelin' || weapon === 'bow');
+        gear.sword.visible = false;
+        gear.bow.visible = false;
+        gear.sling.visible = false;
+        gear.horn.visible = false;
+        gear.hood.visible = false;
+        gear.cloak.visible = false;
+        gear.banner.visible = false;
       }
+    }
+    // Tunic colour and the civilian straw hat.
+    const body = unit.visual?.userData?.body;
+    if (body) body.material = parts ? parts.body : unit.visual.userData.defaultBodyMaterial;
+    const hat = unit.visual?.userData?.hat;
+    if (hat) hat.visible = !soldier;
+    if (unit.visual && !unit.isRoman && !unit.isRomanScout && !unit.isKing && !unit.isScout) {
+      const scale = soldier && t ? (t.scale || 1) : 1;
+      unit.visual.scale.setScalar(this.personLook.scale * scale);
     }
   }
 

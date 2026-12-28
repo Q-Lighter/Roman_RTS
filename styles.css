@@ -2180,6 +2180,43 @@ kbd {
   line-height: 1.5;
 }
 
+/* Update 13A: map note, low graphics switch and the OS Terrain 50 credit on the main menu. */
+.menu-map-note {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.menu-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.menu-toggle input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #d9a441;
+  cursor: pointer;
+}
+
+.menu-toggle:hover {
+  color: var(--text, #f0e6d2);
+}
+
+.menu-credit {
+  margin: 10px 0 0;
+  color: var(--faint);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+
 .game-over-actions {
   display: flex;
   flex-wrap: wrap;
