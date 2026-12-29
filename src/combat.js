@@ -323,6 +323,16 @@ export class CombatSystem {
   }
 
   _updateWaves(now) {
+    // Update 13B: while the tutorial is running, the first Roman attack waits until the player
+    // has built a defence (or skipped the tutorial). The horn then sounds before the wave.
+    if (this.wave === 0 && this.cb.holdFirstWave?.()) {
+      const holdLead = this.c.waves.tutorialHoldLeadSeconds ?? 40;
+      if (this.nextWaveTime - now <= holdLead) this.nextWaveTime = now + holdLead;
+      if (this.warningWasActive) {
+        this.warningWasActive = false;
+      }
+      return;
+    }
     const lead = this.nextWaveTime - now;
     const window = this._warningWindow();
     const warning = lead > 0 && lead <= window;
@@ -333,6 +343,8 @@ export class CombatSystem {
       this.cb.notify?.(horn > 0
         ? `${earlyText}The warning horn sounds! Romans are coming!`
         : `${earlyText}Romans are coming!`, 'error');
+      // Update 13B: the war horn warns of the attack.
+      this.cb.onWaveWarning?.(this.earlyPending);
     } else if (!warning && lead > window) {
       this.warningWasActive = false;
     }
@@ -1618,13 +1630,28 @@ export class CombatSystem {
     let gx = target.x;
     let gz = target.z;
     if (!this.nav.isWalkableWorld(gx, gz, 'town')) {
+      // Update 13B: a Roman who stands against a wall is inside the blocked padding. Look for
+      // the nearest free spot around the Roman, starting on the side facing this fighter, so
+      // militia on the far side of a building walk around it instead of standing still.
       const dx = target.x - unit.x;
       const dz = target.z - unit.z;
       const len = Math.hypot(dx, dz) || 1;
-      const back = Math.max(0.1, len - 1.1);
-      gx = unit.x + (dx / len) * back;
-      gz = unit.z + (dz / len) * back;
-      if (!this.nav.isWalkableWorld(gx, gz, 'town')) {
+      const base = Math.atan2(dz, dx);
+      let found = false;
+      for (const radius of [1.4, 2.0, 2.6, 3.2]) {
+        for (const turn of [0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0, 2.5, -2.5, Math.PI]) {
+          const px = target.x + Math.cos(base + turn) * radius;
+          const pz = target.z + Math.sin(base + turn) * radius;
+          if (this.nav.isWalkableWorld(px, pz, 'town')) {
+            gx = px;
+            gz = pz;
+            found = true;
+            break;
+          }
+        }
+        if (found) break;
+      }
+      if (!found) {
         unit.militiaChaseKey = null;
         unit.chaseGoal = null;
         return;
@@ -1977,6 +2004,11 @@ export class CombatSystem {
       }
     }
     unit.health = Math.max(0, unit.health - dmg);
+    // Update 13B: one fight sound per blow. The audio system limits how often it plays.
+    if (source && (source.isRoman || source.team === 'town' || source.team === 'roman')
+      && (unit.isRoman || unit.team === 'town')) {
+      this.cb.onCombatSound?.('fight');
+    }
     // Update 12: record the damage that soldiers block and survive in battle.
     if (unit.team === 'town' && unit.soldierType && source && source.isRoman) {
       unit.damageBlocked = (unit.damageBlocked || 0) + dmg;
@@ -2132,6 +2164,8 @@ export class CombatSystem {
     }
     building.health = Math.max(0, building.health - amount);
     building.lastDamagedAt = this._now();
+    // Update 13B: a hit on a building by Romans gives a clash sound (rate limited in audio).
+    if (source && source.isRoman) this.cb.onCombatSound?.('clash');
     this._lootBuilding(building);
     if (building.health > 0) {
       if (source && source.isRoman) this.cb.onBuildingAttacked?.(building, source);

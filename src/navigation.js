@@ -104,6 +104,9 @@ export class Navigation {
     // Recent land changes, so Romans only react to changes near enough to see.
     this.changes = [];
     this.buildings = [];
+    // Update 13B: connected areas of the walkable grid, cached for this grid version.
+    this._compVersion = -1;
+    this._comp = null;
     this._buildBaseGrid();
     this.walkable.set(this.baseWalkable);
     this.romanWalkable.set(this.baseWalkable);
@@ -402,6 +405,48 @@ export class Navigation {
   }
 
   // Returns a list of world-space waypoints ending at `goal`, or null.
+  // Update 13B: marks each walkable cell with the number of its connected area. The cache is
+  // rebuilt only after the grid changes. A path search that fails would otherwise flood the
+  // whole map, which freezes the game when a worker cannot reach a site.
+  _ensureComponents() {
+    if (this._comp && this._compVersion === this.version) return this._comp;
+    const cols = this.cols;
+    const comp = new Int32Array(this.count);
+    const stack = new Int32Array(this.count);
+    let next = 0;
+    for (let i = 0; i < this.count; i++) {
+      if (this.walkable[i] === 0 || comp[i] !== 0) continue;
+      next += 1;
+      let top = 0;
+      comp[i] = next;
+      stack[top++] = i;
+      while (top > 0) {
+        const cur = stack[--top];
+        const cx = cur % cols;
+        const cz = (cur / cols) | 0;
+        for (let d = 0; d < 4; d++) {
+          const nx = cx + (d === 0 ? 1 : d === 1 ? -1 : 0);
+          const nz = cz + (d === 2 ? 1 : d === 3 ? -1 : 0);
+          if (nx < 0 || nz < 0 || nx >= cols || nz >= cols) continue;
+          const nb = nz * cols + nx;
+          if (comp[nb] !== 0 || this.walkable[nb] === 0) continue;
+          comp[nb] = next;
+          stack[top++] = nb;
+        }
+      }
+    }
+    this._comp = comp;
+    this._compVersion = this.version;
+    return comp;
+  }
+
+  // True when two walkable cells lie in the same connected area. This is a cheap "no path" test.
+  connectedCells(a, b) {
+    if (a < 0 || b < 0 || a >= this.count || b >= this.count) return false;
+    const comp = this._ensureComponents();
+    return comp[a] !== 0 && comp[a] === comp[b];
+  }
+
   findPath(start, goal) {
     const startInfo = this._findStartCell(start.x, start.z);
     if (!startInfo) return null;
@@ -412,6 +457,8 @@ export class Navigation {
     if (startInfo.cell === goalCell) {
       return [{ x: goal.x, z: goal.z }];
     }
+
+    if (!this.connectedCells(startInfo.cell, goalCell)) return null;
 
     const cols = this.cols;
     const gScore = new Float32Array(this.count).fill(Infinity);

@@ -45,7 +45,7 @@ export function summarizeSnapshot(snapshot, settings) {
   };
 }
 
-export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups }) {
+export function captureSnapshot({ town, combat, unitSystem, state, settings, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups, tutorial = null }) {
   const liveUnitIds = new Set(unitSystem.units.map((unit) => unit.id));
   const liveBuildingIds = new Set(state.buildings.map((building) => building.uid));
   const units = unitSystem.units.map((unit) => ({
@@ -281,6 +281,8 @@ export function captureSnapshot({ town, combat, unitSystem, state, settings, fog
     records: records ? records.captureState() : null,
     // Update 14: battle orders, formations, custom formations and saved groups (optional in older saves).
     formations: formations ? formations.captureState(savedGroups || null) : null,
+    // Update 13B: tutorial progress (optional in older saves; they load with no tutorial).
+    tutorial: tutorial ? tutorial.captureState() : null,
     // Update 13A: which map this game uses. Old saves have no mapId and load the old test map.
     mapId: settings.map?.id || settings.newGameMap || 'test',
     settingsDayLength: settings.town.dayLengthSeconds,
@@ -294,7 +296,7 @@ export function recordMapId(settings, snapshot) {
   return 'test';
 }
 
-export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups = null }) {
+export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, scene, settings, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups = null, tutorial = null }) {
   // Update 13A: a save is always applied on the map it was made for. main.js picks the map at start up.
   if (settings.map && settings.maps) {
     const wanted = recordMapId(settings, snapshot);
@@ -653,6 +655,8 @@ export function applySnapshot(snapshot, { town, combat, unitSystem, nav, state, 
     if (snapshot.records) records.applyState(snapshot.records);
     else records.restoreLegacy();
   }
+  // Update 13B: tutorial progress. Older saves have none, so no tutorial is shown.
+  if (tutorial) tutorial.restore(snapshot.tutorial || null);
 
   return { ok: true };
 }
@@ -1347,6 +1351,12 @@ export function validateSnapshot(snapshot, settings) {
   if (snapshot.formations !== undefined && snapshot.formations !== null) {
     const formationsErr = validateFormationsRaw(snapshot.formations, settings);
     if (formationsErr) return fail(formationsErr);
+  }
+  // Update 13B tutorial state is optional so older saves still load.
+  if (snapshot.tutorial !== undefined && snapshot.tutorial !== null) {
+    if (!plainObject(snapshot.tutorial)) return fail('tutorial state is not valid');
+    if (typeof snapshot.tutorial.active !== 'boolean') return fail('tutorial state is not valid');
+    if (!integer(snapshot.tutorial.step) || snapshot.tutorial.step < 0) return fail('tutorial state is not valid');
   }
   return { ok: true, error: null };
 }

@@ -21,6 +21,8 @@ import { Input } from './input.js';
 import { UI, showFatal } from './ui.js';
 import { DayNight } from './dayNight.js';
 import { SaveMenu } from './menu.js';
+import { GameAudio } from './audio.js';
+import { Tutorial } from './tutorial.js';
 import { captureSnapshot, applySnapshot, recordMapId } from './saveState.js';
 import {
   slotIds, slotLabel, mainKey, backupKey, listSlots, readSlot, writeSlot, deleteSlot,
@@ -162,6 +164,14 @@ async function startGame() {
     gameOver: false,
   };
 
+  // Update 13B: sound and music, and the optional tutorial. Sound starts on the first gesture.
+  const audio = new GameAudio(SETTINGS);
+  const tutorial = new Tutorial(SETTINGS, {
+    onStepDone: () => audio.play('build-done', { volume: 0.85 }),
+    onComplete: () => audio.play('alert'),
+    onSkip: () => audio.play('order'),
+  });
+
   const bootKey = 'romanRTS.boot.v1';
   let activeSlot = null;
   let sessionStarted = false;
@@ -183,6 +193,8 @@ async function startGame() {
   const savedGroups = new Map();
   const buildingAlertAt = new Map();
   let lastMinimapAt = -Infinity;
+  // Update 13B: timer for the building work noises.
+  let workSoundTimer = 0;
 
   let town;
   let ui;
@@ -206,7 +218,12 @@ async function startGame() {
       refreshBuildCounts();
       ui.updateResearch(town.getResearchInfo());
     },
-    onBuildingFinished: (building) => land?.onBuildingFinished(building),
+    onBuildingFinished: (building) => {
+      land?.onBuildingFinished(building);
+      // Update 13B: a chime when a building is finished, and tutorial progress.
+      audio.play('build-done');
+      tutorial.notify('built', { type: building.type });
+    },
   });
   combat = new CombatSystem(scene, terrain, SETTINGS, unitSystem, town, nav, {
     removeBuilding: (building) => removeBuilding(building),
@@ -219,6 +236,10 @@ async function startGame() {
     onMajorEvent: (kind, unit) => handleMajorEvent(kind, unit),
     onBuildingAttacked: (building, source) => handleBuildingAttacked(building, source),
     onWaveStarted: (info) => handleWaveStarted(info),
+    // Update 13B: fight sounds, the war horn warning and the tutorial hold on the first wave.
+    onCombatSound: (kind) => audio.combatSound(kind),
+    onWaveWarning: () => audio.play('horn'),
+    holdFirstWave: () => tutorial.holdsFirstAttack(),
   });
   scouting = new ScoutingSystem({
     scene, terrain, nav, settings: SETTINGS, unitSystem, town, combat, fog,
@@ -234,6 +255,8 @@ async function startGame() {
   town.camps = camps;
   wasDirectControl = town.directControl;
   ui = new UI(SETTINGS, {
+    // Update 13B: alert tone for error notices (rate limited in audio.js).
+    onNotify: (tone) => audio.notify(tone),
     onBuildSelect: (type) => toggleBuildMode(type),
     onAssignWorker: () => {
       if (!state.selectedBuilding) return;
@@ -244,6 +267,8 @@ async function startGame() {
       }
       state.selection.delete(result.unit);
       unitSystem.setSelected(result.unit, false);
+      audio.play('order');
+      tutorial.notify('job');
       syncSelection();
     },
     onUnassignWorker: () => {
@@ -257,7 +282,10 @@ async function startGame() {
     },
     onMoveJob: (jobId, direction) => {
       if (!state.selectedBuilding) return;
-      if (town.moveJob(state.selectedBuilding, jobId, direction)) syncSelection();
+      if (town.moveJob(state.selectedBuilding, jobId, direction)) {
+        tutorial.notify('job');
+        syncSelection();
+      }
     },
     onAskFollow: handleAskFollow,
     onDismissFollowers: handleDismissFollowers,
@@ -288,6 +316,8 @@ async function startGame() {
       const label = weapon === 'spears' ? 'sharpened spears' : 'work tools';
       const total = town.getSummary().militia.count;
       ui.notify(`${total} ${total === 1 ? 'civilian' : 'civilians'} called to arms with ${label}.`, 'info');
+      audio.play('order');
+      tutorial.notify('fight');
       syncSelection();
     },
     onStandDown: () => {
@@ -346,69 +376,10 @@ async function startGame() {
       if (result.ok) ui.notify('Scouts recalled.', 'info');
       syncSelection();
     },
-    onToggleIntel: () => toggleIntelTest(),
-    onStartAttack: () => {
-      const result = combat.startAttackNow();
-      if (!result.ok) ui.notify(result.reason, 'info');
-    },
-    onSiegeAttack: () => {
-      const result = combat.startSiegeAttackNow();
-      if (!result.ok) ui.notify(result.reason, 'info');
-    },
-    onSpawnStress: () => {
-      const result = combat.spawnStressTest();
-      if (!result.ok) ui.notify(result.reason, 'info');
-    },
     onRaidSoldiers: (mode) => orderRaidSelected(mode),
     onRetreatSoldiers: () => orderRetreatSelected(),
-    onShowCamps: () => toggleCampsTest(),
-    onAdvanceCampStage: () => {
-      camps.advanceAllStage();
-      ui.updateCamps(camps.getSummary());
-      if (showCampsOn) ui.updateCampsReadout(true, camps.readoutText());
-    },
-    onNextSeason: () => handleNextSeason(),
-    onSetWeather: (type) => handleSetWeather(type),
-    onRaiseSpirit: () => {
-      morale.testAdjustSpirit(SETTINGS.morale.test.spiritStep);
-      moraleUiTick();
-    },
-    onLowerSpirit: () => {
-      morale.testAdjustSpirit(-SETTINGS.morale.test.spiritStep);
-      moraleUiTick();
-    },
-    onBreakGroup: () => {
-      const result = morale.testBreakGroup();
-      if (!result.ok) ui.notify(result.message, 'info');
-      moraleUiTick();
-      syncSelection();
-    },
-    onRemoveKing: () => {
-      const result = morale.testRemoveKing();
-      if (!result.ok) ui.notify(result.message, 'info');
-      moraleUiTick();
-      syncSelection();
-    },
-    onGiveResources: () => {
-      town.giveTestResources();
-      ui.notify('Test resources added to the stores.', 'info');
-      ui.updateTown({ ...town.getSummary(), phase: dayNightInfo?.phase || dayNight.phaseLabel(town.time) });
-      refreshBuildCounts();
-    },
-    // Update 10: land works, tree marking, dirt, sluice, bridge wash test and stone test.
+    // Update 10: land works and tree marking.
     onLandTool: (tool) => toggleLandTool(tool),
-    onGiveDirt: () => {
-      const added = land.giveTestDirt();
-      ui.notify(added > 0 ? `Added ${added} dirt to the stores.` : 'The dirt store is full.', 'info');
-      ui.updateTown({ ...town.getSummary(), phase: dayNightInfo?.phase || dayNight.phaseLabel(town.time) });
-      refreshBuildCounts();
-    },
-    onOpenSluice: () => {
-      const result = land.openSluiceForTest();
-      if (!result.ok) ui.notify(result.reason, 'info');
-      weatherUiTick();
-      refreshPanel();
-    },
     onOpenSluiceBuilding: () => {
       if (!state.selectedBuilding) return;
       const result = land.openSluice(state.selectedBuilding);
@@ -417,20 +388,7 @@ async function startGame() {
       weatherUiTick();
       refreshPanel();
     },
-    onWashBridge: () => {
-      const result = land.washBridgeForTest();
-      if (!result.ok) ui.notify(result.reason, 'info');
-      weatherUiTick();
-      refreshPanel();
-    },
-    onToggleStoneTest: () => {
-      const on = land.toggleStoneTest();
-      ui.setStoneTest(on);
-      ui.notify(on ? 'Stone test on: stone bridge and stone dam can be built.' : 'Stone test off.', 'info');
-      refreshBuildCounts();
-      syncSelection();
-    },
-    // Update 11A: building upgrades, horses going home and tier 4/5 test buttons.
+    // Update 11A: building upgrades and horses going home.
     onUpgradeBuilding: () => {
       if (!state.selectedBuilding) return;
       const result = town.upgradeBuilding(state.selectedBuilding);
@@ -448,17 +406,6 @@ async function startGame() {
         ui.notify('No selected soldiers have horses.', 'info');
         return;
       }
-      syncSelection();
-    },
-    onJumpTier: (tier) => {
-      const result = town.testJumpTier(tier);
-      if (!result.ok) {
-        ui.notify(result.reason, 'info');
-        return;
-      }
-      refreshBuildCounts();
-      ui.updateResearch(town.getResearchInfo());
-      ui.updateTown({ ...town.getSummary(), phase: dayNightInfo?.phase || dayNight.phaseLabel(town.time) });
       syncSelection();
     },
     onOpenResearch: () => {
@@ -485,7 +432,7 @@ async function startGame() {
       refreshBuildCounts();
       syncSelection();
     },
-    // Update 12: names, soldier stats, Champions, records pages and test buttons.
+    // Update 12: names, soldier stats, Champions and records pages.
     onRenameSelected: (name) => {
       const unit = singleSelectedTownUnit();
       if (!unit) return;
@@ -516,21 +463,6 @@ async function startGame() {
     onRecordsChanged: () => {
       syncSelection();
       if (sessionStarted && !state.gameOver) handleMajorEvent('records');
-    },
-    onGiveTestXp: () => {
-      const unit = selectedSoldierUnits()[0] || town._soldiers?.()[0] || null;
-      const result = records.grantExperience(unit);
-      if (!result.ok) {
-        ui.notify(result.reason, 'info');
-        return;
-      }
-      ui.notify(`Test: ${unit.name} gained ${SETTINGS.records.test.grantXp} experience, strength and health.`, 'info');
-      syncSelection();
-      if (ui.isRecordsOpen()) ui.renderRecords();
-    },
-    onEndGameTest: () => {
-      if (state.gameOver || combat.gameOver) return;
-      combat._endGame('Test: the town has fallen.');
     },
     onRestart: () => handleRestart(),
     onTogglePause: () => setPaused(!timePaused),
@@ -668,10 +600,19 @@ async function startGame() {
     onPointerUp: handlePointerUp,
     onPointerCancel: handlePointerCancel,
     onBlur: handleWindowBlur,
-    // Update 13: camera orbiting, zoom and middle-button drag.
-    onMiddleDrag: (dx) => cameraRig.rotateByDegrees(-dx * SETTINGS.camera.middleDragRotateDegPerPx),
-    onCameraRotate: (degrees) => cameraRig.rotateByDegrees(degrees),
-    onCameraZoom: (delta) => cameraRig.zoomBy(delta),
+    // Update 13: camera orbiting, zoom and middle-button drag. Update 13B: tutorial camera step.
+    onMiddleDrag: (dx) => {
+      cameraRig.rotateByDegrees(-dx * SETTINGS.camera.middleDragRotateDegPerPx);
+      tutorial.notify('camera');
+    },
+    onCameraRotate: (degrees) => {
+      cameraRig.rotateByDegrees(degrees);
+      tutorial.notify('camera');
+    },
+    onCameraZoom: (delta) => {
+      cameraRig.zoomBy(delta);
+      tutorial.notify('camera');
+    },
   });
 
   saveMenu = new SaveMenu(SETTINGS, {
@@ -686,6 +627,12 @@ async function startGame() {
     // Update 13A: low graphics switch (kept in this browser).
     onToggleLowGraphics: (on) => setLowGraphics(on),
     getLowGraphics: () => lowGraphics,
+    // Update 13B: tutorial choice and sound controls.
+    onToggleTutorial: (on) => tutorial.setWanted(on),
+    onMusicVolume: (value) => audio.setMusicVolume(value),
+    onEffectsVolume: (value) => audio.setEffectsVolume(value),
+    onToggleMute: (on) => audio.setMuted(on),
+    getAudio: () => ({ music: audio.musicVolume, effects: audio.effectsVolume, muted: audio.muted }),
   });
 
   const raycaster = new THREE.Raycaster();
@@ -968,6 +915,8 @@ async function startGame() {
     ui.closeTopDetail();
     ui.clearAlerts();
     buildingAlertAt.clear();
+    // Update 13B: the tutorial ends with the game.
+    tutorial.stop();
     cancelDrag();
     if (state.buildMode) cancelBuildMode();
     state.selection.clear();
@@ -996,6 +945,7 @@ async function startGame() {
         state.selection.clear();
         state.selection.add(unit);
       }
+      audio.play('select');
       syncSelection();
       return;
     }
@@ -1025,6 +975,7 @@ async function startGame() {
     if (hits.length > 0 || !additive) state.selectedBuilding = null;
     if (!additive) state.selection.clear();
     for (const unit of hits) state.selection.add(unit);
+    if (hits.length > 0) audio.play('select');
     syncSelection();
   }
 
@@ -1072,7 +1023,6 @@ async function startGame() {
     const next = state.landTool === tool ? null : tool;
     state.landTool = next;
     if (next && state.buildMode) cancelBuildMode();
-    ui.setLandTool(next);
     updateCursor();
     if (next === 'trees') {
       ui.notify('Mark trees: click a tree to mark it for felling. Click it again to clear the mark.', 'info');
@@ -1141,7 +1091,6 @@ async function startGame() {
     }
     if (state.landTool) {
       state.landTool = null;
-      ui.setLandTool(null);
       updateCursor();
     }
     if (def.unique && state.counts[type] > 0) {
@@ -1210,6 +1159,9 @@ async function startGame() {
     unitSystem.onBuildingsChanged(state.buildings, nav);
     land?.onBuildingPlaced(building);
     refreshBuildCounts();
+    // Update 13B: placing a site plays a work sound and counts for the tutorial.
+    audio.play('build-start');
+    tutorial.notify('buildPlaced', { type });
 
     state.selectedBuilding = building;
     state.selection.clear();
@@ -1260,6 +1212,10 @@ async function startGame() {
     if (scouts.length === 0) return { ok: false };
     const result = scouting.orderLook(scouts, x, z);
     if (!result.ok) ui.notify(result.reason || 'No way to reach that spot.', 'error');
+    else {
+      audio.play('order');
+      tutorial.notify('scoutLook');
+    }
     syncSelection();
     return result;
   }
@@ -1336,6 +1292,8 @@ async function startGame() {
             `${soldierUnits.length} ${soldierUnits.length === 1 ? 'soldier attacks' : 'soldiers attack'} the Roman.`,
             'info',
           );
+          audio.play('order');
+          tutorial.notify('fight');
         }
         syncSelection();
         return;
@@ -1350,7 +1308,11 @@ async function startGame() {
         return;
       }
       if (pickCampAt(clientX, clientY)) {
-        orderRaidSelected('attack', pickCampAt(clientX, clientY).id);
+        const raid = orderRaidSelected('attack', pickCampAt(clientX, clientY).id);
+        if (raid.ok) {
+          audio.play('order');
+          tutorial.notify('fight');
+        }
         return;
       }
     }
@@ -1391,12 +1353,14 @@ async function startGame() {
     // Update 14: soldiers march in formation; right-clicking the ground is an attack-move.
     const marshalSoldiers = others.filter((unit) => unit.soldierType);
     const otherUnits = others.filter((unit) => !unit.soldierType);
+    let moved = false;
     if (marshalSoldiers.length > 0) {
       const res = formations.orderUnits(marshalSoldiers, 'attackMove', { x: target.x, z: target.z, faceMode: 'fixed' });
       if (!res.ok && otherUnits.length === 0) {
         ui.notify(res.message || 'No way to reach that spot.', 'error');
         return;
       }
+      if (res.ok) moved = true;
     }
     const kingSelected = others.some((unit) => unit.isKing);
     if (otherUnits.length > 0) {
@@ -1406,11 +1370,21 @@ async function startGame() {
           ui.notify(result.reason || 'No way to reach that spot.', 'error');
           return;
         }
+      } else {
+        moved = true;
       }
     }
     if (scouts.length > 0) scouting.orderLook(scouts, target.x, target.z);
     // Followers move with the King, before or after the hall is built.
     if (kingSelected) town.orderFollowers(target);
+    // Update 13B: an accepted move order plays a short sound and counts for the tutorial.
+    if (moved) {
+      audio.play('order');
+      tutorial.notify('move');
+    } else if (scouts.length > 0) {
+      tutorial.notify('scoutLook');
+      audio.play('order');
+    }
     syncSelection();
   }
 
@@ -1484,6 +1458,8 @@ async function startGame() {
     }
     const who = result.added === 1 ? '1 nearby civilian follows' : `${result.added} nearby civilians follow`;
     ui.notify(`${who} the King.`, 'info');
+    audio.play('order');
+    tutorial.notify('follow');
     syncSelection();
   }
 
@@ -1495,6 +1471,7 @@ async function startGame() {
       return;
     }
     ui.notify('Followers dismissed back to work.', 'info');
+    audio.play('order');
     syncSelection();
   }
 
@@ -1539,6 +1516,8 @@ async function startGame() {
 
   function handleWaveStarted(info) {
     if (!sessionStarted || state.gameOver) return;
+    // Update 13B: war horn when the attack arrives (the warning also plays it).
+    audio.play('horn', { volume: 0.85 });
     const count = info?.count || 0;
     ui.pushAlert({
       id: 'roman-wave',
@@ -1694,7 +1673,6 @@ async function startGame() {
       }
       if (state.landTool) {
         state.landTool = null;
-        ui.setLandTool(null);
         updateCursor();
         return;
       }
@@ -1707,11 +1685,6 @@ async function startGame() {
         state.selection.clear();
         syncSelection();
       }
-      return;
-    }
-    if (event.code === controls.testPanelKey && event.shiftKey) {
-      event.preventDefault();
-      if (!event.repeat) ui.toggleTestPanel();
       return;
     }
     if (event.code === controls.pauseKey) {
@@ -1968,6 +1941,14 @@ async function startGame() {
         tone: 'attack',
         target: () => ({ x: unit.x, z: unit.z }),
       });
+    } else if (kind === 'attackOver') {
+      // Update 13B: militia stay called up until the player stands them down, so remind them
+      // once no Roman is left on the field (wounded Romans can get up again after a short rest).
+      const romansLeft = unitSystem.units.some((u) => u.isRoman && !u.dead && !u.isCampGarrison && !u.isRomanScout);
+      const militia = town.getSummary().militia.count;
+      if (militia > 0 && !romansLeft) {
+        ui.notify(`The attack is over. ${militia} people are still called to arms: press Stand down in the town hall panel so they go back to work.`, 'info');
+      }
     }
     // Trees felled and carts delivered happen often; they are saved with the next autosave.
     if (kind === 'treeFelled' || kind === 'cartDelivered') return;
@@ -1984,7 +1965,7 @@ async function startGame() {
       trailingSaveAt = null;
       return { ok: false, reason: 'no game' };
     }
-    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups });
+    const snapshot = captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups, tutorial });
     const summary = buildSummary(SETTINGS, snapshot);
     const record = makeRecord(SETTINGS, activeSlot, summary, snapshot);
     const result = writeSlot(SETTINGS, activeSlot, record);
@@ -2081,6 +2062,9 @@ async function startGame() {
       mapLabel: SETTINGS.map.label,
       newGameMapLabel: SETTINGS.maps[SETTINGS.newGameMap].label,
       lowGraphics,
+      // Update 13B: the menu also shows the tutorial tick box and the sound controls.
+      tutorialWanted: tutorial.wanted,
+      audio: { music: audio.musicVolume, effects: audio.effectsVolume, muted: audio.muted },
     });
   }
 
@@ -2114,8 +2098,6 @@ async function startGame() {
     refreshBuildCounts();
     ui.setBuildMode(null);
     state.landTool = null;
-    ui.setLandTool(null);
-    ui.setStoneTest(Boolean(land?.stoneUnlocked));
     records.syncMilestones();
     if (ui.isRecordsOpen()) ui.renderRecords();
     syncSelection();
@@ -2133,15 +2115,18 @@ async function startGame() {
   }
 
   function applyLoadedRecord(record, slotId) {
-    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups });
+    applySnapshot(record.state, { town, combat, unitSystem, nav, state, scene, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups, tutorial });
     finishStart(slotId);
   }
 
-  function startFreshGame(slotId) {
+  function startFreshGame(slotId, wantTutorial = false) {
     // A new game starts with no saved groups, custom formations or orders.
     savedGroups.clear();
     formations.resetAll();
     finishStart(slotId);
+    // Update 13B: the tutorial is optional and chosen at New game.
+    if (wantTutorial) tutorial.start();
+    else tutorial.restore({ active: false, step: 0, done: false });
     saveNow('newGame');
   }
 
@@ -2184,7 +2169,7 @@ async function startGame() {
   function boot() {
     const request = takeBootRequest();
     if (request && request.action === 'new' && slotExists(request.slot)) {
-      startFreshGame(request.slot);
+      startFreshGame(request.slot, Boolean(request.tutorial));
       return;
     }
     if (request && request.action === 'load' && slotExists(request.slot)) {
@@ -2240,11 +2225,13 @@ async function startGame() {
 
   function handleMenuNew(slotId) {
     if (!slotExists(slotId)) return;
+    // Update 13B: the tutorial tick box is read when a new game starts.
+    const wantTutorial = saveMenu.tutorialWanted !== false;
     if (!sessionStarted) {
-      startFreshGame(slotId);
+      startFreshGame(slotId, wantTutorial);
       return;
     }
-    reloadBoot({ action: 'new', slot: slotId });
+    reloadBoot({ action: 'new', slot: slotId, tutorial: wantTutorial });
   }
 
   function handleMenuContinue() {
@@ -2371,7 +2358,7 @@ async function startGame() {
       window.location.reload();
       return;
     }
-    reloadBoot({ action: 'new', slot: target.slot });
+    reloadBoot({ action: 'new', slot: target.slot, tutorial: tutorial.wanted });
   }
 
   function worldToScreenPoint(x, z, lift = 1) {
@@ -2415,7 +2402,6 @@ async function startGame() {
   ui.updateTown({ ...town.getSummary(), phase: dayNight.phaseLabel(town.time) });
   ui.updateResearch(town.getResearchInfo());
   ui.updateCombat(combat.getStatus());
-  ui.updateTestInfo({ fps: 0, units: unitSystem.units.length });
   ui.updateCamps(camps.getSummary());
   weatherUiTick();
   ui.updateTime({ paused: timePaused, speed: gameSpeed });
@@ -2444,7 +2430,13 @@ async function startGame() {
 
     // The camera always uses real time, so you can look around while paused (not while the editor is open).
     const editorOpen = Boolean(formations && formations.isEditorOpen());
-    if (!menuOpen && !editorOpen) cameraRig.update(dt, input.getPanVector(), input.getRotateVector());
+    if (!menuOpen && !editorOpen) {
+      const pan = input.getPanVector();
+      const rotate = input.getRotateVector();
+      cameraRig.update(dt, pan, rotate);
+      // Update 13B: moving the camera by hand completes the tutorial camera step.
+      if (pan.x || pan.z || rotate) tutorial.notify('camera');
+    }
     ui.updateCompass(cameraRig.yawDeg);
     if (!menuOpen && !state.gameOver) {
       // Update 14: the game pauses while the custom formation editor is open.
@@ -2484,6 +2476,20 @@ async function startGame() {
     weather.applyVisuals(runningNow ? dt * gameSpeed : 0, {
       lights, camera: cameraRig,
     });
+    // Update 13B: work noises while a site is being built, then music and weather ambience.
+    if (runningNow) {
+      workSoundTimer -= dt * gameSpeed;
+      if (workSoundTimer <= 0) {
+        workSoundTimer = (SETTINGS.audio.workGapSeconds || 1.1) * (0.75 + Math.random() * 0.6);
+        if (sessionStarted && state.buildings.some((b) => !b.completed)) audio.play('work', { volume: 0.8 });
+      }
+    }
+    audio.update({
+      weatherKind: weather.getSummary().current || 'clear',
+      inGame: sessionStarted && !state.gameOver,
+      battle: Boolean(combat.attackInProgress),
+      menu: menuOpen || !sessionStarted || state.gameOver,
+    });
     syncCampVisibility();
     if (intelTestOn) ui.updateIntel({ active: true, text: scouting.readoutText() });
     if (showCampsOn) ui.updateCampsReadout(true, camps.readoutText());
@@ -2493,7 +2499,6 @@ async function startGame() {
     ui.updateScouting(scouting.playerReport);
     ui.updateCamps(camps.getSummary());
     weatherUiTick();
-    ui.updateTestInfo({ fps, units: unitSystem.units.length });
     refreshPanel();
     if (!menuOpen && now - lastMinimapAt >= SETTINGS.ui.minimapUpdateMs) {
       lastMinimapAt = now;
@@ -2518,6 +2523,10 @@ async function startGame() {
     window.__rts = {
       state, unitSystem, town, combat, nav, terrain, cameraRig, preview, buildGrid, input,
       renderer, scene, settings: SETTINGS, ui, destroyBuilding: removeBuilding,
+      // Update 13B test helpers: sound state and tutorial state.
+      audio, tutorial,
+      getAudio: () => audio.unlockInfo(),
+      getTutorial: () => tutorial.info(),
       // Update 13A test helpers.
       mapId: SETTINGS.map.id,
       setLowGraphics: (on) => setLowGraphics(on),
@@ -2582,6 +2591,8 @@ async function startGame() {
         unitSystem.onBuildingsChanged(state.buildings, nav);
         land?.onBuildingPlaced(building);
         refreshBuildCounts();
+        audio.play('build-start');
+        tutorial.notify('buildPlaced', { type });
         state.selectedBuilding = building;
         state.selection.clear();
         syncSelection();
@@ -2606,7 +2617,7 @@ async function startGame() {
       advanceCampStage: () => camps.advanceAllStage(),
       provokeEarlyAttack: (reason) => combat.provokeEarlyAttack(reason),
       pickCampAt,
-      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups }),
+      capture: () => captureSnapshot({ town, combat, unitSystem, state, settings: SETTINGS, fog, scouting, camps, weather, shortages, morale, land, records, formations, savedGroups, tutorial }),
     };
   }
 }

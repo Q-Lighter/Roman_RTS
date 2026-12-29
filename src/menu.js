@@ -66,6 +66,54 @@ export class SaveMenu {
         this.cb.onToggleLowGraphics?.(this.lowGraphics);
       });
     }
+    // Update 13B: tutorial choice, sound sliders, mute and the credits screen.
+    this.tutorialEl = document.getElementById('menu-tutorial');
+    this.tutorialWanted = true;
+    if (this.tutorialEl) {
+      this.tutorialEl.addEventListener('change', () => {
+        this.tutorialWanted = Boolean(this.tutorialEl.checked);
+        this.cb.onToggleTutorial?.(this.tutorialWanted);
+      });
+    }
+    this.musicSlider = document.getElementById('menu-music-volume');
+    this.musicValue = document.getElementById('menu-music-value');
+    this.effectsSlider = document.getElementById('menu-effects-volume');
+    this.effectsValue = document.getElementById('menu-effects-value');
+    this.muteEl = document.getElementById('menu-mute');
+    if (this.musicSlider) {
+      this.musicSlider.addEventListener('input', () => {
+        const value = Number(this.musicSlider.value) / 100;
+        setText(this.musicValue, `${Math.round(value * 100)}%`);
+        this.cb.onMusicVolume?.(value);
+      });
+    }
+    if (this.effectsSlider) {
+      this.effectsSlider.addEventListener('input', () => {
+        const value = Number(this.effectsSlider.value) / 100;
+        setText(this.effectsValue, `${Math.round(value * 100)}%`);
+        this.cb.onEffectsVolume?.(value);
+      });
+    }
+    if (this.muteEl) {
+      this.muteEl.addEventListener('change', () => {
+        this.cb.onToggleMute?.(Boolean(this.muteEl.checked));
+      });
+    }
+    this.creditsEl = document.getElementById('menu-credits');
+    this.creditsBtn = document.getElementById('menu-credits-btn');
+    this.creditsOpen = false;
+    if (this.creditsBtn) {
+      this.creditsBtn.addEventListener('click', () => {
+        this.creditsBtn.blur();
+        if (this.creditsOpen) {
+          this._hideCredits();
+          return;
+        }
+        this._hideChronicles();
+        this.creditsOpen = true;
+        if (this.creditsEl) this.creditsEl.hidden = false;
+      });
+    }
     this.buttons = {
       newGame: document.getElementById('menu-new'),
       continue: document.getElementById('menu-continue'),
@@ -216,9 +264,13 @@ export class SaveMenu {
     this._refreshButtons();
   }
 
-  render({ slots, selectedSlot = null, canResume = false, message = null, messageTone = 'info', mapLabel = null, newGameMapLabel = null, lowGraphics = false }) {
+  render({ slots, selectedSlot = null, canResume = false, message = null, messageTone = 'info', mapLabel = null, newGameMapLabel = null, lowGraphics = false, tutorialWanted = true, audio = null }) {
     this.slots = slots;
     this.canResume = Boolean(canResume);
+    // Update 13B: keep the tutorial tick box and the sound controls in step with the game.
+    this.tutorialWanted = tutorialWanted !== false;
+    if (this.tutorialEl) this.tutorialEl.checked = this.tutorialWanted;
+    if (audio) this.renderAudio(audio);
     // Update 13A: keep the map note and low graphics switch in step with the game.
     if (this.mapNoteEl) {
       const newGame = newGameMapLabel || mapLabel || 'the new map';
@@ -240,10 +292,21 @@ export class SaveMenu {
     this._refreshButtons();
   }
 
+  renderAudio({ music = 0.55, effects = 0.8, muted = false } = {}) {
+    const m = Math.round(Math.max(0, Math.min(1, music)) * 100);
+    const e = Math.round(Math.max(0, Math.min(1, effects)) * 100);
+    if (this.musicSlider) this.musicSlider.value = String(m);
+    if (this.effectsSlider) this.effectsSlider.value = String(e);
+    setText(this.musicValue, `${m}%`);
+    setText(this.effectsValue, `${e}%`);
+    if (this.muteEl) this.muteEl.checked = Boolean(muted);
+  }
+
   show(options) {
     this.visible = true;
     this.root.hidden = false;
     this._hideChronicles();
+    this._hideCredits();
     this.render(options);
   }
 
@@ -253,6 +316,12 @@ export class SaveMenu {
     this._hideConfirm();
     this._clearMessage();
     this._hideChronicles();
+    this._hideCredits();
+  }
+
+  _hideCredits() {
+    this.creditsOpen = false;
+    if (this.creditsEl) this.creditsEl.hidden = true;
   }
 
   _hideChronicles() {
@@ -265,6 +334,7 @@ export class SaveMenu {
 
   showChronicles(entries) {
     if (!this.chroniclesEl) return;
+    this._hideCredits();
     this.chroniclesEl.textContent = '';
     this.chroniclesEl.hidden = false;
     const title = document.createElement('h3');

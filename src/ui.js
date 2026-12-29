@@ -95,13 +95,9 @@ export class UI {
     this.personNameMax = settings.records?.names?.maxLength || 28;
     this.gameOverReport = document.getElementById('game-over-report');
     this.intelReadout = document.getElementById('intel-readout');
-    this.intelBtn = document.querySelector('.test-btn[data-test="intel"]');
     this.campsReadout = document.getElementById('camps-readout');
-    this.showCampsBtn = document.querySelector('.test-btn[data-test="showCamps"]');
-    this.campStageBtn = document.querySelector('.test-btn[data-test="campStage"]');
     // Update 8: season, weather and shortage elements.
     this.weatherWarning = document.getElementById('weather-warning');
-    this.weatherBtns = Array.from(document.querySelectorAll('.test-btn[data-weather]'));
     // Update 9: morale elements.
     this.groupBars = document.getElementById('group-bars');
     this.courageKey = null;
@@ -121,9 +117,6 @@ export class UI {
     this.pauseBtn = document.getElementById('pause-btn');
     this.menuOpenBtn = document.getElementById('menu-open-btn');
     this.speedBtns = Array.from(document.querySelectorAll('.time-btn[data-speed]'));
-    this.testButtons = Array.from(document.querySelectorAll('.test-btn'));
-    this.testFps = document.getElementById('hud-fps');
-    this.testUnits = document.getElementById('hud-units');
     this.placementRotation = document.getElementById('placement-rotation');
     this.selectionBox = document.getElementById('selection-box');
     this.noticeTimer = null;
@@ -174,8 +167,6 @@ export class UI {
     this.helpScreen = document.getElementById('help-screen');
     this.helpCloseBtn = document.getElementById('help-close');
     this.helpOpen = false;
-    this.testPanel = document.getElementById('test-panel');
-    this.testPanelClose = document.getElementById('test-panel-close');
     this.alertsEl = document.getElementById('alerts');
     this.alerts = new Map();
     this.alertSeq = 0;
@@ -278,9 +269,6 @@ export class UI {
       else if (action === 'open-sluice') this.cb.onOpenSluiceBuilding?.();
       else if (action === 'upgrade-building') this.cb.onUpgradeBuilding?.();
     });
-    this.landToolBtn = document.querySelector('.test-btn[data-test="markTrees"]');
-    this.stoneTestBtn = document.querySelector('.test-btn[data-test="stoneTest"]');
-
     if (this.scoutControls) {
       this.scoutControls.addEventListener('click', (event) => {
         const button = event.target.closest('button[data-action]');
@@ -407,37 +395,6 @@ export class UI {
           ? row.querySelector('button[data-record-action="rename-unit"], button[data-record-action="rename-weapon"]')
           : null;
         if (button) button.click();
-      });
-    }
-
-    for (const button of this.testButtons) {
-      button.addEventListener('click', () => {
-        button.blur();
-        if (button.dataset.test === 'attack') this.cb.onStartAttack?.();
-        else if (button.dataset.test === 'spawn300') this.cb.onSpawnStress?.();
-        else if (button.dataset.test === 'resources') this.cb.onGiveResources?.();
-        else if (button.dataset.test === 'intel') this.cb.onToggleIntel?.();
-        else if (button.dataset.test === 'showCamps') this.cb.onShowCamps?.();
-        else if (button.dataset.test === 'campStage') this.cb.onAdvanceCampStage?.();
-        else if (button.dataset.test === 'season') this.cb.onNextSeason?.();
-        else if (button.dataset.test === 'weather') this.cb.onSetWeather?.(button.dataset.weather);
-        else if (button.dataset.test === 'spiritUp') this.cb.onRaiseSpirit?.();
-        else if (button.dataset.test === 'spiritDown') this.cb.onLowerSpirit?.();
-        else if (button.dataset.test === 'breakGroup') this.cb.onBreakGroup?.();
-        else if (button.dataset.test === 'removeKing') this.cb.onRemoveKing?.();
-        // Update 10: land works.
-        else if (button.dataset.test === 'markTrees') this.cb.onLandTool?.('trees');
-        else if (button.dataset.test === 'giveDirt') this.cb.onGiveDirt?.();
-        else if (button.dataset.test === 'openSluice') this.cb.onOpenSluice?.();
-        else if (button.dataset.test === 'washBridge') this.cb.onWashBridge?.();
-        else if (button.dataset.test === 'stoneTest') this.cb.onToggleStoneTest?.();
-        else if (button.dataset.test === 'tier4') this.cb.onJumpTier?.(4);
-        else if (button.dataset.test === 'tier5') this.cb.onJumpTier?.(5);
-        else if (button.dataset.test === 'tier6') this.cb.onJumpTier?.(6);
-        else if (button.dataset.test === 'tier7') this.cb.onJumpTier?.(7);
-        else if (button.dataset.test === 'siegeAttack') this.cb.onSiegeAttack?.();
-        else if (button.dataset.test === 'giveXp') this.cb.onGiveTestXp?.();
-        else if (button.dataset.test === 'endGame') this.cb.onEndGameTest?.();
       });
     }
 
@@ -599,12 +556,6 @@ export class UI {
     if (this.helpScreen) {
       this.helpScreen.addEventListener('click', (event) => {
         if (event.target === this.helpScreen) this.closeHelp();
-      });
-    }
-    if (this.testPanelClose) {
-      this.testPanelClose.addEventListener('click', () => {
-        this.testPanelClose.blur();
-        this.toggleTestPanel(false);
       });
     }
     if (this.weatherWarning) {
@@ -976,11 +927,6 @@ export class UI {
     this._refreshRomanWatch();
   }
 
-  updateTestInfo({ fps = 0, units = 0 } = {}) {
-    setText(this.testFps, String(fps));
-    setText(this.testUnits, String(units));
-  }
-
   // Update 7: camp count, army room and the Roman anger meter.
   updateCamps(summary) {
     if (!summary || !this.hud) return;
@@ -1004,11 +950,6 @@ export class UI {
   }
 
   updateCampsReadout(active = false, text = '') {
-    if (this.showCampsBtn) {
-      this.showCampsBtn.classList.toggle('is-active', active);
-      this.showCampsBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      setText(this.showCampsBtn, active ? 'Hide camps' : 'Show camps');
-    }
     if (this.campsReadout) {
       this.campsReadout.hidden = !active;
       if (active) setText(this.campsReadout, text);
@@ -1035,11 +976,6 @@ export class UI {
     if (this.hud.weatherBadge) {
       const kind = info.pending ? info.pending.type : info.current;
       if (this.hud.weatherBadge.dataset.weather !== kind) this.hud.weatherBadge.dataset.weather = kind;
-    }
-    for (const button of this.weatherBtns) {
-      const active = button.dataset.weather === info.current;
-      button.classList.toggle('is-active', active);
-      button.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
     if (this.weatherWarning) {
       const text = info.warningText || info.alertText;
@@ -1189,11 +1125,6 @@ export class UI {
   }
 
   updateIntel({ active = false, text = '' } = {}) {
-    if (this.intelBtn) {
-      this.intelBtn.classList.toggle('is-active', active);
-      this.intelBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      setText(this.intelBtn, active ? 'Hide intel' : 'Show intel');
-    }
     if (this.intelReadout) {
       this.intelReadout.hidden = !active;
       if (active) setText(this.intelReadout, text);
@@ -1803,20 +1734,6 @@ export class UI {
   setBuildRotation(rotation) {
     this.buildRotation = rotation || 0;
     if (this.activeType) this._updatePlacementText();
-  }
-
-  // Update 10: tree marking tool and stone test button states.
-  setLandTool(tool) {
-    if (!this.landToolBtn) return;
-    const active = tool === 'trees';
-    this.landToolBtn.classList.toggle('is-active', active);
-    this.landToolBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-  }
-
-  setStoneTest(on) {
-    if (!this.stoneTestBtn) return;
-    this.stoneTestBtn.classList.toggle('is-active', Boolean(on));
-    this.stoneTestBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
 
   _updatePlacementText() {
@@ -2512,13 +2429,6 @@ export class UI {
     return this.helpOpen;
   }
 
-  toggleTestPanel(force) {
-    if (!this.testPanel) return;
-    const show = force === undefined ? this.testPanel.hidden : Boolean(force);
-    this.testPanel.hidden = !show;
-    document.body.classList.toggle('test-panel-open', show);
-  }
-
   // Short alert that jumps the camera there on click.
   pushAlert({ id = null, text, tone = 'info', target = null, durationMs = null } = {}) {
     if (!this.alertsEl || !text) return;
@@ -2850,6 +2760,8 @@ export class UI {
   }
 
   notify(message, tone = 'error') {
+    // Update 13B: let the sound system play an alert for error notices.
+    this.cb.onNotify?.(tone);
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
     this.noticeSeq += 1;
     const seq = this.noticeSeq;

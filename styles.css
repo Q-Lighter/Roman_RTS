@@ -115,91 +115,6 @@ kbd {
   pointer-events: auto;
 }
 
-.test-panel {
-  padding: 9px 12px 10px;
-  pointer-events: auto;
-}
-
-.test-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.test-title {
-  color: var(--gold);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-}
-
-.test-perf {
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.test-perf b {
-  color: #f6eddc;
-  font-weight: 650;
-}
-
-.test-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
-}
-
-.test-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 27px;
-  padding: 4px 5px;
-  border: 1px solid rgba(233, 214, 180, 0.2);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  color: #efe4d0;
-  font-family: var(--sans);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.2;
-  cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.test-btn.is-active {
-  border-color: rgba(121, 221, 166, 0.6);
-  background: rgba(121, 221, 166, 0.16);
-  color: #d5f5e2;
-}
-
-.intel-readout {
-  margin: 7px 0 0;
-  padding-top: 7px;
-  border-top: 1px solid rgba(233, 214, 180, 0.12);
-  color: #dfe8d8;
-  font-size: 10.5px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.test-btn:hover {
-  border-color: rgba(211, 168, 108, 0.6);
-  background: rgba(211, 168, 108, 0.16);
-}
-
-.test-btn:focus-visible {
-  outline: 2px solid var(--gold);
-  outline-offset: 1px;
-}
-
 /* ---------- Attack warning banner ---------- */
 
 .attack-warning {
@@ -3340,7 +3255,8 @@ body {
 
 .notice {
   position: fixed;
-  top: 52px;
+  /* Update 13B: below the tutorial panel when it is open (set by src/tutorial.js). */
+  top: var(--notice-top, 52px);
   left: 50%;
   z-index: 46;
   bottom: auto;
@@ -3982,56 +3898,6 @@ body.build-menu-open .bottom-bar {
   z-index: 30;
 }
 
-/* ---------- Hidden test panel (Shift+T) ---------- */
-
-/* Keep alerts clear of the hidden test panel when it is shown with Shift+T. */
-body.test-panel-open #alert-area {
-  right: 320px;
-}
-
-#test-panel {
-  position: fixed;
-  top: 52px;
-  right: 10px;
-  z-index: 50;
-  display: block;
-  width: 300px;
-  max-height: calc(100vh - 140px);
-  padding: 9px 10px 10px;
-  overflow-y: auto;
-  border-radius: 12px;
-  background: rgba(18, 21, 24, 0.98);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  pointer-events: auto;
-  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.45);
-}
-
-#test-panel .test-head {
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-#test-panel .test-head .panel-x {
-  margin-left: auto;
-}
-
-#test-panel .test-actions {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
-}
-
-#test-panel .test-btn {
-  min-height: 25px;
-  padding: 3px 4px;
-  font-size: 10px;
-}
-
-#test-panel .intel-readout {
-  font-size: 10px;
-}
-
 /* ---------- Help overlay ---------- */
 
 .help-screen {
@@ -4340,4 +4206,138 @@ body.test-panel-open #alert-area {
 .help-grid dd {
   font-size: 11px;
   line-height: 1.38;
+}
+
+/* ---------- Update 13B: tutorial panel, intel readout, sound controls and credits ---------- */
+
+.alert-area .intel-readout {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid rgba(233, 214, 180, 0.16);
+  border-radius: 8px;
+  background: rgba(18, 21, 24, 0.92);
+  color: #dfe8d8;
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.tutorial-panel {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  z-index: 43;
+  width: min(420px, calc(100vw - 780px));
+  min-width: 300px;
+  padding: 10px 12px 11px;
+  border-radius: 12px;
+  background: rgba(18, 21, 24, 0.96);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: auto;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.4);
+  transform: translateX(-50%);
+}
+
+.tutorial-panel.is-done {
+  border-color: rgba(121, 221, 166, 0.55);
+}
+
+.tutorial-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.tutorial-count {
+  color: var(--gold);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.tutorial-skip {
+  padding: 3px 8px;
+  border: 1px solid rgba(233, 214, 180, 0.25);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #e9decb;
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tutorial-skip:hover {
+  border-color: rgba(211, 168, 108, 0.6);
+  background: rgba(211, 168, 108, 0.16);
+}
+
+.tutorial-text {
+  margin: 0;
+  color: #f1e7d5;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+@media (max-width: 900px) {
+  .tutorial-panel {
+    top: auto;
+    bottom: 226px;
+    left: 8px;
+    width: min(360px, calc(100vw - 16px));
+    transform: none;
+  }
+}
+
+.menu-sound {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 2px;
+  padding: 8px 10px;
+  border: 1px solid rgba(233, 214, 180, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.menu-slider {
+  display: grid;
+  grid-template-columns: 58px 1fr 42px;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.menu-slider input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: #d9a441;
+  cursor: pointer;
+}
+
+.menu-slider output {
+  color: #f6eddc;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.menu-mute {
+  margin: 2px 0 0;
+}
+
+.credits-list {
+  margin: 6px 0 8px;
+  padding-left: 18px;
+  color: #d9d2c4;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.credits-list a {
+  color: #e8c98a;
 }

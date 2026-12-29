@@ -2,8 +2,8 @@
 // Update 13: camera orbiting, wheel/touchpad zoom and middle-button drag.
 const INTERACTIVE_SELECTOR = [
   'button', 'input', 'select', 'textarea', 'a',
-  '.bottom-bar', '.minimap-cluster', '.build-menu', '.top-detail', '.test-panel',
-  '.alert-area', '.help-screen', '.main-menu', '.formation-editor', '.research-screen', '.records-screen', '.game-over',
+  '.bottom-bar', '.minimap-cluster', '.build-menu', '.top-detail',
+  '.alert-area', '.tutorial-panel', '.help-screen', '.main-menu', '.formation-editor', '.research-screen', '.records-screen', '.game-over',
 ].join(',');
 
 export class Input {

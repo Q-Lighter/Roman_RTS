@@ -593,7 +593,6 @@ export const SETTINGS = {
     selectAllTroopsKey: 'Backquote',
     groupDigitKeys: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'],
     groupNumpadKeys: ['Numpad1', 'Numpad2', 'Numpad3', 'Numpad4', 'Numpad5', 'Numpad6', 'Numpad7', 'Numpad8', 'Numpad9'],
-    testPanelKey: 'KeyT',
     cancelKey: 'Escape',
     markTreesKey: 'KeyT',
     rotateKey: 'KeyR',
@@ -2866,22 +2865,31 @@ export const SETTINGS = {
     siteMaxStage: 3,
     // Camps grow from stage 0 to 3. Capacity is the most soldiers a camp can house and send.
     // Siege weapons are not part of Update 7 (they come in Update 11).
+    // Update 13B balancing: camp growth slowed (scout 1.0 -> 2.0 days, marching 1.5 -> 3.0 days,
+    // large 2.0 -> 9.0 days; upgrade supplies 15/30/45 -> 20/40/60). Before this the first camp
+    // reached Military encampment by day 6, so wave 2 arrived with a general, an engineer and
+    // artillery. Now the camp reaches Military encampment at about day 12.5 (summer growth
+    // included), so the first three waves come from a marching or large camp and the first
+    // siege wave is wave 4 or later.
     stages: [
       {
         id: 'scout', label: 'Scout camp', capacity: 4, radius: 6, health: 120, garrison: 2,
-        sendsWaves: false, upgradeDays: 1.0, upgradeSupplies: 15, supplyPerDay: 14,
+        sendsWaves: false, upgradeDays: 2.0, upgradeSupplies: 20, supplyPerDay: 14,
         maxStructures: 2, maxRoads: 2, troops: { legionary: 1 }, carts: false,
       },
       {
         id: 'marching', label: 'Marching camp', capacity: 14, radius: 8.5, health: 260, garrison: 5,
-        sendsWaves: true, upgradeDays: 1.5, upgradeSupplies: 30, supplyPerDay: 18,
+        sendsWaves: true, upgradeDays: 3.0, upgradeSupplies: 40, supplyPerDay: 18,
         maxStructures: 5, maxRoads: 4, troops: { legionary: 0.8, auxiliary: 0.2 }, carts: false,
       },
       {
         id: 'large', label: 'Large camp', capacity: 34, radius: 11, health: 520, garrison: 8,
-        sendsWaves: true, upgradeDays: 2.0, upgradeSupplies: 45, supplyPerDay: 24,
+        sendsWaves: true, upgradeDays: 9.0, upgradeSupplies: 60, supplyPerDay: 24,
         maxStructures: 8, maxRoads: 8,
-        troops: { legionary: 0.55, auxiliary: 0.15, slinger: 0.15, cavalry: 0.15 },
+        // Update 13B balancing: slinger 0.15 -> 0.08 and cavalry 0.15 -> 0.12 (legionary 0.55 -> 0.65).
+        // A large camp wave of 6 to 8 soldiers often had 3 or 4 slingers, which outrange militia
+        // and broke a town that only had militia and a few soldiers.
+        troops: { legionary: 0.65, auxiliary: 0.15, slinger: 0.08, cavalry: 0.12 },
         carts: true, cartEveryDays: 0.7,
       },
       {
@@ -3202,7 +3210,9 @@ export const SETTINGS = {
       minWaterPerHorse: 1.0,
     },
     militia: {
-      toolDamage: 5,
+      // Update 13B balancing: militia tool damage 5 -> 6, so a new player who calls the town to arms
+      // can beat the first waves.
+      toolDamage: 6,
       spearDamage: 8,
       attackInterval: 0.8,
       attackRange: 1.5,
@@ -3332,8 +3342,12 @@ export const SETTINGS = {
       },
     },
     waves: {
+      // firstAttackDay 4 = the start of day 4, which is after 3 full days (PLAN.md: "after 3 days").
       firstAttackDay: 4,
       warningSeconds: 25,
+      // Update 13B: while the tutorial is running, the first wave waits until the player has
+      // built a defence (or skipped the tutorial). The horn then sounds at least this long before it.
+      tutorialHoldLeadSeconds: 40,
       gapDaysMin: 2,
       gapDaysMax: 4.25,
       baseCount: 4,
@@ -3911,6 +3925,80 @@ export const SETTINGS = {
       },
       landTools: [{ id: 'trees', label: 'Mark trees' }],
     },
+  },
+
+  // Update 13B: sound and music. Files are real CC0 recordings kept in assets/audio (see CREDITS.md).
+  // Volumes, voice limits, gaps and ambience levels are all set here.
+  audio: {
+    storageKey: 'romanRTS.audio.v1',
+    defaultMusicVolume: 0.55,
+    defaultEffectsVolume: 0.8,
+    maxVoices: 8,
+    throttleSeconds: 0.08,
+    combatMinGapSeconds: 0.16,
+    workGapSeconds: 1.1,
+    fadeSeconds: 1.6,
+    ambienceRampSeconds: 0.7,
+    menuAmbience: { wind: 0.12, rain: 0 },
+    // Wind and rain ambience levels (0 to 1) for each weather.
+    ambienceByWeather: {
+      clear: { wind: 0.3, rain: 0 },
+      rain: { wind: 0.45, rain: 0.8 },
+      fog: { wind: 0.18, rain: 0 },
+      snow: { wind: 0.55, rain: 0 },
+      drought: { wind: 0.22, rain: 0 },
+      flood: { wind: 0.45, rain: 0.95 },
+      wildfire: { wind: 0.65, rain: 0 },
+    },
+    loops: {
+      'amb-wind': { bus: 'ambience' },
+      'amb-rain': { bus: 'ambience' },
+      'music-peace': { bus: 'music' },
+      'music-battle': { bus: 'music' },
+    },
+    files: {
+      'amb-wind': { src: ['./assets/audio/amb-wind.mp3'] },
+      'amb-rain': { src: ['./assets/audio/amb-rain.mp3'] },
+      'music-peace': { src: ['./assets/audio/music-peace.mp3'] },
+      'music-battle': { src: ['./assets/audio/music-battle.mp3'] },
+      horn: { src: ['./assets/audio/horn.mp3'], gain: 0.8, throttle: 4 },
+      alert: { src: ['./assets/audio/alert-1.mp3'], gain: 0.45, throttle: 0.6 },
+      select: { src: ['./assets/audio/select-1.mp3'], gain: 0.3, throttle: 0.05 },
+      order: { src: ['./assets/audio/order-1.mp3', './assets/audio/order-2.mp3'], gain: 0.4, throttle: 0.06 },
+      'build-start': { src: ['./assets/audio/build-start.mp3'], gain: 0.5, throttle: 0.15 },
+      'build-done': { src: ['./assets/audio/build-done.mp3'], gain: 0.55, throttle: 0.2 },
+      work: {
+        src: [
+          './assets/audio/work-1.mp3', './assets/audio/work-2.mp3', './assets/audio/work-3.mp3',
+          './assets/audio/work-4.mp3', './assets/audio/work-5.mp3',
+        ],
+        gain: 0.22, throttle: 0.45, pitchJitter: 0.08,
+      },
+      fight: {
+        src: ['./assets/audio/fight-1.mp3', './assets/audio/fight-2.mp3', './assets/audio/fight-3.mp3'],
+        gain: 0.34, throttle: 0.1, combat: true, pitchJitter: 0.06,
+      },
+      clash: {
+        src: ['./assets/audio/clash-1.mp3', './assets/audio/clash-2.mp3', './assets/audio/clash-3.mp3'],
+        gain: 0.3, throttle: 0.12, combat: true, pitchJitter: 0.05,
+      },
+    },
+  },
+
+  // Update 13B: the optional tutorial. It is chosen when starting a new game and can be skipped
+  // at any time. While the player has not built a defence, the first Roman attack waits.
+  tutorial: {
+    storageKey: 'romanRTS.tutorialChoice.v1',
+    defaultOn: true,
+    doneVisibleMs: 4500,
+    foodBuildings: ['forager', 'farm', 'herdPens'],
+    waterBuildings: ['well'],
+    combatBuildings: [
+      'fence', 'gate', 'stakes', 'ditchBank', 'spikePits', 'dryStoneWall', 'watchtower',
+      'timberPalisade', 'warningHornPost', 'wallWalkway', 'timberGatehouse', 'rollingLogTrap',
+      'stoneRampart', 'ironGate', 'ironSpikes', 'stoneWatchtower', 'boulderDrop', 'signalBeacon',
+      'greatStoneWall', 'stoneGatehouse', 'hillfortRing',
+    ],
   },
 
   // Update 14: formations. Every spacing, speed and size used by preset and custom formations.

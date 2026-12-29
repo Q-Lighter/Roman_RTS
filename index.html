@@ -211,6 +211,15 @@
         <div id="alert-area" class="alert-area">
           <button type="button" id="weather-warning" class="alert-chip weather-warning" role="alert" title="Click to look at the town" hidden></button>
           <div id="alerts" class="alerts" aria-live="polite"></div>
+          <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
+          <p id="camps-readout" class="intel-readout" aria-live="polite" hidden></p>
+        </div>
+        <div id="tutorial-panel" class="tutorial-panel panel" role="region" aria-label="Tutorial" hidden>
+          <div class="tutorial-head">
+            <span id="tutorial-count" class="tutorial-count">Tutorial</span>
+            <button type="button" id="tutorial-skip" class="tutorial-skip" title="Skip the tutorial">Skip tutorial</button>
+          </div>
+          <p id="tutorial-text" class="tutorial-text"></p>
         </div>
 
         <div id="attack-warning" class="attack-warning" role="alert" hidden></div>
@@ -1150,50 +1159,6 @@
         <div id="selection-box" class="selection-box" hidden></div>
       </div>
 
-      <div id="test-panel" class="test-panel panel" aria-label="Test controls" hidden>
-        <div class="test-head">
-          <span class="test-title">Test · Shift+T</span>
-          <span class="test-perf"><b id="hud-fps">--</b> FPS · <b id="hud-units">11</b> units</span>
-          <button type="button" id="test-panel-close" class="panel-x" aria-label="Hide test panel" title="Hide test panel (Shift+T)">×</button>
-        </div>
-        <div class="test-actions">
-
-            <button type="button" class="test-btn" data-test="attack" title="Start the next Roman attack now">Attack now</button>
-            <button type="button" class="test-btn" data-test="spawn300" title="Spawn 300 Roman units for the stress test">Spawn 300 units</button>
-            <button type="button" class="test-btn" data-test="resources" title="Fill the town stores with resources for testing">Give resources</button>
-            <button type="button" class="test-btn" data-test="intel" aria-pressed="false" title="Reveal the whole map and show what the Romans know (M)">Show intel</button>
-            <button type="button" class="test-btn" data-test="showCamps" aria-pressed="false" title="Show every Roman camp on the map and list what each one holds">Show camps</button>
-            <button type="button" class="test-btn" data-test="campStage" title="Move every living Roman camp on to its next stage">Grow camps</button>
-            <button type="button" class="test-btn" data-test="season" title="Move on to the next season (each season lasts 6 days)">Next season</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="clear" title="Set clear weather and stop any warning">Clear</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="rain" title="Start rain now">Rain</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="fog" title="Start fog now">Fog</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="snow" title="Start snow now">Snow</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="drought" title="Start a drought now">Drought</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="flood" title="Start a flood now: low ground is blocked">Flood</button>
-            <button type="button" class="test-btn" data-test="weather" data-weather="wildfire" title="Start a wildfire now (works even in year one)">Wildfire</button>
-            <button type="button" class="test-btn" data-test="spiritUp" title="Raise town spirit by 10">Raise spirit</button>
-            <button type="button" class="test-btn" data-test="spiritDown" title="Lower town spirit by 10">Lower spirit</button>
-            <button type="button" class="test-btn" data-test="breakGroup" title="Break a soldier group now: the selected group, or the first town group">Break group</button>
-            <button type="button" class="test-btn" data-test="removeKing" title="Remove the King. With a finished town hall the people hold an election">Remove King</button>
-            <button type="button" class="test-btn" data-test="markTrees" aria-pressed="false" title="Mark trees to be felled: click a tree to mark it, click it again to clear (T)">Mark trees</button>
-            <button type="button" class="test-btn" data-test="giveDirt" title="Add dirt to the stores for mounds and earth dams">Give dirt</button>
-            <button type="button" class="test-btn" data-test="openSluice" title="Open the first finished dam's sluice to flood the low ground below it">Open sluice</button>
-            <button type="button" class="test-btn" data-test="washBridge" title="Wash away a wooden bridge as a flood would">Wash bridge</button>
-            <button type="button" class="test-btn" data-test="stoneTest" aria-pressed="false" title="Test only: unlock stone bridge and stone dam without town hall tier 5">Stone test</button>
-            <button type="button" class="test-btn" data-test="tier4" title="Test only: jump the town hall to tier 4, finish tier 1–3 research and give resources for tier 4">Tier 4</button>
-            <button type="button" class="test-btn" data-test="tier5" title="Test only: jump the town hall to tier 5, finish tier 1–4 research and give resources for tier 5">Tier 5</button>
-            <button type="button" class="test-btn" data-test="tier6" title="Test only: jump the town hall to tier 6, finish tier 1–5 research and give resources for tier 6">Tier 6</button>
-            <button type="button" class="test-btn" data-test="tier7" title="Test only: jump the town hall to tier 7, finish tier 1–6 research and give resources for tier 7">Tier 7</button>
-            <button type="button" class="test-btn" data-test="siegeAttack" title="Test only: grow a camp into a military encampment and start an attack with siege weapons">Siege attack</button>
-            <button type="button" class="test-btn" data-test="giveXp" title="Test only: give a selected soldier (or the first soldier) experience, strength and health">Give XP</button>
-            <button type="button" class="test-btn" data-test="endGame" title="Test only: end the current game and show the game over screen">End game</button>
-
-        </div>
-        <p id="intel-readout" class="intel-readout" aria-live="polite" hidden></p>
-        <p id="camps-readout" class="intel-readout" aria-live="polite" hidden></p>
-      </div>
-
       <div id="help-screen" class="main-menu help-screen" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
         <div class="menu-card panel help-card">
           <div class="records-head">
@@ -1252,13 +1217,15 @@
               </dl>
             </section>
             <section>
-              <h3>Time, panels and tests</h3>
+              <h3>Time, panels and sound</h3>
               <dl>
                 <div><dt><kbd>Space</kbd></dt><dd>Pause or resume. Build and give orders while paused.</dd></div>
                 <div><dt><kbd>-</kbd> / <kbd>=</kbd></dt><dd>Slow down / speed up time.</dd></div>
                 <div><dt>Top bar</dt><dd>Click stores, people, spirit, season or Roman warning for details.</dd></div>
                 <div><dt>Alerts</dt><dd>Click a short alert to jump the camera there.</dd></div>
-                <div><dt><kbd>Shift</kbd>+<kbd>T</kbd></dt><dd>Show or hide the test panel.</dd></div>
+                <div><dt>Menu</dt><dd>Save, load, export and import, sound sliders, mute and Credits.</dd></div>
+                <div><dt>Tutorial</dt><dd>Tick “Play tutorial” for a new game. Click Skip tutorial at any time.</dd></div>
+                <div><dt>Sound</dt><dd>Starts after your first click or key press. Music and effects have their own sliders and a mute switch in the menu.</dd></div>
               </dl>
             </section>
           </div>
@@ -1277,7 +1244,7 @@
           <p id="research-summary" class="research-summary"></p>
           <div id="research-upgrade" class="research-upgrade"></div>
           <div id="research-table" class="research-table"></div>
-          <p class="research-note">One research runs at a time. Upgrading the hall needs resources plus 2 research items of the current tier. Every building except the town hall has 3 upgrade levels; the town hall upgrades by tier up to tier 7. Test buttons “Tier 4” to “Tier 7” jump ahead and give resources; “Siege attack” starts an attack with engineers and artillery.</p>
+          <p class="research-note">One research runs at a time. Upgrading the hall needs resources plus 2 research items of the current tier. Every building except the town hall has 3 upgrade levels; the town hall upgrades by tier up to tier 7.</p>
         </div>
       </div>
 
@@ -1324,6 +1291,26 @@
             <input id="menu-low-graphics" type="checkbox">
             <span>Low graphics (for Chromebooks and slower laptops)</span>
           </label>
+          <label class="menu-toggle" for="menu-tutorial">
+            <input id="menu-tutorial" type="checkbox" checked>
+            <span>Play tutorial (learn the controls step by step)</span>
+          </label>
+          <div class="menu-sound" role="group" aria-label="Sound">
+            <label class="menu-slider" for="menu-music-volume">
+              <span>Music</span>
+              <input id="menu-music-volume" type="range" min="0" max="100" step="5" value="55">
+              <output id="menu-music-value" for="menu-music-volume">55%</output>
+            </label>
+            <label class="menu-slider" for="menu-effects-volume">
+              <span>Effects</span>
+              <input id="menu-effects-volume" type="range" min="0" max="100" step="5" value="80">
+              <output id="menu-effects-value" for="menu-effects-volume">80%</output>
+            </label>
+            <label class="menu-toggle menu-mute" for="menu-mute">
+              <input id="menu-mute" type="checkbox">
+              <span>Mute all sound</span>
+            </label>
+          </div>
           <div class="menu-actions">
             <button id="menu-new" class="menu-btn menu-primary" type="button">New game</button>
             <button id="menu-continue" class="menu-btn menu-primary" type="button">Continue</button>
@@ -1332,9 +1319,27 @@
             <button id="menu-export" class="menu-btn" type="button">Export save</button>
             <button id="menu-import" class="menu-btn" type="button">Import save</button>
             <button id="menu-chronicles-btn" class="menu-btn" type="button">Chronicles</button>
+            <button id="menu-credits-btn" class="menu-btn" type="button">Credits</button>
             <button id="menu-resume" class="menu-btn" type="button" hidden>Resume game</button>
           </div>
           <div id="menu-chronicles" class="menu-chronicles" aria-live="polite" hidden></div>
+          <div id="menu-credits" class="menu-chronicles menu-credits" hidden>
+            <h3 class="chronicles-title">Credits and licences</h3>
+            <p class="chronicle-meta">Map: Contains OS data © Crown copyright and database right 2026. OS Terrain 50 open data, Open Government Licence v3.0.</p>
+            <p class="chronicle-meta">3D engine: Three.js r170 (MIT licence).</p>
+            <p class="chronicle-meta">Sound and music: all CC0 1.0 (public domain), from OpenGameArt.org. Trimmed and re-encoded for this game.</p>
+            <ul class="credits-list">
+              <li>Wind loop: “Mild wind background noise” by bashar3a — <a href="https://opengameart.org/content/mild-wind-background-noise" target="_blank" rel="noopener">opengameart.org</a></li>
+              <li>Rain loop: “Amb rain loop 1” by kresiek-the-furry — <a href="https://opengameart.org/content/amb-rain-loop-1" target="_blank" rel="noopener">opengameart.org</a></li>
+              <li>War horn: “Their coming (generic horn sound)” by stumpystrust — <a href="https://opengameart.org/content/their-coming-generic-horn-sound" target="_blank" rel="noopener">opengameart.org</a></li>
+              <li>Calm music: “Celtic loop” by stereoscopic — <a href="https://opengameart.org/content/celtic-loop" target="_blank" rel="noopener">opengameart.org</a></li>
+              <li>Battle music: “Medieval battle” by RandomMind — <a href="https://opengameart.org/content/medieval-battle" target="_blank" rel="noopener">opengameart.org</a></li>
+              <li>Work sounds: Kenney “RPG sounds” (chop) — <a href="https://opengameart.org/content/50-rpg-sound-effects" target="_blank" rel="noopener">opengameart.org</a>; wood and stone by rubberduck “80 CC0 RPG SFX” — <a href="https://opengameart.org/content/80-cc0-rpg-sfx" target="_blank" rel="noopener">opengameart.org</a></li>
+              <li>Sword and metal sounds: rubberduck “80 CC0 RPG SFX” — <a href="https://opengameart.org/content/80-cc0-rpg-sfx" target="_blank" rel="noopener">opengameart.org</a></li>
+              <li>Order and select sounds: Kenney “UI SFX set” — <a href="https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks" target="_blank" rel="noopener">opengameart.org</a>; alert chime: rubberduck “80 CC0 RPG SFX”.</li>
+            </ul>
+            <p class="chronicle-meta">Full file list, source links and licence notes are in CREDITS.md in the game folder.</p>
+          </div>
           <input id="import-file" type="file" accept=".json,application/json,text/plain" hidden>
           <div id="menu-confirm" class="menu-confirm" hidden>
             <p id="menu-confirm-text"></p>
